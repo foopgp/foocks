@@ -147,6 +147,37 @@ the benches, v6 and post-quantum included, 0.53 s for the keyring.
   trixie: no post-quantum before a newer Debian, or vendored crates.
 - The C side stays plain C; the Rust side is small and only translates.
 
+## Round 3 (same day): Sequoia as Debian packages it
+
+The shim built **offline** from Debian trixie's crate packages alone
+(`librust-*-dev`, sources unpacked and used as a cargo directory source),
+with trixie's `rustc` and `cargo` 1.85.1. Same C test program.
+
+| Backend | sequoia-wot | Crates | Builds | Verdicts on the keyring vs crates.io 2.5.1 |
+|---|---|---|---|---|
+| Nettle | 0.14.0 | 138 | yes | identical |
+| OpenSSL | none | 94 | yes | identical |
+| OpenSSL | 0.14.0 | — | **no**: two backends | — |
+
+- **Debian forces Nettle on sequoia-wot.** Upstream, sequoia-wot and
+  sequoia-cert-store leave the backend to the application
+  (`default-features = false`); Debian adds `features = ["crypto-nettle"]`
+  (`enable-nettle.patch`, "Origin: vendor", "Forwarded: not-needed"), in
+  trixie (0.14.0) and in testing (0.15.3) alike. With Debian's sequoia-wot,
+  the application gets Nettle, and Sequoia's post-quantum algorithms are not
+  available with Nettle.
+- `sequoia-openpgp` itself is packaged with the `crypto-openssl` feature:
+  OpenSSL is open to us as long as sequoia-wot is not linked.
+- **v6 and post-quantum certificates with Debian's Sequoia 2.0.0** (the
+  `pqgen` keyring): parsed and kept, the v6 keys reported invalid (unknown
+  algorithm), the certification made by the post-quantum key reported
+  invalid; the v4 certificate and the certification it made are fine.
+  Unlike Debian's librnp, nothing is lost: once the library knows the
+  algorithm, the same packets verify. foocks must therefore tell "cannot
+  verify (unsupported algorithm)" from "invalid", and keep the former like
+  a certification whose issuer is absent (SPEC § 3.5).
+- Sequoia versions: trixie 2.0.0, testing 2.4.2, unstable 2.5.1.
+
 ## Findings so far
 
 - Signature verdicts: librnp and Sequoia agree on our keyring; policy
@@ -156,7 +187,9 @@ the benches, v6 and post-quantum included, 0.53 s for the keyring.
   keyring. sequoia-wot is the reference the other two follow.
 - Only Sequoia covers v6 and post-quantum today. Debian's librnp covers
   neither.
-- Cost of Sequoia from C: a small Rust shim, and Debian's crate versions.
+- Cost of Sequoia from C: a small Rust shim; Debian's crates suffice
+  (round 3). Post-quantum needs Sequoia ≥ 2.4 (Debian testing) **and** a
+  backend other than Nettle, so not Debian's sequoia-wot as patched today.
 
 ## Next
 

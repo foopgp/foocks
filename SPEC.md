@@ -119,6 +119,10 @@ may assume version 4:
 - algorithms are numbers foocks does not interpret: it asks the signature
   library whether a signature verifies, and the library's support decides
   what is accepted (§ 12.1);
+- a certification the library cannot verify because it does not know the
+  algorithm is **not invalid**: it is kept unverified and not counted, like
+  one whose issuer is absent (§ 3.3), and verified again when the library
+  learns the algorithm;
 - packets are kept whole: a field foocks does not understand is never
   rewritten or dropped;
 - size thinking allows post-quantum material: an ML-DSA public key or
@@ -171,10 +175,10 @@ others. To be designed with the beedjis weights, not before.
   revocation: deleting one at once would hide it. A revoked certificate is
   kept, stripped to primary key + revocation + eid uid, for
   `revoked_retention` (default 1 year) after the revocation.
-- Each server remembers, **locally**, the fingerprints it deleted and when
-  their grace period started. A peer may send such a certificate back
-  (§ 9): it does not start a new grace period. This memory is not sent to
-  anyone.
+- A deleted certificate is **forgotten**: no list of deleted fingerprints is
+  kept. It may come back legitimately (a test entity put to use later, a
+  holder who gets certified at last), and comes back as a new certificate,
+  with a new grace period.
 
 ### 5.3 Deletion by the holder
 
@@ -303,7 +307,8 @@ The hash covers the binding rules only.
 Merging is commutative, so servers only exchange certificates: each sends
 what changed since the peer's last visit, the receiver submits it to itself
 (§ 4). Certificates under a collision warning (§ 8) are held back. A certificate deleted by a server's own rules and sent back by a peer
-is handled by § 5.2 (local memory). *Open:* the transport — a "changes since"
+is a new certificate (§ 5.2); peers only send what changed, so an unchanged
+certificate does not bounce between servers. *Open:* the transport — a "changes since"
 feed over HTTPS between peers, or git fetch between flat git backends, or
 both.
 
@@ -340,9 +345,13 @@ A summary to the admins every `report_period` (default 7 days).
 
 ### 12.1 Libraries
 
-**Decided (2026-12-03): Sequoia as packaged in Debian**, `sequoia-openpgp`
-and `sequoia-wot`, called from the C code through a small Rust shim, with the
-OpenSSL backend (Debian ships it as the `crypto-openssl` feature). Neither v6
+**Decided (2026-12-03): Sequoia as packaged in Debian**, called from the C
+code through a small Rust shim; it builds offline from trixie's packages
+alone (eval/EVALUATION.md, round 3). Backend: OpenSSL (Debian ships it as
+the `crypto-openssl` feature of `sequoia-openpgp`). Debian's `sequoia-wot`
+is patched to force Nettle, which excludes OpenSSL in the same program; the
+reachability of § 5.1 is our own walk and does not need it. sequoia-wot
+comes back with credibility (§ 15). Neither v6
 nor post-quantum is needed now; what matters is that the path is open:
 post-quantum (RFC 9980) is in Sequoia since 2.4.0, with the OpenSSL and
 RustCrypto backends but not Nettle, and Debian testing has 2.4.2, unstable
@@ -402,8 +411,12 @@ the block list, multi-search.
    are dropped by § 3.3; on keys.foopgp.org, 2 certificates in PGP ID format
    are linked to the root only that way. Their eid uids are being certified
    before the move.
-10. Default of `pgpid_only` (§ 3.2): `false` while older certificates are
-    still common; `true` on keydev.foopgp.org for testing?
+10. ~~Default of `pgpid_only`~~: `false`, keydev.foopgp.org included; `true`
+    is tested there too before release.
+11. Credibility will need sequoia-wot with the OpenSSL backend: ask Debian's
+    Rust team to leave the backend to the application in `sequoia-wot` and
+    `sequoia-cert-store` (their `enable-nettle.patch`), or carry the
+    upstream crate in foocks.
 
 ## References
 

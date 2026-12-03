@@ -379,6 +379,13 @@ the block list, multi-search.
 6. Send the multi-search proposal and the HKP patch to the draft's editor
    (waiting since 2026-10-02).
 7. Ask onak's author for the move to GPL-3.0-only (§ 14).
+8. Signature policy: SHA-1 binding signatures and certifications (Sequoia's
+   standard policy rejects those made after 2023-02-01, librnp accepts them;
+   eval/EVALUATION.md).
+9. Migration: certifications made on legacy uids (`Name (u4=…) <address>`)
+   are dropped by § 3.3; on keys.foopgp.org, 2 certificates in PGP ID format
+   are linked to the root only that way. Certify their eid uids first, or a
+   transition rule.
 
 ## References
 

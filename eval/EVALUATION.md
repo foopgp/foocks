@@ -1,4 +1,4 @@
-# Evaluation of OpenPGP libraries for foocks — round 1
+# Evaluation of OpenPGP libraries for foocks
 
 2026-12-03. SPEC.md § 12.1. The scripts are in this directory; the keyring
 is not (it holds people's names and addresses).
@@ -84,11 +84,84 @@ GnuPG with only the root trusted. To be explained before choosing.
 | Web of trust engine | none | sequoia-wot (the one pgpainless-wot ports) |
 | Verdicts on our keyring | reference | same, policy aside |
 
+## Round 2 (same day)
+
+### Sequoia with OpenSSL
+
+`sq-bench` rebuilt with `crypto-openssl` (OpenSSL 3.5; bindgen needs
+libclang and clang's builtin headers). The RSA artefact is gone: on every
+certification both libraries see, **librnp and Sequoia agree**; the only
+difference left is policy (SHA-1, 40 certifications). Time: 0.53 s for the
+whole keyring.
+
+### Version 6 and post-quantum
+
+`pqgen` (Sequoia 2.5.1, OpenSSL backend) makes a test keyring in PGP ID
+format: A v6 ML-DSA-65+Ed25519 (root), B v4 Cv25519 certified by A, C v6
+ML-DSA-87+Ed448 certified by B.
+
+- Sequoia verifies everything; `reach.py` finds the three reachable, depth
+  0, 1, 2.
+- Debian's librnp cannot read v6 keys nor v6 signatures: it keeps B alone,
+  **without A's certification**. A v4 holder certified by a v6 one would lose
+  the certification.
+- Sizes: A 29.6 kB, C 41.1 kB, B 5.1 kB. An ML-DSA-65 signature is about
+  3.3 kB: 512 certifications by post-quantum keys on one uid weigh about
+  1.7 MB (§ 3.5).
+- Post-quantum in Sequoia since 2.4.0 (RFC 9980: ML-DSA, ML-KEM, SLH-DSA),
+  with the OpenSSL and RustCrypto backends, not Nettle. Debian trixie ships
+  2.0.0.
+
+### Web of trust engines on all 131 certificates
+
+| Engine | Certificates authenticated (any uid) |
+|---|---|
+| sequoia-wot (`sq pki identify`) | 32 |
+| pgpainless-wot 1.0.0, called as foodjis for Android calls it | 32 |
+| GnuPG, `--trust-model pgp` | 32 |
+
+**The same 32 certificates for the three.** pgpainless-wot takes 6.8 s
+(JVM included).
+
+The depth-2 "difference" of round 1 was not one: sequoia-wot authenticated
+that certificate through **another uid**, a legacy `Name (u4=…) <address>`
+uid that the root certified directly; its eid uid is certified only by
+someone at depth 1.
+
+Of the 32: 16 are in PGP ID format, 16 are not (legacy certificates the root
+certified). Of the 16 in PGP ID format, **2 are not reachable** under § 3.3:
+the root's certifications sit on their legacy uid, none on the eid uid.
+Moving to foocks drops these certifications unless the eid uids are
+certified first (§ 15).
+
+### A C-callable shim over Sequoia
+
+`shim/`: a Rust library (`cdylib` + `staticlib`), 66 lines, two C functions
+(`fsq_report`, `fsq_free`), called from a 30-line C program. Same verdicts as
+the benches, v6 and post-quantum included, 0.53 s for the keyring.
+
+- `libfoocks_sq.so` 2.1 MB stripped; links libssl, libcrypto, libz,
+  libzstd, libgcc_s, libc.
+- 150 crates in the dependency tree: in a Debian build (offline), each must
+  come from Debian (`librust-*-dev`), where sequoia-openpgp is 2.0.0 in
+  trixie: no post-quantum before a newer Debian, or vendored crates.
+- The C side stays plain C; the Rust side is small and only translates.
+
+## Findings so far
+
+- Signature verdicts: librnp and Sequoia agree on our keyring; policy
+  (SHA-1) is the only difference, and it is ours to set.
+- Web of trust: the three engines our users meet (GnuPG on the desktop,
+  pgpainless-wot on Android, sequoia-wot) give the same answers on our
+  keyring. sequoia-wot is the reference the other two follow.
+- Only Sequoia covers v6 and post-quantum today. Debian's librnp covers
+  neither.
+- Cost of Sequoia from C: a small Rust shim, and Debian's crate versions.
+
 ## Next
 
-1. Sequoia with Nettle (Debian's backend), to clear the RSA artefact.
-2. Explain the depth-2 difference between sequoia-wot and GnuPG.
-3. pgpainless-wot (foodjis for Android, beedjis) on the same keyring and
-   root.
-4. Post-quantum in Sequoia; librnp built on Botan 3 with v6 and PQC.
-5. A C-callable shim over sequoia-openpgp: size and cost.
+1. librnp upstream built on Botan 3 with v6 and post-quantum, for a fair
+   comparison (not in Debian).
+2. sequoia-wot through the shim, against `reach.py`, on credibility-style
+   roots (several, with amounts) once § 5.1 is designed.
+3. Fuzz the shim's entry point.

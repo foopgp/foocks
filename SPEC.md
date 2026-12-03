@@ -4,7 +4,7 @@
 of trust. It replaces onak-foopgp, which runs keys.foopgp.org; it is tried on
 keydev.foopgp.org first.
 
-Status: **draft 0.3, 2026-12-03.** Nothing here is implemented. Sections
+Status: **draft 0.4, 2026-12-03.** Nothing here is implemented. Sections
 marked *Open* wait for a decision; the list is gathered in § 15.
 
 Key words MUST, SHOULD and MAY are used as in RFC 2119.
@@ -24,7 +24,7 @@ foocks:
 - verifies every signature it keeps;
 - keeps a certificate only while a path of certifications links it to one of
   its trust roots, after a grace period for newcomers;
-- accepts only certificates in the PGP ID format (§ 3.2);
+- can be restricted to certificates in the PGP ID format (§ 3.2);
 - writes a journal of what it receives and what becomes of it, and mails the
   people concerned when something needs their attention, always signed and
   always encrypted;
@@ -60,9 +60,12 @@ foocks:
 
 ### 3.2 PGP ID format
 
-foocks accepts **only** certificates in PGP ID format. There is no option:
-one shape of certificate, one place for certifications, an eid always present
-for the collision checks. A certificate in PGP ID format has, live:
+`pgpid_only` (default `false`) restricts foocks to certificates in PGP ID
+format. It is an option, not the rule: on keys.foopgp.org in 2026-12, half of
+the certificates the web of trust authenticates from the root are older
+certificates without an eid uid (eval/EVALUATION.md). With `pgpid_only =
+true`: one shape of certificate, one place for certifications, an eid always
+present for the collision checks. A certificate in PGP ID format has, live:
 
 1. exactly one eid uid;
 2. at least one uid carrying an email address;
@@ -71,13 +74,16 @@ for the collision checks. A certificate in PGP ID format has, live:
 The eid itself is **not checked** beyond being a non-empty value after
 `UID:urn:eid:`: today's eids start with `u4` or `u5`, and foocks must accept
 the `u6`, `u7`… of tomorrow without a new version. A certificate that loses
-one of the three (its eid uid revoked, say) is no longer accepted; the
-stored copy is handled as unreachable (§ 5.2).
+one of the three (its eid uid revoked, say) is no longer in PGP ID format;
+under `pgpid_only = true` it is no longer accepted, and the stored copy is
+handled as unreachable (§ 5.2).
 
 ### 3.3 Where certifications are kept
 
-Certifications are kept **only on the live eid uid**; those on other uids
-are dropped.
+On a certificate in PGP ID format, certifications are kept **only on the
+live eid uid**; those on its other uids are dropped. On any other
+certificate (accepted when `pgpid_only = false`), they are kept on every
+live uid, and any of them counts for reachability.
 
 A certification is kept when its issuer's certificate is on the server and
 the signature verifies. One certification per issuer and uid: the latest
@@ -283,6 +289,7 @@ cases arise:
 | Rule | Binding |
 |---|---|
 | trust roots | yes |
+| `pgpid_only` | yes |
 | `max_depth` | yes |
 | block list | yes |
 | `max_certs_per_uid` | no |
@@ -331,7 +338,16 @@ A summary to the admins every `report_period` (default 7 days).
 - Limits on request rate per client address, and on request size at the
   HTTP level (a denial-of-service limit, not a certificate rule).
 
-### 12.1 Libraries to evaluate
+### 12.1 Libraries
+
+**Decided (2026-12-03): Sequoia as packaged in Debian**, `sequoia-openpgp`
+and `sequoia-wot`, called from the C code through a small Rust shim, with the
+OpenSSL backend (Debian ships it as the `crypto-openssl` feature). Neither v6
+nor post-quantum is needed now; what matters is that the path is open:
+post-quantum (RFC 9980) is in Sequoia since 2.4.0, with the OpenSSL and
+RustCrypto backends but not Nettle, and Debian testing has 2.4.2, unstable
+2.5.1. Evaluation in eval/EVALUATION.md; what follows is the candidate list
+it started from.
 
 For signature verification and for web of trust computations (reachability,
 and later credibility). Criteria: a C interface or one callable from C;
@@ -375,7 +391,7 @@ the block list, multi-search.
 2. Credibility notes (§ 5.1), with beedjis.
 3. Deletion by the holder: statement format (§ 5.3).
 4. Synchronisation transport (§ 9.3).
-5. Libraries for signatures and web of trust, after evaluation (§ 12.1).
+5. ~~Libraries~~: Sequoia from Debian (§ 12.1).
 6. Send the multi-search proposal and the HKP patch to the draft's editor
    (waiting since 2026-10-02).
 7. Ask onak's author for the move to GPL-3.0-only (§ 14).
@@ -384,8 +400,10 @@ the block list, multi-search.
    eval/EVALUATION.md).
 9. Migration: certifications made on legacy uids (`Name (u4=…) <address>`)
    are dropped by § 3.3; on keys.foopgp.org, 2 certificates in PGP ID format
-   are linked to the root only that way. Certify their eid uids first, or a
-   transition rule.
+   are linked to the root only that way. Their eid uids are being certified
+   before the move.
+10. Default of `pgpid_only` (§ 3.2): `false` while older certificates are
+    still common; `true` on keydev.foopgp.org for testing?
 
 ## References
 

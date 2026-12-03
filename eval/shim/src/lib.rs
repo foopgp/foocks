@@ -10,6 +10,23 @@ use std::collections::HashMap;
 use std::ffi::{c_char, CString};
 use std::fmt::Write;
 
+/// A uid as one TSV field and part of a C string: control characters and
+/// backslashes as \xHH, invalid UTF-8 replaced. A NUL kept as is would cut
+/// the C string and lose the whole report.
+fn escape(v: &[u8]) -> String {
+    let mut o = String::new();
+    for c in String::from_utf8_lossy(v).chars() {
+        if c.is_control() || c == '\\' {
+            for b in c.to_string().bytes() {
+                let _ = write!(o, "\\x{:02x}", b);
+            }
+        } else {
+            o.push(c);
+        }
+    }
+    o
+}
+
 fn report(data: &[u8]) -> openpgp::Result<String> {
     let p = StandardPolicy::new();
     let certs: Vec<Cert> = CertParser::from_bytes(data)?.filter_map(|c| c.ok()).collect();
@@ -28,7 +45,7 @@ fn report(data: &[u8]) -> openpgp::Result<String> {
         for (u, ua) in c.userids().enumerate() {
             let live = ua.clone().with_policy(&p, None).is_ok()
                 && !matches!(ua.revocation_status(&p, None), RevocationStatus::Revoked(_));
-            writeln!(out, "U\t{}\t{}\t{}\t{}", fpr, u, live as u8, String::from_utf8_lossy(ua.userid().value()).replace(['\t', '\n'], " "))?;
+            writeln!(out, "U\t{}\t{}\t{}\t{}", fpr, u, live as u8, escape(ua.userid().value()))?;
             for sig in ua.certifications() {
                 let issuer = sig.get_issuers().into_iter().next();
                 let signer = issuer.as_ref().and_then(|h| by_id.get(&openpgp::KeyID::from(h)));

@@ -1,0 +1,72 @@
+# Test keyring
+
+One certificate per rule of SPEC.md (§ 3, § 5.1), with the answer foocks
+must give, for `pgpid_only = false` and `pgpid_only = true`. Every name and
+address is made up (`example.org`); the eids start with `u4TEST`.
+
+| File | What |
+|---|---|
+| `keyring.pgp` | the certificates, binary |
+| `late.pgp` | GHOST, the issuer of UNK's certification, to submit after the rest |
+| `expected.tsv` | label, fingerprint, version, expected answer for each `pgpid_only` value, case |
+| `blocklist.txt` | the block list (§ 3.4): BLOCK's fingerprint |
+| `secrets.pgp` | the secret keys, **for tests only**: to make new certifications, revocations and signed deletion requests (§ 5.3) |
+| `gen/` | the generator (Sequoia, OpenSSL backend) |
+| `check.py` | a model of the rules in Python, run on what a signature library says of the keyring |
+
+Trust roots: R1 and R2. `max_depth`: 8.
+
+An answer is a depth (`0` for a root), `unreachable`, `revoked` (kept
+stripped, § 5.2), `refused` (not stored), or `open` where SPEC.md has not
+decided yet.
+
+## Cases
+
+| Label | Case | `false` | `true` |
+|---|---|---|---|
+| R1, R2 | trust roots | 0 | 0 |
+| A, B | chain from R1, on the eid uid | 1, 2 | 1, 2 |
+| H1…H9 | chain from R2 | 1…8, H9 unreachable | same |
+| LEG, LEGB | legacy uid `Name (u4=…) <address>`, no eid uid | 1, 2 | refused |
+| P | PGP ID; R1 certified its email uid only | unreachable | unreachable |
+| ISO | PGP ID, no certification | unreachable | unreachable |
+| REVCER | revoked by its holder | revoked | revoked |
+| X | certified only by REVCER | unreachable | unreachable |
+| EXPC | expired | open | open |
+| Y | certified by EXPC while it was valid | unreachable | unreachable |
+| Z | R1's certification, revoked by R1 | unreachable | unreachable |
+| UNK | issuer absent (GHOST) | unreachable, 2 after `late.pgp` | same |
+| TWOEID | two live eid uids | 1 | refused |
+| EIDREV | eid uid revoked | unreachable | refused |
+| NOFN | no `FN:` uid | 1 | refused |
+| COLL1, COLL2 | same email address, two eids: collision mail (§ 8) | 1 | 1 |
+| U6 | eid of a future form (`u6…`) | 1 | 1 |
+| NUL | an extra uid holding a NUL byte | 1 | 1 |
+| BADSIG | R1's certification does not verify | unreachable | unreachable |
+| SHA1 | R1's certification uses SHA-1 | open | open |
+| PQ6 | version 6, ML-DSA-65+Ed25519 | refused | refused |
+| PQV4 | certified only by PQ6 | unreachable | unreachable |
+| BLOCK | block-listed | refused | refused |
+
+## Checking a library
+
+```
+eval/rnp_bench tests/keyring/keyring.pgp > rnp.tsv
+python3 tests/keyring/check.py rnp.tsv
+cat tests/keyring/keyring.pgp tests/keyring/late.pgp > all.pgp
+eval/rnp_bench all.pgp > rnp-all.tsv
+python3 tests/keyring/check.py rnp-all.tsv --late
+```
+
+Same with `eval/sq-bench`. On 2026-12-03, Sequoia 2.5.1 gives every
+expected answer; librnp 0.17.1 fails on Z (eval/EVALUATION.md, round 4).
+
+## Regenerating
+
+The keys are random: regenerating changes every fingerprint, and
+`expected.tsv` with them. Regenerate only when a case is added or changed,
+and commit all the files together.
+
+```
+cd tests/keyring/gen && cargo run --release -- ..
+```

@@ -417,6 +417,12 @@ the block list, multi-search.
     Rust team to leave the backend to the application in `sequoia-wot` and
     `sequoia-cert-store` (their `enable-nettle.patch`), or carry the
     upstream crate in foocks.
+12. Expired certificates (tests/keyring, EXPC): kept, and for how long?
+    Reachable themselves? Their certifications no longer carry others
+    (§ 5.1 asks a live issuer), even those made while they were valid (Y).
+13. User IDs holding a NUL byte or other control characters (tests/keyring,
+    NUL): drop the uid, as one that is not UTF-8 (§ 12.1). None on
+    keys.foopgp.org in 2026-12.
 
 ## References
 

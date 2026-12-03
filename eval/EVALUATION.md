@@ -178,10 +178,59 @@ with trixie's `rustc` and `cargo` 1.85.1. Same C test program.
   a certification whose issuer is absent (SPEC § 3.5).
 - Sequoia versions: trixie 2.0.0, testing 2.4.2, unstable 2.5.1.
 
+## Round 4 (same day): fuzzing the shim, test keyring
+
+### Fuzzing
+
+`shim/fuzz/`: a cargo-fuzz (libFuzzer) target that calls `fsq_report` the
+way the C side does, on `sequoia-openpgp` 2.0.0 (trixie's version), seeded
+with the 131 certificates of keys.foopgp.org and the post-quantum test
+keyring (the seeds stay out of the repository).
+
+20 minutes, 3 processes: **5.9 million inputs, no crash, no
+out-of-memory (limit 1 GB), no timeout (limit 10 s)**. Coverage was still
+growing at the end (8 115 edges, 3 465 inputs kept): a first pass, not a
+saturation. To be run longer, and again on each Sequoia version we take.
+
+Why it is worth doing on a memory-safe language: `catch_unwind` stops a
+panic at the C boundary, not a stack overflow, an abort on allocation
+failure, or a computation that does not end; each would bring the server
+down. Checked by hand as well: 10 000 nested compressed packets (Sequoia's
+recursion limit stops them; empty report, 20 ms), a packet declaring 4 GB
+(error, 20 ms).
+
+**Found by reading, not by the fuzzer** (it returns NULL, it does not
+crash): a uid holding a NUL byte made `CString::new` fail, and the **whole**
+report was lost, every other certificate of the submission with it. Shown
+with a generated certificate; fixed: control characters and backslashes are
+written `\xHH`. On keys.foopgp.org that changes 17 uids, all for their
+backslashes (`NOTE:` uids in vCard escaping, `\,` and `\n`); none holds a
+real control character.
+
+### Test keyring
+
+`tests/keyring/`: 36 certificates, one per rule of SPEC.md § 3 and § 5.1,
+with the expected answer for `pgpid_only = false` and `true`, and
+`check.py`, a model of the rules run on a library's report.
+
+- Sequoia 2.5.1: **every expected answer**, with and without the late
+  certificate.
+- **librnp 0.17.1 does not honour a certification revocation made by the
+  certifier** (case Z): it reports R1's revocation of its own certification
+  as invalid, and keeps counting the certification. Sequoia and GnuPG
+  (`rev:!`) find it good. A certifier could not withdraw a certification.
+- librnp also refuses the SHA-1 certification of 2026 (as Sequoia does) and
+  skips the version 6 certificate and what it signed (as in round 2).
+- Cases left `open` because SPEC.md has not decided: the expired certifier
+  (EXPC), the SHA-1 certification, the uid holding a NUL byte (§ 15, 8, 12,
+  13).
+
 ## Findings so far
 
 - Signature verdicts: librnp and Sequoia agree on our keyring; policy
   (SHA-1) is the only difference, and it is ours to set.
+- On the test keyring, librnp misses certification revocations made by the
+  certifier (round 4); Sequoia gives every expected answer.
 - Web of trust: the three engines our users meet (GnuPG on the desktop,
   pgpainless-wot on Android, sequoia-wot) give the same answers on our
   keyring. sequoia-wot is the reference the other two follow.
@@ -197,4 +246,5 @@ with trixie's `rustc` and `cargo` 1.85.1. Same C test program.
    comparison (not in Debian).
 2. sequoia-wot through the shim, against `reach.py`, on credibility-style
    roots (several, with amounts) once § 5.1 is designed.
-3. Fuzz the shim's entry point.
+3. ~~Fuzz the shim's entry point~~ (round 4); fuzz foocks' own packet code
+   from its first commit (SPEC § 12).

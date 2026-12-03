@@ -2,7 +2,7 @@
 use openpgp::cert::prelude::*;
 use openpgp::parse::Parse;
 use openpgp::policy::{HashAlgoSecurity, Policy, StandardPolicy};
-use openpgp::types::RevocationStatus;
+use openpgp::types::{RevocationStatus, SignatureType};
 use openpgp::KeyHandle;
 use sequoia_openpgp as openpgp;
 use std::collections::HashMap;
@@ -29,9 +29,9 @@ fn main() -> anyhow::Result<()> {
         for (u, ua) in c.userids().enumerate() {
             let uvalid = ua.clone().with_policy(&p, None).is_ok();
             let urev = matches!(ua.revocation_status(&p, None), RevocationStatus::Revoked(_));
-            let text = String::from_utf8_lossy(ua.userid().value()).replace(['\t', '\n'], " ");
+            let text = String::from_utf8_lossy(ua.userid().value()).replace(['\t', '\n', '\0'], " ");
             println!("U\t{}\t{}\t{}\t{}\t{}", fpr, u, uvalid as u8, urev as u8, text);
-            for sig in ua.certifications() {
+            for sig in ua.certifications().chain(ua.other_revocations()) {
                 nsig += 1;
                 let issuer = sig.get_issuers().into_iter().next();
                 let kid = match &issuer {
@@ -45,7 +45,11 @@ fn main() -> anyhow::Result<()> {
                     Some(&i) => {
                         let signer = &certs[i];
                         let ok = signer.keys().any(|k| {
-                            sig.clone().verify_userid_binding(k.key(), c.primary_key().key(), ua.userid()).is_ok()
+                            if sig.typ() == SignatureType::CertificationRevocation {
+                                sig.clone().verify_userid_revocation(k.key(), c.primary_key().key(), ua.userid()).is_ok()
+                            } else {
+                                sig.clone().verify_userid_binding(k.key(), c.primary_key().key(), ua.userid()).is_ok()
+                            }
                         });
                         if !ok { "invalid" }
                         else if p.signature(sig, HashAlgoSecurity::CollisionResistance).is_err() { "policy" }

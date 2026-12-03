@@ -1,0 +1,8 @@
+[package]
+name = "sq-bench"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+sequoia-openpgp = { version = "2", default-features = false, features = ["crypto-rust", "allow-experimental-crypto", "allow-variable-time-crypto", "compression-deflate"] }
+anyhow = "1"

@@ -4,7 +4,7 @@
 of trust. It replaces onak-foopgp, which runs keys.foopgp.org; it is tried on
 keydev.foopgp.org first.
 
-Status: **draft 0.2, 2026-12-03.** Nothing here is implemented. Sections
+Status: **draft 0.3, 2026-12-03.** Nothing here is implemented. Sections
 marked *Open* wait for a decision; the list is gathered in § 15.
 
 Key words MUST, SHOULD and MAY are used as in RFC 2119.
@@ -24,7 +24,7 @@ foocks:
 - verifies every signature it keeps;
 - keeps a certificate only while a path of certifications links it to one of
   its trust roots, after a grace period for newcomers;
-- may be restricted to the PGP ID certificate format (§ 3);
+- accepts only certificates in the PGP ID format (§ 3.2);
 - writes a journal of what it receives and what becomes of it, and mails the
   people concerned when something needs their attention, always signed and
   always encrypted;
@@ -50,8 +50,7 @@ foocks:
 
 ### 3.1 Always
 
-- Version 4 keys. Version 3 is refused. *Open:* version 6 (RFC 9580); PGP ID
-  stays in v4 for now.
+- Version 4 keys; version 6 is prepared for (§ 3.5). Version 3 is refused.
 - Every self-signature is verified cryptographically; a component without a
   valid binding self-signature is dropped; a certificate whose primary key has
   no valid self-signature is refused.
@@ -61,23 +60,24 @@ foocks:
 
 ### 3.2 PGP ID format
 
-A certificate in PGP ID format has, live:
+foocks accepts **only** certificates in PGP ID format. There is no option:
+one shape of certificate, one place for certifications, an eid always present
+for the collision checks. A certificate in PGP ID format has, live:
 
 1. exactly one eid uid;
 2. at least one uid carrying an email address;
 3. a uid `FN:<name>`.
 
-*Open — JJB is considering making this mandatory rather than an option.*
-Mandatory would simplify the implementation (one shape of certificate, one
-place for certifications, eid always present for the collision checks); an
-option keeps foocks usable as a general key server. This draft writes the
-option `pgpid_only` and marks the places a mandatory format would simplify
-with **[PGPID]**.
+The eid itself is **not checked** beyond being a non-empty value after
+`UID:urn:eid:`: today's eids start with `u4` or `u5`, and foocks must accept
+the `u6`, `u7`… of tomorrow without a new version. A certificate that loses
+one of the three (its eid uid revoked, say) is no longer accepted; the
+stored copy is handled as unreachable (§ 5.2).
 
 ### 3.3 Where certifications are kept
 
-With `pgpid_only`, certifications are kept **only on the live eid uid**;
-those on other uids are dropped. Without it, on every live uid. **[PGPID]**
+Certifications are kept **only on the live eid uid**; those on other uids
+are dropped.
 
 A certification is kept when its issuer's certificate is on the server and
 the signature verifies. One certification per issuer and uid: the latest
@@ -100,6 +100,26 @@ option, renamed. Its first use was the "Evil32" set (2014): 24 000
 certificates generated so that their 32-bit short key IDs collide with those
 of real keys of the strong set, to show how unsafe short IDs are. onak ships
 the list (`doc/evil32.blacklist`).
+
+### 3.5 Versions and algorithms to come
+
+Version 6 certificates (RFC 9580) and post-quantum algorithms
+([draft-ietf-openpgp-pqc]) are not accepted at first, but nothing in foocks
+may assume version 4:
+
+- fingerprints are of variable length (20 bytes in v4, 32 in v6), and so are
+  key IDs and their derivation; the store, the indexes, the journal and HKP
+  carry them as such;
+- algorithms are numbers foocks does not interpret: it asks the signature
+  library whether a signature verifies, and the library's support decides
+  what is accepted (§ 12.1);
+- packets are kept whole: a field foocks does not understand is never
+  rewritten or dropped;
+- size thinking allows post-quantum material: an ML-DSA public key or
+  signature is a few kilobytes, not a few hundred bytes.
+
+Accepting v6 or a post-quantum algorithm is then a configuration and test
+matter, plus what PGP ID decides for its own certificates.
 
 ## 4. Submission
 
@@ -248,7 +268,7 @@ synchronises with servers whose rules are compatible.
 ### 9.2 Rules
 
 The rules are the configuration items that decide what is kept: trust roots,
-`max_depth`, `grace_period`, `pgpid_only`, `max_certs_per_uid`,
+`max_depth`, `grace_period`, `max_certs_per_uid`,
 `revoked_retention`, the block list. Their canonical form is hashed; the hash
 is published (`/pks/rules`, with the rules themselves) and compared when two
 servers pair.
@@ -263,7 +283,6 @@ cases arise:
 | Rule | Binding |
 |---|---|
 | trust roots | yes |
-| `pgpid_only` | yes |
 | `max_depth` | yes |
 | block list | yes |
 | `max_certs_per_uid` | no |
@@ -304,15 +323,38 @@ A summary to the admins every `report_period` (default 7 days).
 - Written in C (C17). It reads packets sent by anyone: the packet parser is
   fuzzed from the first commit (libFuzzer or AFL++), and the tests run under
   AddressSanitizer and UndefinedBehaviorSanitizer.
-- **No home-made cryptography.** Signature verification by a library.
-  Candidate: **librnp** (RNP's C API; `librnp-dev` 0.17.1 in Debian trixie);
-  `sequoia-octopus-librnp` offers the same API on Sequoia. To evaluate first
-  against PGP ID certificates.
+- **No home-made cryptography.** Signature verification, and the web of
+  trust computations, by libraries chosen after evaluation (§ 12.1).
 - Privilege separation: the process that reads network input cannot write
   the store directly. systemd hardening (no new privileges, read-only file
   system but the store, system call filter).
 - Limits on request rate per client address, and on request size at the
   HTTP level (a denial-of-service limit, not a certificate rule).
+
+### 12.1 Libraries to evaluate
+
+For signature verification and for web of trust computations (reachability,
+and later credibility). Criteria: a C interface or one callable from C;
+licence compatible with GPL-2.0-only; packaged in Debian; v6 and
+post-quantum support, present or planned; speed on the ~1 000 certificates
+of keys.foopgp.org; and the **same answers as foodjis and beedjis** on the
+same keyring.
+
+| Candidate | What it is | To check |
+|---|---|---|
+| Sequoia (`sequoia-openpgp`, `sequoia-wot`) | Rust; RFC 9580 (v6); its web of trust engine is the one pgpainless-wot ports | Sequoia no longer has a C interface of its own: we would write a small Rust shim, or go through `sequoia-octopus-librnp`; licence (LGPL-2.0-or-later, to confirm) |
+| librnp (RNP, Thunderbird's library) | C interface; `librnp0` 0.17.1 in Debian trixie; BSD-2-Clause | v6 and post-quantum are build options: is Debian's build made with them; no web of trust: reachability would be ours |
+| GnuPG | what foodjis on the desktop uses, through pgpid (pgpid runs `gpg` and reads its colon output; `pgpid trustdb` sets the anchors) | a `gpg` process per request and one trustdb per home do not fit a server; but its trust model (`--trust-model pgp`, depth, ownertrust) is the reference foodjis desktop users see |
+| pgpainless-wot | what foodjis on Android and beedjis use (Java, on Bouncy Castle) | Java cannot sit in a C server, and Apache-2.0 code cannot be copied into GPL-2.0-only; what we take is the **behaviour**: same test keyrings, same expected answers |
+
+From our own code, **pgpid** (C) brings a packet reader (`packets.c`) and
+the eid handling (`eid.c`), with no cryptography in them: it leaves
+verification to `gpg`. JJB and I wrote it, under GPL-3.0-only: we can
+relicense the parts we take into foocks under GPL-2.0-only. And the rules
+learned on foodjis for Android carry over as tests: count only the paths
+whose target is the certificate asked about (pgpainless-wot also answers for a
+copied uid on another certificate), and drop a uid that is not UTF-8 rather
+than the whole certificate.
 
 ## 13. Not taken from onak
 
@@ -329,20 +371,20 @@ the block list, multi-search.
 
 ## 15. Open questions
 
-1. PGP ID format: option, or mandatory (§ 3.2).
-2. Version 6 certificates (§ 3.1).
-3. Credibility notes (§ 5.1), with beedjis.
-4. Deletion by the holder: statement format (§ 5.3).
-5. Synchronisation transport (§ 9.3).
-6. Signature library: librnp, after evaluation (§ 12).
-7. Send the multi-search proposal and the HKP patch to the draft's editor
+1. When to accept version 6 and post-quantum certificates (§ 3.5).
+2. Credibility notes (§ 5.1), with beedjis.
+3. Deletion by the holder: statement format (§ 5.3).
+4. Synchronisation transport (§ 9.3).
+5. Libraries for signatures and web of trust, after evaluation (§ 12.1).
+6. Send the multi-search proposal and the HKP patch to the draft's editor
    (waiting since 2026-10-02).
-8. Ask onak's author for the move to GPL-3.0-only (§ 14).
+7. Ask onak's author for the move to GPL-3.0-only (§ 14).
 
 ## References
 
 - [RFC 4880] OpenPGP Message Format.
 - [RFC 9580] OpenPGP (version 6 keys).
+- [draft-ietf-openpgp-pqc] Post-Quantum Cryptography in OpenPGP.
 - [draft-ietf-openpgp-hkp-01] OpenPGP HTTP Keyserver Protocol.
 - [draft-foopgp-openpgp-vcard-00] vCard properties in OpenPGP user IDs.
 - [draft-nwjw-openpgp-cert-d-00] Shared PGP Certificate Directory.

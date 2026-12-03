@@ -6,4 +6,4 @@ the server's trust roots.
 
 Not implemented yet: see [SPEC.md](SPEC.md).
 
-Licence: GPL-3.0-only (`LICENSES/`).
+Licence: GPL-2.0-only (`LICENSES/`).

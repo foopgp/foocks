@@ -4,7 +4,7 @@
 of trust. It replaces onak-foopgp, which runs keys.foopgp.org; it is tried on
 keydev.foopgp.org first.
 
-Status: **draft 0.1, 2026-12-03.** Nothing here is implemented. Sections
+Status: **draft 0.2, 2026-12-03.** Nothing here is implemented. Sections
 marked *Open* wait for a decision; the list is gathered in § 15.
 
 Key words MUST, SHOULD and MAY are used as in RFC 2119.
@@ -81,9 +81,13 @@ those on other uids are dropped. Without it, on every live uid. **[PGPID]**
 
 A certification is kept when its issuer's certificate is on the server and
 the signature verifies. One certification per issuer and uid: the latest
-(a later revocation of it replaces it). *Open:* what to do with a
-certification whose issuer is not (yet) on the server — keep it unverified,
-not counted, and verify it when the issuer arrives; or drop it.
+(a later revocation of it replaces it).
+
+A certification whose issuer is not on the server is kept **unverified** and
+not counted for reachability. It is verified when the issuer's certificate
+arrives, and dropped if it fails. If the issuer does not arrive within
+`grace_period` (§ 5.2) of the certification's arrival, the certification is
+dropped.
 
 The number of certifications per uid has a ceiling (`max_certs_per_uid`,
 512 as in onak-foopgp); past it, the oldest go first. There is **no** ceiling
@@ -137,10 +141,10 @@ others. To be designed with the beedjis weights, not before.
 - A certificate that was reachable and stops being so (its certifier revoked,
   a root removed) gets the same grace period from that moment; its holder is
   told, by encrypted mail (§ 8), at the start and before deletion.
-- **Revoked certificates.** *Open:* a revoked certificate must stay served
-  long enough for clients to learn the revocation; deleting it at once hides
-  it. Proposal: keep a revoked certificate, stripped to primary key +
-  revocation + eid uid, for `revoked_retention` (default 1 year).
+- **Revoked certificates** stay served long enough for clients to learn the
+  revocation: deleting one at once would hide it. A revoked certificate is
+  kept, stripped to primary key + revocation + eid uid, for
+  `revoked_retention` (default 1 year) after the revocation.
 - Each server remembers, **locally**, the fingerprints it deleted and when
   their grace period started. A peer may send such a certificate back
   (§ 9): it does not start a new grace period. This memory is not sent to
@@ -149,10 +153,13 @@ others. To be designed with the beedjis weights, not before.
 ### 5.3 Deletion by the holder
 
 The holder of a certificate may ask for its deletion with a request signed
-by that certificate. *Open:* the form — HKP has no delete; proposal:
-`POST /pks/delete` carrying a signed statement naming the fingerprint and a
-date, refused if older than a few minutes. Deletion then goes through the
-cluster like any rule result: every server applies the same signed request.
+by that certificate. HKP has no delete, so foocks adds `POST /pks/delete`,
+carrying a signed statement naming the fingerprint and a date; it is refused
+when older than a few minutes. *Open:* the exact statement format.
+
+This is not a propagated deletion (§ 9.1): the authority is the holder's
+signature, which every server of the cluster can check for itself. The
+request is passed to the peers like a certificate, and each applies it.
 
 ## 6. Lookup
 
@@ -212,10 +219,18 @@ Nothing is sent where the holder is in doubt.
 
 | Event | To |
 |---|---|
-| Email collision: one address on certificates with different eids, or on two certificates at all *(Open: which)* | admins; holders of the **reachable** certificates involved |
+| Email collision: one address on certificates with different eids | admins; holders of the **reachable** certificates involved |
 | A reachable certificate becomes unreachable; and before its deletion | its holder |
 | Deletion at the holder's request | its holder (confirmation) |
 | Periodic summary (§ 10) | admins |
+
+Only that collision triggers mail for now. This is the part of foocks that
+will change most, with what we meet in practice; new cases come as new rows
+here.
+
+A certificate in such a situation is **not propagated** to the peers (§ 9.3)
+until the situation is resolved: a server does not spread what it is warning
+about.
 
 Admins are a list of certificates in the configuration (encryption needs
 certificates, not addresses). Rate limit per recipient. Mail goes through
@@ -236,14 +251,32 @@ The rules are the configuration items that decide what is kept: trust roots,
 `max_depth`, `grace_period`, `pgpid_only`, `max_certs_per_uid`,
 `revoked_retention`, the block list. Their canonical form is hashed; the hash
 is published (`/pks/rules`, with the rules themselves) and compared when two
-servers pair. *Open:* "compatible" — identical hashes only, or a defined
-tolerance (e.g. same roots, different grace period).
+servers pair.
+
+**Compatible** is not identical: there is a tolerance, decided rule by rule.
+Each rule is marked as *binding* (it must be equal on both servers) or not.
+A different grace period, for instance, does not break compatibility: one
+server deletes sooner, the other keeps a little longer, and neither sends
+the other what its own rules would refuse. First proposal, to be revised as
+cases arise:
+
+| Rule | Binding |
+|---|---|
+| trust roots | yes |
+| `pgpid_only` | yes |
+| `max_depth` | yes |
+| block list | yes |
+| `max_certs_per_uid` | no |
+| `grace_period` | no |
+| `revoked_retention` | no |
+
+The hash covers the binding rules only.
 
 ### 9.3 Synchronisation
 
 Merging is commutative, so servers only exchange certificates: each sends
 what changed since the peer's last visit, the receiver submits it to itself
-(§ 4). A certificate deleted by a server's own rules and sent back by a peer
+(§ 4). Certificates under a collision warning (§ 8) are held back. A certificate deleted by a server's own rules and sent back by a peer
 is handled by § 5.2 (local memory). *Open:* the transport — a "changes since"
 feed over HTTPS between peers, or git fetch between flat git backends, or
 both.
@@ -283,15 +316,14 @@ A summary to the admins every `report_period` (default 7 days).
 
 ## 13. Not taken from onak
 
-Version 3 keys; onak's synchronisation (keyd, mail-based `syncsites`); the
-choice of many hash backends. Kept and improved: the journal, the reports,
+Version 3 keys; onak's synchronisation (keyd, mail-based `syncsites`). Kept and improved: the journal, the reports,
 the block list, multi-search.
 
 ## 14. Licence and deployment
 
-- **GPL-3.0-only.** onak's code is GPL-2.0-only, which cannot be combined
-  with it in one program: onak is read for compatibility only. Should
-  onak's test scripts be reused, they stay separate files under GPL-2.0-only.
+- **GPL-2.0-only**, like onak, so that onak's code can be reused where it
+  helps. Once foocks stands, we ask onak's author for permission to move it
+  to GPL-3.0-only.
 - Tried on ram4.foopgp.org as **keydev.foopgp.org**, with a copy of
   keys.foopgp.org's certificates imported.
 
@@ -299,16 +331,13 @@ the block list, multi-search.
 
 1. PGP ID format: option, or mandatory (§ 3.2).
 2. Version 6 certificates (§ 3.1).
-3. Certifications whose issuer is unknown (§ 3.3).
-4. Credibility notes (§ 5.1), with beedjis.
-5. Revoked certificates: how long they stay (§ 5.2).
-6. Deletion by the holder: request format (§ 5.3).
-7. Which collisions trigger mail (§ 8).
-8. Rule compatibility between servers (§ 9.2), and synchronisation
-   transport (§ 9.3).
-9. Signature library: librnp, after evaluation (§ 12).
-10. Send the multi-search proposal and the HKP patch to the draft's editor
-    (waiting since 2026-10-02).
+3. Credibility notes (§ 5.1), with beedjis.
+4. Deletion by the holder: statement format (§ 5.3).
+5. Synchronisation transport (§ 9.3).
+6. Signature library: librnp, after evaluation (§ 12).
+7. Send the multi-search proposal and the HKP patch to the draft's editor
+   (waiting since 2026-10-02).
+8. Ask onak's author for the move to GPL-3.0-only (§ 14).
 
 ## References
 

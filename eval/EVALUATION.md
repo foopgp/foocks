@@ -225,6 +225,15 @@ with the expected answer for `pgpid_only = false` and `true`, and
   (EXPC), the SHA-1 certification, the uid holding a NUL byte (§ 15, 8, 12,
   13).
 
+## Round 5 (2026-12-04): refusing SHA-1 at any date
+
+`sq-bench/src/bin/sha1count.rs`: Sequoia's standard policy, then the same
+with SHA-1 refused whatever the date. On keys.foopgp.org: 127 of 131
+certificates valid and 402 user IDs in both cases; no certificate is lost.
+840 third-party certifications use SHA-1, most from issuers absent from the
+server; none can carry reachability: the eid uids date from 2025 on, and SHA-1
+certifications made after 2013 are already refused.
+
 ## Findings so far
 
 - Signature verdicts: librnp and Sequoia agree on our keyring; policy

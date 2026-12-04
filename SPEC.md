@@ -59,12 +59,13 @@ foocks:
 - A certificate whose fingerprint is on the **block list** (§ 3.4) is refused.
 - A user ID holding a control character (U+0000 to U+001F, U+007F) is
   dropped, as one that is not UTF-8.
-- Signature policy: Sequoia's standard policy, the library's own (§ 12.1).
-  For SHA-1, it refuses certifications made after 2013-02-01 and every
-  signature made after 2023-02-01; PGPainless (foodjis on Android, beedjis)
-  refuses every SHA-1 signature made after 2013-02-01. The two differ only on
-  SHA-1 self-signatures of 2013 to 2023; on keys.foopgp.org they authenticate
-  the same certificates (eval/EVALUATION.md, round 2).
+- SHA-1: `accept_sha1` (default `false`) accepts or refuses every SHA-1
+  signature, whatever its date. No cut-off dates: the libraries' own
+  (Sequoia: 2013 for certifications, 2023 for self-signatures; PGPainless:
+  2013 for all) are arbitrary and invisible to the people concerned. On
+  keys.foopgp.org in 2026-12, refusing SHA-1 costs no certificate and no user
+  ID beyond what Sequoia's standard policy already refuses
+  (eval/EVALUATION.md, round 5). MD5 and RIPEMD-160 are always refused.
 
 ### 3.2 PGP ID format
 
@@ -184,10 +185,12 @@ others. To be designed with the beedjis weights, not before.
   kept, stripped to primary key + revocation + eid uid, for
   `revoked_retention` (default 1 year) after the revocation.
 - **Expired certificates** are kept as they are, and served like any other,
-  for `expired_retention` (default 1 year) after their expiry, reachable or
+  for `expired_retention` (default 2 years) after their expiry, reachable or
   not; then deleted. A new self-signature that extends the expiry makes the
   certificate live again. While expired, its certifications do not count for
-  reachability (§ 5.1 asks a live issuer).
+  reachability (§ 5.1 asks a live issuer), unless
+  `expired_certifiers_count` (default `false`) is set: then the
+  certifications it made before its expiry still count.
 - A deleted certificate is **forgotten**: no list of deleted fingerprints is
   kept. It may come back legitimately (a test entity put to use later, a
   holder who gets certified at last), and comes back as a new certificate,
@@ -295,7 +298,8 @@ synchronises with servers whose rules are compatible.
 
 The rules are the configuration items that decide what is kept: trust roots,
 `max_depth`, `grace_period`, `max_certs_per_uid`,
-`revoked_retention`, `expired_retention`, the block list. Their canonical form is hashed; the hash
+`revoked_retention`, `expired_retention`, `expired_certifiers_count`,
+`accept_sha1`, the block list. Their canonical form is hashed; the hash
 is published (`/pks/rules`, with the rules themselves) and compared when two
 servers pair.
 
@@ -314,6 +318,8 @@ cases arise:
 | block list | yes |
 | `max_certs_per_uid` | no |
 | `grace_period` | no |
+| `expired_certifiers_count` | yes |
+| `accept_sha1` | yes |
 | `revoked_retention` | no |
 | `expired_retention` | no |
 
@@ -421,7 +427,7 @@ the block list, multi-search.
 6. Send the multi-search proposal and the HKP patch to the draft's editor
    (waiting since 2026-10-02).
 7. Ask onak's author for the move to GPL-3.0-only (§ 14).
-8. ~~Signature policy~~: Sequoia's standard policy (§ 3.1).
+8. ~~Signature policy~~: `accept_sha1`, no dates (§ 3.1).
 9. ~~Migration~~: the 2 certificates in PGP ID format linked to the root only
    through legacy uids have had their eid uids certified (2026-12-03).
 10. ~~Default of `pgpid_only`~~: `false`, keydev.foopgp.org included; `true`
@@ -430,8 +436,8 @@ the block list, multi-search.
     Rust team to leave the backend to the application in `sequoia-wot` and
     `sequoia-cert-store` (their `enable-nettle.patch`), or carry the
     upstream crate in foocks.
-12. ~~Expired certificates~~: kept as they are for `expired_retention`
-    (§ 5.2).
+12. ~~Expired certificates~~: kept as they are for `expired_retention`,
+    2 years (§ 5.2).
 13. ~~User IDs holding control characters~~: dropped (§ 3.1).
 14. Propagation between servers: a mechanism to come (JJB), meant to make
     the rules compatibility of § 9.2 unnecessary and to work with other HKP

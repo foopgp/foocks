@@ -208,7 +208,7 @@ fn main() -> Result<()> {
     case!(cases, "U6", u6, "1", "1", "eid of a future form (u6...): not checked");
     case!(cases, "NUL", nul, "1", "1", "an extra uid holds a NUL byte: that uid is dropped (§ 3.1)");
     case!(cases, "BADSIG", badsig, "unreachable", "unreachable", "R1's certification does not verify");
-    case!(cases, "SHA1", sha1, "unreachable", "unreachable", "R1's certification uses SHA-1, made in 2026: refused by the policy (§ 3.1)");
+    case!(cases, "SHA1", sha1, "unreachable", "unreachable", "R1's certification uses SHA-1, refused (accept_sha1 = false, § 3.1)");
     case!(cases, "PQ6", pq6, "refused", "refused", "version 6, ML-DSA-65+Ed25519: not accepted yet (§ 3.5)");
     case!(cases, "PQV4", pqv4, "unreachable", "unreachable", "certified only by PQ6: kept unverified (§ 3.5)");
     case!(cases, "BLOCK", block.clone(), "refused", "refused", "fingerprint in blocklist.txt");

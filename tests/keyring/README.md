@@ -14,7 +14,8 @@ address is made up (`example.org`); the eids start with `u4TEST`.
 | `gen/` | the generator (Sequoia, OpenSSL backend) |
 | `check.py` | a model of the rules in Python, run on what a signature library says of the keyring |
 
-Trust roots: R1 and R2. `max_depth`: 8.
+Trust roots: R1 and R2. `max_depth`: 8. The other options at their default
+(`accept_sha1 = false`, `expired_certifiers_count = false`).
 
 An answer is a depth (`0` for a root), `unreachable`, `revoked` (kept
 stripped, § 5.2), `expired` (kept as it is, § 5.2), or `refused` (not stored).

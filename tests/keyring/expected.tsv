@@ -30,7 +30,7 @@ COLL2	E2F0E57A71A11D13E842584C65EE130CC88B62CB	4	1	1	same email as COLL1, anothe
 U6	96F4655C463BC025C044E3E23D652452AAD203D6	4	1	1	eid of a future form (u6...): not checked
 NUL	62F885A5189D7EF3986966A3640516B4CF317020	4	1	1	an extra uid holds a NUL byte: that uid is dropped (§ 3.1)
 BADSIG	4C06CB53DF591555AB112087B67415620FDBCA28	4	unreachable	unreachable	R1's certification does not verify
-SHA1	3A2470119ECE8E11396BDBCAF34CCC6976FF5DDB	4	unreachable	unreachable	R1's certification uses SHA-1, made in 2026: refused by the policy (§ 3.1)
+SHA1	3A2470119ECE8E11396BDBCAF34CCC6976FF5DDB	4	unreachable	unreachable	R1's certification uses SHA-1, refused (accept_sha1 = false, § 3.1)
 PQ6	B2831E7E359FF250738E05598272A18E961BC3AC53998FC8AE540FB7C73F27A5	6	refused	refused	version 6, ML-DSA-65+Ed25519: not accepted yet (§ 3.5)
 PQV4	E6E2D8E7D591CA00C69AF71CDC428F3D03486C03	4	unreachable	unreachable	certified only by PQ6: kept unverified (§ 3.5)
 BLOCK	261D8F0C9623BE9AFF58441AADF5592F50532DE8	4	refused	refused	fingerprint in blocklist.txt

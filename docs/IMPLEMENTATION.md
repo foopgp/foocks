@@ -61,6 +61,25 @@ tests (`ctest`). Known limits, to lift with the store (step 3):
 - the grace periods need arrival times, which the store will keep: an
   unverified certification is kept for now, never dropped for its age.
 
+## Performance
+
+`tests/rules_bench` on keyrings made by `perfgen` (PGP ID certificates,
+each certified by 3 earlier ones at random), on a 2026 laptop (Ed25519
+verification by OpenSSL: 0.27 ms, `openssl speed ed25519`), 2026-12-04:
+
+| Certificates | Size | Parse | Rules (§ 3) | Reach (§ 5.1) |
+|---|---|---|---|---|
+| 131 (keys.foopgp.org) | 3.0 MB | 0.09 s | 0.39 s | < 0.001 s |
+| 1 000 | 1.8 MB | 0.18 s | 2.0 s | < 0.001 s |
+| 5 000 | 8.9 MB | 0.85 s | 10.3 s | 0.002 s |
+| 20 000 | 35.7 MB | 3.2 s | 38.9 s | 0.012 s |
+
+Linear. The rules cost what the signatures cost: about 2 ms per
+certificate here, its self-signatures and certifications verified. So the
+store keeps every verdict, and a signature is verified once, when it
+arrives; a cleaning run recomputes reachability (milliseconds) from the
+stored verdicts, not the signatures.
+
 ## Building
 
 CMake, as onak. The Rust part is built by cargo, offline, from the crates

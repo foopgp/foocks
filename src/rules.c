@@ -1,0 +1,332 @@
+/* rules.c - SPEC.md § 3: which certificates, uids and certifications are kept.
+ *
+ * Copyright 2026 Jean-Jacques Brucker (u4sRyUhEbNU5OwyLEjfSwaXAe_42.17-002.76) <jjbrucker@foopgp.org>
+ * Copyright 2026 Mnêmê (u5001777236237.945e_43.30_005.38 claude-opus-5-5) <mneme@foopgp.org>
+ *
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * Two passes over the ring. The first judges each certificate alone: is it
+ * refused, is it in PGP ID format, which uids stay. The second judges each
+ * certification, which needs to know about its issuer: is the issuer here
+ * and accepted, does the signature verify, is it the issuer's latest word.
+ */
+#include "foocks.h"
+
+#include <ctype.h>
+#include <stdlib.h>
+#include <string.h>
+
+void fk_rules_default(struct fk_rules *r)
+{
+    memset(r, 0, sizeof *r);
+    r->max_depth = 8;
+    r->max_certs_per_uid = 512;
+}
+
+const char *fk_refusal_name(enum fk_refusal r)
+{
+    switch (r) {
+    case FK_ACCEPTED: return "accepted";
+    case FK_BLOCKED: return "block list";
+    case FK_VERSION: return "version";
+    case FK_INVALID: return "no valid self-signature";
+    case FK_FORMAT: return "not in PGP ID format";
+    }
+    return "?";
+}
+
+bool fk_fpr_parse(const char *hex, struct fk_fpr *out)
+{
+    size_t n = 0;
+    int high = -1;
+    for (const char *p = hex; *p; p++) {
+        if (*p == ' ')
+            continue;
+        if (!isxdigit((unsigned char)*p) || n == sizeof out->b)
+            return false;
+        int v = isdigit((unsigned char)*p) ? *p - '0' : (tolower((unsigned char)*p) - 'a' + 10);
+        if (high < 0) {
+            high = v;
+        } else {
+            out->b[n++] = (uint8_t)(high << 4 | v);
+            high = -1;
+        }
+    }
+    if (high >= 0 || (n != 20 && n != 32))
+        return false;
+    out->len = (uint8_t)n;
+    return true;
+}
+
+bool fk_uid_is_clean(const uint8_t *s, size_t len)
+{
+    for (size_t i = 0; i < len;) {
+        uint8_t c = s[i];
+        if (c < 0x20 || c == 0x7f)
+            return false;
+        if (c < 0x80) {
+            i++;
+            continue;
+        }
+        /* UTF-8: the length from the first byte, then continuation bytes;
+         * no overlong form, no surrogate, nothing past U+10FFFF. */
+        size_t k;
+        uint32_t cp;
+        if ((c & 0xe0) == 0xc0) {
+            k = 1, cp = c & 0x1f;
+        } else if ((c & 0xf0) == 0xe0) {
+            k = 2, cp = c & 0x0f;
+        } else if ((c & 0xf8) == 0xf0) {
+            k = 3, cp = c & 0x07;
+        } else {
+            return false;
+        }
+        for (size_t j = 1; j <= k; j++) {
+            if (i + j >= len || (s[i + j] & 0xc0) != 0x80)
+                return false;
+            cp = cp << 6 | (s[i + j] & 0x3f);
+        }
+        if ((k == 1 && cp < 0x80) || (k == 2 && cp < 0x800) || (k == 3 && cp < 0x10000)
+            || (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff)
+            return false;
+        i += k + 1;
+    }
+    return true;
+}
+
+/* ----- the ring ----- */
+
+static void add(void *ctx, fsq_cert *cert, const char *error)
+{
+    struct fk_ring *r = ctx;
+    (void)error;
+    if (!cert)
+        return;
+    if (r->n == r->size) {
+        size_t size = r->size ? 2 * r->size : 64;
+        struct fk_entry *e = realloc(r->e, size * sizeof *e);
+        if (!e) {
+            fsq_cert_free(cert);
+            return;
+        }
+        r->e = e;
+        r->size = size;
+    }
+    memset(&r->e[r->n], 0, sizeof r->e[r->n]);
+    r->e[r->n].cert = cert;
+    r->e[r->n].depth = -1;
+    r->n++;
+}
+
+long fk_ring_add(struct fk_ring *ring, const uint8_t *data, size_t len)
+{
+    return fsq_parse(data, len, add, ring);
+}
+
+static void entry_clear(struct fk_entry *e)
+{
+    free(e->keep_uid);
+    free(e->keep);
+    free(e->issuer);
+    e->keep_uid = e->keep = NULL;
+    e->issuer = NULL;
+}
+
+void fk_ring_free(struct fk_ring *ring)
+{
+    for (size_t i = 0; i < ring->n; i++) {
+        entry_clear(&ring->e[i]);
+        fsq_cert_free(ring->e[i].cert);
+    }
+    free(ring->e);
+    memset(ring, 0, sizeof *ring);
+}
+
+size_t fk_ring_find(const struct fk_ring *ring, const uint8_t *issuer, size_t len)
+{
+    for (size_t i = 0; i < ring->n; i++) {
+        const struct fsq_facts *f = ring->e[i].facts;
+        if (!f)
+            continue;
+        if (len == f->fpr_len && !memcmp(issuer, f->fpr, len))
+            return i;
+        /* a key ID: the last 8 bytes of a v4 fingerprint, the first 8 of a v6 */
+        if (len == 8 && f->fpr_len == 20 && !memcmp(issuer, f->fpr + 12, 8))
+            return i;
+        if (len == 8 && f->fpr_len == 32 && !memcmp(issuer, f->fpr, 8))
+            return i;
+    }
+    return FK_NONE;
+}
+
+size_t fk_ring_find_fpr(const struct fk_ring *ring, const struct fk_fpr *fpr)
+{
+    for (size_t i = 0; i < ring->n; i++) {
+        const struct fsq_facts *f = ring->e[i].facts;
+        if (f && f->fpr_len == fpr->len && !memcmp(f->fpr, fpr->b, fpr->len))
+            return i;
+    }
+    return FK_NONE;
+}
+
+/* ----- first pass: each certificate alone ----- */
+
+static bool starts(const struct fsq_uid *u, const char *prefix)
+{
+    size_t n = strlen(prefix);
+    return u->len >= n && !memcmp(u->value, prefix, n);
+}
+
+static bool listed(const struct fk_fpr *list, size_t n, const struct fsq_facts *f)
+{
+    for (size_t i = 0; i < n; i++)
+        if (list[i].len == f->fpr_len && !memcmp(list[i].b, f->fpr, f->fpr_len))
+            return true;
+    return false;
+}
+
+static void judge_cert(struct fk_entry *e, const struct fk_rules *rules)
+{
+    const struct fsq_facts *f = e->facts;
+    e->keep_uid = calloc(f->n_uids ? f->n_uids : 1, 1);
+    e->keep = calloc(f->n_certifications ? f->n_certifications : 1, 1);
+    e->issuer = calloc(f->n_certifications ? f->n_certifications : 1, sizeof *e->issuer);
+    if (!e->keep_uid || !e->keep || !e->issuer)
+        abort();
+
+    /* Uids: bound to the key and clean are kept (revoked ones too, with
+     * their revocation); live are those not revoked. */
+    size_t eids = 0, eid = 0;
+    bool mail = false, fn = false;
+    for (size_t u = 0; u < f->n_uids; u++) {
+        const struct fsq_uid *uid = &f->uids[u];
+        e->keep_uid[u] = uid->bound && fk_uid_is_clean(uid->value, uid->len);
+        if (!e->keep_uid[u] || uid->revoked)
+            continue;
+        if (starts(uid, "UID:urn:eid:") && uid->len > strlen("UID:urn:eid:")) {
+            eids++;
+            eid = u;
+        }
+        if (memchr(uid->value, '@', uid->len))
+            mail = true;
+        if (starts(uid, "FN:"))
+            fn = true;
+    }
+    e->pgpid = eids == 1 && mail && fn;
+    e->eid_uid = e->pgpid ? eid : FK_NONE;
+
+    if (listed(rules->blocked, rules->n_blocked, f))
+        e->refusal = FK_BLOCKED;
+    else if (f->version != 4)
+        e->refusal = FK_VERSION;
+    else if (f->state == FSQ_INVALID)
+        e->refusal = FK_INVALID;
+    else if (rules->pgpid_only && !e->pgpid && f->state == FSQ_LIVE)
+        e->refusal = FK_FORMAT;
+    else
+        e->refusal = FK_ACCEPTED;
+}
+
+/* ----- second pass: each certification ----- */
+
+/* Same issuer: the same entry when known, the same bytes otherwise. */
+static bool same_issuer(const struct fk_entry *e, size_t a, size_t b)
+{
+    if (e->issuer[a] != FK_NONE || e->issuer[b] != FK_NONE)
+        return e->issuer[a] == e->issuer[b];
+    const struct fsq_certification *x = &e->facts->certifications[a];
+    const struct fsq_certification *y = &e->facts->certifications[b];
+    return x->issuer_len == y->issuer_len && !memcmp(x->issuer, y->issuer, x->issuer_len);
+}
+
+static void judge_certifications(struct fk_ring *ring, size_t i, const fsq_policy *policy, int64_t now,
+                                 const struct fk_rules *rules)
+{
+    struct fk_entry *e = &ring->e[i];
+    const struct fsq_facts *f = e->facts;
+
+    for (size_t n = 0; n < f->n_certifications; n++) {
+        const struct fsq_certification *c = &f->certifications[n];
+        e->issuer[n] = FK_NONE;
+        e->keep[n] = FK_DROP;
+        /* § 3.3: on the live eid uid of a PGP ID certificate, on any live
+         * uid of another. */
+        if (!e->keep_uid[c->uid] || f->uids[c->uid].revoked)
+            continue;
+        if (e->pgpid && c->uid != e->eid_uid)
+            continue;
+        size_t j = fk_ring_find(ring, c->issuer, c->issuer_len);
+        if (j == i)
+            continue;
+        if (j == FK_NONE || ring->e[j].refusal != FK_ACCEPTED) {
+            e->keep[n] = FK_UNVERIFIED; /* issuer absent: § 3.3 */
+            continue;
+        }
+        e->issuer[n] = j;
+        switch (fsq_certification_verify(e->cert, n, ring->e[j].cert, policy, now)) {
+        case FSQ_VALID:
+            e->keep[n] = c->type == FSQ_CERTIFICATION_REVOCATION ? FK_REVOKES : FK_COUNTED;
+            break;
+        case FSQ_UNSUPPORTED:
+            e->keep[n] = FK_UNVERIFIED; /* § 3.5 */
+            break;
+        default: /* bad, refused by the policy, error */
+            break;
+        }
+    }
+
+    /* One word per issuer and uid: the latest. */
+    for (size_t a = 0; a < f->n_certifications; a++) {
+        if (e->keep[a] == FK_DROP)
+            continue;
+        for (size_t b = 0; b < f->n_certifications; b++) {
+            if (b == a || e->keep[b] == FK_DROP)
+                continue;
+            if (f->certifications[a].uid != f->certifications[b].uid || !same_issuer(e, a, b))
+                continue;
+            int64_t ta = f->certifications[a].created, tb = f->certifications[b].created;
+            if (tb > ta || (tb == ta && b > a)) {
+                e->keep[a] = FK_DROP;
+                break;
+            }
+        }
+    }
+
+    /* The ceiling per uid: the oldest go first. */
+    for (size_t u = 0; u < f->n_uids; u++) {
+        for (;;) {
+            size_t count = 0, oldest = FK_NONE;
+            for (size_t n = 0; n < f->n_certifications; n++) {
+                if (e->keep[n] == FK_DROP || f->certifications[n].uid != u)
+                    continue;
+                count++;
+                if (oldest == FK_NONE || f->certifications[n].created < f->certifications[oldest].created)
+                    oldest = n;
+            }
+            if (count <= rules->max_certs_per_uid)
+                break;
+            e->keep[oldest] = FK_DROP;
+        }
+    }
+}
+
+void fk_rules_apply(struct fk_ring *ring, const struct fk_rules *rules,
+                    const fsq_policy *policy, int64_t now)
+{
+    for (size_t i = 0; i < ring->n; i++) {
+        struct fk_entry *e = &ring->e[i];
+        entry_clear(e);
+        e->facts = fsq_cert_facts(e->cert, policy, now);
+        e->depth = -1;
+    }
+    for (size_t i = 0; i < ring->n; i++) {
+        struct fk_entry *e = &ring->e[i];
+        if (e->facts)
+            judge_cert(e, rules);
+        else
+            e->refusal = FK_INVALID; /* the library could not read it */
+    }
+    for (size_t i = 0; i < ring->n; i++)
+        if (ring->e[i].refusal == FK_ACCEPTED)
+            judge_certifications(ring, i, policy, now, rules);
+}

@@ -49,6 +49,18 @@ built before its design.
 6. Mail (§ 8), deletion by the holder (§ 5.3), other storage backends.
 7. Debian packaging; keydev.foopgp.org.
 
+## Where it stands
+
+Steps 1 and 2 are done: `sq/`, `src/rules.c`, `src/reach.c`, and their
+tests (`ctest`). Known limits, to lift with the store (step 3):
+
+- the ring is in memory and searched linearly; the walk of § 5.1 looks at
+  every candidate at each step;
+- an issuer is found by its primary key only: a certification made with a
+  subkey counts as from an absent issuer;
+- the grace periods need arrival times, which the store will keep: an
+  unverified certification is kept for now, never dropped for its age.
+
 ## Building
 
 CMake, as onak. The Rust part is built by cargo, offline, from the crates

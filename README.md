@@ -6,7 +6,8 @@ the server's trust roots.
 
 Being written: [SPEC.md](SPEC.md) says what foocks does,
 [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) how the code is cut. So far,
-`sq/`: the layer over Sequoia, with its C interface `sq/foocks_sq.h`.
+`sq/`: the layer over Sequoia, with its C interface `sq/foocks_sq.h`;
+`src/`: the rules of SPEC.md § 3 and § 5.1.
 
 ## Building and testing
 
@@ -21,8 +22,9 @@ cmake --build build
 cd build && ctest --output-on-failure
 ```
 
-The test runs the test keyring (`tests/keyring/`) through the C interface
-and checks every answer against `tests/keyring/expected.tsv`.
+The tests run the test keyring (`tests/keyring/`) through the C interface
+(`sq_report`, judged by `check.py`) and through the rules (`rules_test`),
+and check every answer against `tests/keyring/expected.tsv`.
 
 `sq/fuzz/`: the fuzz target of the C interface (`cargo +nightly fuzz run sq`).
 

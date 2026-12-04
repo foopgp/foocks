@@ -1,0 +1,104 @@
+/* foocks.h - the rules of SPEC.md, in C.
+ *
+ * Copyright 2026 Jean-Jacques Brucker (u4sRyUhEbNU5OwyLEjfSwaXAe_42.17-002.76) <jjbrucker@foopgp.org>
+ * Copyright 2026 Mnêmê (u5001777236237.945e_43.30_005.38 claude-opus-5-5) <mneme@foopgp.org>
+ *
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * What the packets say comes from sq/foocks_sq.h; every decision is taken
+ * here (docs/IMPLEMENTATION.md).
+ */
+#ifndef FOOCKS_H
+#define FOOCKS_H
+
+#include "foocks_sq.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* A fingerprint: 20 bytes (v4) or 32 (v6). */
+struct fk_fpr {
+    uint8_t len;
+    uint8_t b[32];
+};
+
+/* Parse 40 or 64 hex digits (spaces allowed). */
+bool fk_fpr_parse(const char *hex, struct fk_fpr *out);
+
+/* The configuration items that decide what is kept (SPEC § 3, § 5). */
+struct fk_rules {
+    bool pgpid_only;               /* § 3.2, default false */
+    bool accept_sha1;              /* § 3.1, default false */
+    bool expired_certifiers_count; /* § 5.2, default false */
+    unsigned max_depth;            /* § 5.1, default 8 */
+    unsigned max_certs_per_uid;    /* § 3.3, default 512 */
+    const struct fk_fpr *roots;
+    size_t n_roots;
+    const struct fk_fpr *blocked;  /* § 3.4 */
+    size_t n_blocked;
+};
+
+void fk_rules_default(struct fk_rules *r);
+
+/* Why a certificate is refused (§ 3.1, § 3.2). */
+enum fk_refusal {
+    FK_ACCEPTED = 0,
+    FK_BLOCKED,  /* on the block list */
+    FK_VERSION,  /* not version 4 (§ 3.5) */
+    FK_INVALID,  /* no valid self-signature under the policy: weak keys too */
+    FK_FORMAT,   /* not in PGP ID format, under pgpid_only */
+};
+
+const char *fk_refusal_name(enum fk_refusal r);
+
+/* What becomes of one certification (§ 3.3). */
+enum fk_keep {
+    FK_DROP = 0,      /* not kept */
+    FK_COUNTED,       /* kept, verified: counts for reachability */
+    FK_UNVERIFIED,    /* kept, not counted: issuer absent or algorithm unknown */
+    FK_REVOKES,       /* kept: the issuer's latest word, a revocation */
+};
+
+/* One certificate and what the rules make of it. */
+struct fk_entry {
+    fsq_cert *cert;
+    const struct fsq_facts *facts;
+    enum fk_refusal refusal;
+    bool pgpid;            /* in PGP ID format (§ 3.2) */
+    size_t eid_uid;        /* its eid uid, when pgpid */
+    uint8_t *keep_uid;     /* per uid of the facts */
+    uint8_t *keep;         /* per certification of the facts: enum fk_keep */
+    size_t *issuer;        /* per certification: index in the ring, or FK_NONE */
+    int depth;             /* § 5.1: -1 unreachable */
+};
+
+#define FK_NONE ((size_t)-1)
+
+/* A set of certificates, in memory. */
+struct fk_ring {
+    struct fk_entry *e;
+    size_t n, size;
+};
+
+/* Add every certificate of DATA; the ring owns them. Returns how many, or
+ * -1 if DATA cannot be read. */
+long fk_ring_add(struct fk_ring *ring, const uint8_t *data, size_t len);
+void fk_ring_free(struct fk_ring *ring);
+
+/* The entry whose primary key is ISSUER (fingerprint, or key ID), or FK_NONE. */
+size_t fk_ring_find(const struct fk_ring *ring, const uint8_t *issuer, size_t len);
+size_t fk_ring_find_fpr(const struct fk_ring *ring, const struct fk_fpr *fpr);
+
+/* § 3: facts, refusal, format, and the fate of every uid and certification
+ * of every certificate in the ring, under RULES and POLICY at NOW. */
+void fk_rules_apply(struct fk_ring *ring, const struct fk_rules *rules,
+                    const fsq_policy *policy, int64_t now);
+
+/* § 5.1: depth of every certificate from the roots. Needs fk_rules_apply(). */
+void fk_reach(struct fk_ring *ring, const struct fk_rules *rules);
+
+/* A uid foocks keeps: valid UTF-8, no control character (§ 3.1). */
+bool fk_uid_is_clean(const uint8_t *s, size_t len);
+
+#endif /* FOOCKS_H */

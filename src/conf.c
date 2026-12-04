@@ -692,6 +692,32 @@ void fk_conf_json(const struct fk_conf *c, const char *const *keys, size_t n_key
     fputs(first ? "}\n" : "\n}\n", out);
 }
 
+bool fk_peer_parse(const char *url, char *host, size_t hostlen, char *base, size_t baselen)
+{
+    bool tls = !strncmp(url, "hkps://", 7);
+    const char *h = url + (tls ? 7 : 6);
+    const char *end, *port = NULL;
+    if (*h == '[') {
+        end = strchr(h, ']');
+        if (!end)
+            return false;
+        snprintf(host, hostlen, "%.*s", (int)(end - h - 1), h + 1);
+        if (end[1] == ':')
+            port = end + 2;
+    } else {
+        end = h + strcspn(h, ":");
+        snprintf(host, hostlen, "%.*s", (int)(end - h), h);
+        if (*end == ':')
+            port = end + 1;
+    }
+    for (char *p = host; *p; p++)
+        *p = (char)tolower((unsigned char)*p);
+    bool v6 = strchr(host, ':') != NULL;
+    snprintf(base, baselen, "%s://%s%s%s:%s", tls ? "https" : "http", v6 ? "[" : "", host, v6 ? "]" : "",
+             port ? port : tls ? "443" : "11371");
+    return true;
+}
+
 void fk_conf_rules(const struct fk_conf *c, struct fk_rules *r)
 {
     fk_rules_default(r);

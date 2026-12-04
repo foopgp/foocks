@@ -13,8 +13,10 @@
  */
 #include "conf.h"
 #include "hkp.h"
+#include "peers.h"
 #include "util.h"
 
+#include <curl/curl.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <microhttpd.h>
@@ -33,7 +35,7 @@
 
 static const char *conf_dir = FK_CONF_DIR;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static volatile sig_atomic_t stop, reload;
+static volatile sig_atomic_t stop, reload, catch_up = 1;
 
 static struct fk_conf conf;
 static struct fk_rules rules;
@@ -394,6 +396,25 @@ static void cleaning_run(void)
         fprintf(stderr, "foocksd: Error: the cleaning run failed\n");
 }
 
+/* Propagation (§ 9.2): the outbox delivered every 2 seconds; the peers
+ * caught up with at start and at each reload. */
+static void *propagation(void *arg)
+{
+    (void)arg;
+    while (!stop) {
+        if (catch_up) {
+            catch_up = 0;
+            fk_peers_catch_up(&server, &lock);
+        }
+        fk_peers_deliver(&server, &lock);
+        for (int i = 0; i < 20 && !stop && !catch_up; i++) {
+            struct timespec ts = { 0, 100 * 1000 * 1000 };
+            nanosleep(&ts, NULL);
+        }
+    }
+    return NULL;
+}
+
 static void help(void)
 {
     printf("Usage: foocksd [OPTIONS]\n"
@@ -451,6 +472,9 @@ int main(int argc, char **argv)
         return 1;
     }
     fprintf(stderr, "foocksd: listening on %s\n", conf.listen);
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+    pthread_t prop;
+    pthread_create(&prop, NULL, propagation, NULL);
 
     int64_t next = time(NULL) + conf.clean_period;
     while (!stop) {
@@ -462,6 +486,7 @@ int main(int argc, char **argv)
             pthread_mutex_unlock(&lock);
             fprintf(stderr, "foocksd: configuration %s\n", ok ? "reloaded" : "kept: the new one has an error");
             next = time(NULL);
+            catch_up = 1;
         }
         if (time(NULL) >= next) {
             cleaning_run();
@@ -469,6 +494,8 @@ int main(int argc, char **argv)
         }
     }
     MHD_stop_daemon(d);
+    pthread_join(prop, NULL);
+    curl_global_cleanup();
     fk_store_close(server.store);
     fsq_policy_free(policy);
     free(blocked.v);

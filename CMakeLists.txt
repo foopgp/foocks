@@ -68,6 +68,11 @@ add_test(NAME hkp COMMAND hkp_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
 add_executable(clean_test tests/clean_test.c)
 target_link_libraries(clean_test testlib)
 add_test(NAME clean COMMAND clean_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
+add_test(NAME propagation
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/propagation_test.sh $<TARGET_FILE:foocksd>
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
+set_tests_properties(propagation PROPERTIES SKIP_RETURN_CODE 77)
+
 add_test(NAME foocksd
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/foocksd_test.sh $<TARGET_FILE:foocksd>
           ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
@@ -84,9 +89,10 @@ add_test(NAME rules COMMAND rules_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring
 # foocksd: libmicrohttpd (libmicrohttpd-dev).
 find_path(MHD_INCLUDE_DIR microhttpd.h REQUIRED)
 find_library(MHD_LIBRARY NAMES microhttpd REQUIRED PATH_SUFFIXES lib/x86_64-linux-gnu)
-add_executable(foocksd src/foocksd.c)
+find_package(CURL REQUIRED)
+add_executable(foocksd src/foocksd.c src/peers.c)
 target_include_directories(foocksd PRIVATE ${MHD_INCLUDE_DIR})
-target_link_libraries(foocksd foocks_core ${MHD_LIBRARY} Threads::Threads)
+target_link_libraries(foocksd foocks_core ${MHD_LIBRARY} CURL::libcurl Threads::Threads)
 install(TARGETS foocksd DESTINATION ${CMAKE_INSTALL_PREFIX}/sbin)
 
 add_executable(foocks src/foocks.c)

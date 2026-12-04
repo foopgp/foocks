@@ -1,0 +1,125 @@
+#!/bin/bash
+# propagation_test.sh FOOCKSD KEYRING_DIR - propagation between servers on
+# this machine (SPEC.md § 9.2): A, B, C in a full mesh on 127.0.0.1, .2,
+# .3 (a peer is its host name, so each has its own address). A submission
+# to A reaches B and C, once, with no loop; one to B reaches A and C; D,
+# started later with A for its only peer, catches up through A's journal.
+# Exit 77 (skipped) without curl.
+#
+# Copyright 2026 Jean-Jacques Brucker (u4sRyUhEbNU5OwyLEjfSwaXAe_42.17-002.76) <jjbrucker@foopgp.org>
+# Copyright 2026 Mnêmê (u5001777236237.945e_43.30_005.38 claude-opus-5-5) <mneme@foopgp.org>
+#
+# SPDX-License-Identifier: GPL-2.0-only
+
+set -eu -o pipefail
+
+foocksd=$1 keyring=$2
+command -v curl >/dev/null || { printf "propagation_test: Notice: no curl, skipped\n" ; exit 77 ; }
+
+work=$(mktemp --directory "${TMPDIR:-/tmp}/foocks-propagation.XXXXXX")
+declare -A pid=() addr=([A]=127.0.0.1 [B]=127.0.0.2 [C]=127.0.0.3 [D]=127.0.0.4 [E]=127.0.0.5 [Z]=127.0.0.99)
+port=$((20000 + RANDOM % 20000))
+cleanup() {
+    local s
+    for s in "${!pid[@]}" ; do kill "${pid[$s]}" 2>/dev/null || true ; done
+    wait 2>/dev/null || true
+    rm -rf "${work:?}"
+}
+trap cleanup EXIT
+
+fpr_of() {
+    grep --perl-regexp "^$1\t" "$keyring/expected.tsv" | cut --fields=2
+}
+
+failures=0
+check() {
+    if [[ "$2" == "$3" ]] ; then
+        printf "ok   %s\n" "$1"
+    else
+        printf "FAIL %s: expected '%s', got '%s'\n" "$1" "$3" "$2"
+        failures=$((failures + 1))
+    fi
+}
+
+url() {
+    printf "http://%s:%s" "${addr[$1]}" "$port"
+}
+
+# start NAME PEER...
+start() {
+    local s=$1 p
+    shift
+    mkdir --parents "$work/$s/conf.d"
+    {
+        printf "name = %s\nstore = sqlite:%s/%s/foocks.db\nlisten = %s:%s\n" "${addr[$s]}" "$work" "$s" "${addr[$s]}" "$port"
+        printf "root = %s\nroot += %s\nblocklist = %s\n" "$(fpr_of R1)" "$(fpr_of R2)" "$keyring/blocklist.txt"
+        printf "peer =\n"
+        for p in "$@" ; do printf "peer += hkp://%s:%s\n" "${addr[$p]}" "$port" ; done
+        printf "%b" "${extra:-}"
+    } > "$work/$s/conf.d/50-test.conf"
+    "$foocksd" --conf "$work/$s/conf.d" 2> "$work/$s/foocksd.log" &
+    pid[$s]=$!
+    for _ in $(seq 100) ; do
+        if curl --silent --output /dev/null "$(url "$s")/pks/stats" ; then return ; fi
+        sleep 0.1
+    done
+}
+
+certificates() {
+    curl --silent "$(url "$1")/pks/stats?keys=certificates" | tr --delete --complement '0-9'
+}
+
+events() {
+    curl --silent "$(url "$1")/pks/log?limit=500" | grep --count "\"event\": \"$2\"" || true
+}
+
+# wait_for NAME COUNT: until NAME holds COUNT certificates, 20 seconds at most.
+wait_for() {
+    for _ in $(seq 200) ; do
+        if [[ "$(certificates "$1")" == "$2" ]] ; then return ; fi
+        sleep 0.1
+    done
+}
+
+start A B C
+start B A C
+start C A B
+
+curl --silent --output /dev/null --data-urlencode "keytext@$keyring/keyring.pgp" "$(url A)/pks/add"
+wait_for B 34
+wait_for C 34
+check "A has the 34" "$(certificates A)" 34
+check "B got them from A" "$(certificates B)" 34
+check "C got them from A" "$(certificates C)" 34
+sleep 1
+check "A passed it on twice" "$(events A 'passed on')" 2
+check "B passed nothing on (C was in the list)" "$(events B 'passed on')" 0
+check "C passed nothing on (B was in the list)" "$(events C 'passed on')" 0
+
+curl --silent --output /dev/null --data-urlencode "keytext@$keyring/late.pgp" "$(url B)/pks/add"
+wait_for A 35
+wait_for C 35
+check "GHOST, sent to B, reaches A" "$(certificates A)" 35
+check "GHOST, sent to B, reaches C" "$(certificates C)" 35
+sleep 1
+check "B passed it on twice" "$(events B 'passed on')" 2
+check "A passed nothing more on" "$(events A 'passed on')" 2
+check "C linked UNK once GHOST came" \
+    "$(curl --silent "$(url C)/pks/lookup?op=index&options=mr&search=0x$(fpr_of UNK)" | head --lines=1)" "info:1:1"
+
+start D A
+wait_for D 35
+check "D, started later, caught up through A's journal" "$(certificates D)" 35
+check "D's journal says so" "$(events D 'caught up')" 1
+check "D passed nothing on (A has them)" "$(events D 'passed on')" 0
+
+# A peer nobody answers for: retried, then dropped after peer_retry.
+extra="peer_retry = 1 second\n" start E Z
+curl --silent --output /dev/null --data-urlencode "keytext@$keyring/late.pgp" "$(url E)/pks/add"
+for _ in $(seq 100) ; do
+    if [[ "$(events E dropped)" == 1 ]] ; then break ; fi
+    sleep 0.2
+done
+check "an unreachable peer: dropped after peer_retry" "$(events E dropped)" 1
+
+(( failures == 0 ))

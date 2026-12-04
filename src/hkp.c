@@ -429,6 +429,69 @@ static void add_report(void *ctx, const struct fk_fpr *fpr, enum fk_outcome o, c
     fprintf(a->f, " %s%s%s\n", fk_outcome_name(o), why && *why ? ": " : "", why ? why : "");
 }
 
+/* § 9.2: a submission that changed the store goes, as received, to every
+ * peer not already in its peers= list, with the union of that list, our
+ * peers and ourselves. */
+static bool in_list(char *const *list, size_t n, const char *host)
+{
+    for (size_t i = 0; i < n; i++)
+        if (!strcmp(list[i], host))
+            return true;
+    return false;
+}
+
+void fk_hkp_pass_on(struct fk_server *srv, const struct fk_request *rq, int64_t now)
+{
+    const struct fk_conf *c = srv->conf;
+    if (!c->peer.n)
+        return;
+    size_t max = 2 + c->peer.n + 64, n = 0;
+    char **list = calloc(max, sizeof *list), **received = calloc(max, sizeof *received);
+    size_t nr = 0;
+    if (!list || !received)
+        abort();
+    const char *got = arg(rq, "peers");
+    char *copy = strdup(got ? got : ""), *save = NULL;
+    for (char *h = strtok_r(copy, ",", &save); h && nr < 64; h = strtok_r(NULL, ",", &save)) {
+        for (char *p = h; *p; p++)
+            *p = (char)tolower((unsigned char)*p);
+        if (*h && !in_list(received, nr, h))
+            received[nr++] = h;
+    }
+    for (size_t i = 0; i < nr; i++)
+        list[n++] = received[i];
+    char self[256];
+    snprintf(self, sizeof self, "%s", c->name);
+    for (char *p = self; *p; p++)
+        *p = (char)tolower((unsigned char)*p);
+    if (!in_list(list, n, self))
+        list[n++] = self;
+    char (*hosts)[256] = calloc(c->peer.n, 256), (*bases)[300] = calloc(c->peer.n, 300);
+    if (!hosts || !bases)
+        abort();
+    for (size_t i = 0; i < c->peer.n; i++) {
+        fk_peer_parse(c->peer.v[i], hosts[i], 256, bases[i], 300);
+        if (!in_list(list, n, hosts[i]))
+            list[n++] = hosts[i];
+    }
+    char query[4096];
+    size_t q = (size_t)snprintf(query, sizeof query, "peers=");
+    for (size_t i = 0; i < n && q < sizeof query; i++)
+        q += (size_t)snprintf(query + q, sizeof query - q, "%s%s", i ? "," : "", list[i]);
+    for (size_t i = 0; i < c->peer.n; i++) {
+        if (in_list(received, nr, hosts[i]) || !strcmp(hosts[i], self))
+            continue;
+        char url[4400];
+        snprintf(url, sizeof url, "%s/pks/add?%s", bases[i], query);
+        fk_store_outbox_add(srv->store, hosts[i], url, rq->body, rq->body_len, now);
+    }
+    free(hosts);
+    free(bases);
+    free(copy);
+    free(list);
+    free(received);
+}
+
 static void add(struct fk_server *srv, const struct fk_request *rq, int64_t now, struct fk_response *rs)
 {
     /* keytext=..., form-urlencoded (§ 6.2). */
@@ -451,6 +514,8 @@ static void add(struct fk_server *srv, const struct fk_request *rq, int64_t now,
     long changed = fk_store_submit(srv->store, srv->rules, srv->policy, now, (uint8_t *)keytext, len, add_report, &a);
     free(form);
     rs->changed = changed > 0 ? changed : 0;
+    if (changed > 0)
+        fk_hkp_pass_on(srv, rq, now);
     int status = changed < 0 || a.failed ? 500 : a.n ? 200 : 400;
     if (!a.n)
         fputs("no certificate found in keytext\n", a.f);

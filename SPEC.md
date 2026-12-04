@@ -368,13 +368,17 @@ mechanism ignores the parameter and simply applies the submission.
 - **Machines, not services**: several machines answering for
   keys.foopgp.org each have their own name, and that is the name in their
   peers' lists; a name shared by several machines is in no list.
-- Each peer has a **queue** in the store: a submission that cannot be
-  delivered is retried, with growing delays, for `peer_retry` (default 7
-  days).
+- Each peer has a **queue** in the store. An answer 2xx, or 4xx but 429
+  (the peer refusing under its own rules), means delivered; 429, 5xx or no
+  answer means later: 1 minute, doubling, at most 6 hours, as long as the
+  next try falls within `peer_retry` (default 7 days) of the submission;
+  then it is dropped. The journal says `passed on` and `dropped`.
 - **Catching up**: at start or reload, the server reads its peers'
   `/pks/log` (§ 6.1) since the last entry it had from each, and fetches the
-  certificates named there by fingerprint; a new server reads the whole of
-  their logs. `prefixlog` ([draft-ietf-openpgp-hkp-01] § 5.1.6) cannot do
+  certificates named there as new or updated, 100 per request
+  (multi-search); a new server reads the whole of their logs. What changes
+  its store is passed on to its other peers, as any submission. The journal
+  says `caught up`. A peer without `/pks/log` (not foocks) is skipped. `prefixlog` ([draft-ietf-openpgp-hkp-01] § 5.1.6) cannot do
   this: it gives fingerprint prefixes, and a certificate cannot be fetched
   by prefix.
 - Rate limits per client address (§ 12.2) apply before anything is passed

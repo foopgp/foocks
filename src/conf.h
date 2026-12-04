@@ -96,6 +96,11 @@ void fk_conf_json(const struct fk_conf *c, const char *const *keys, size_t n_key
  * fingerprints (comments, Evil32's notes) skipped. Free OUT->v. */
 bool fk_conf_blocklist(const struct fk_conf *c, struct fk_fprlist *out, char *err, size_t errlen);
 
+/* A peer's URL (hkp://HOST[:PORT], hkps://HOST[:PORT]): HOST, in lower
+ * case, is who the peer is (SPEC § 9.2); BASE is where to reach it,
+ * http://HOST:11371 or https://HOST:443 by default. */
+bool fk_peer_parse(const char *url, char *host, size_t hostlen, char *base, size_t baselen);
+
 /* The rules of § 3 and § 5 as the configuration sets them. The lists point
  * into C; the block list is left to the caller (files to read). */
 void fk_conf_rules(const struct fk_conf *c, struct fk_rules *r);

@@ -89,6 +89,37 @@ struct fk_stats {
 #define FK_STATUSES "LUERB"
 bool fk_store_stats(struct fk_store *s, int64_t now, struct fk_stats *out);
 
+/* Propagation (§ 9.2). The outbox: what is to be passed on to a peer, the
+ * submission as received. */
+struct fk_outbox {
+    long long id;
+    char peer[256]; /* the peer's host: who it is */
+    char url[4400]; /* where it goes, peers= included */
+    char *body;     /* malloc'd */
+    size_t len;
+    int64_t created;
+    int tries;
+};
+
+bool fk_store_outbox_add(struct fk_store *s, const char *peer, const char *url, const char *body, size_t len,
+                         int64_t now);
+/* The next one due at NOW, if any; free OUT->body. */
+bool fk_store_outbox_next(struct fk_store *s, int64_t now, struct fk_outbox *out);
+/* Delivered (journal: "passed on"), or tried again later (1 minute,
+ * doubling, at most 6 hours) as long as the next try falls within
+ * RETRY_FOR of its creation; otherwise "dropped", with WHY. */
+void fk_store_outbox_result(struct fk_store *s, const struct fk_outbox *o, bool delivered, const char *why,
+                            int64_t now, int64_t retry_for);
+long fk_store_outbox_count(struct fk_store *s);
+
+/* The time of the newest entry of PEER's journal taken in (0: never). */
+int64_t fk_store_caught_up(struct fk_store *s, const char *peer);
+void fk_store_set_caught_up(struct fk_store *s, const char *peer, int64_t t);
+
+/* An entry of the journal, from outside the store (propagation). */
+void fk_store_journal(struct fk_store *s, int64_t now, const char *event, const struct fk_fpr *fpr,
+                      const char *detail);
+
 /* What the store knows of the certificate FPR. */
 struct fk_status {
     bool found;

@@ -54,6 +54,10 @@ struct fk_response {
 };
 
 void fk_hkp_handle(struct fk_server *srv, const struct fk_request *rq, int64_t now, struct fk_response *rs);
+
+/* § 9.2: queue RQ (a POST /pks/add that changed the store) for the peers
+ * not in its peers= argument. */
+void fk_hkp_pass_on(struct fk_server *srv, const struct fk_request *rq, int64_t now);
 void fk_response_free(struct fk_response *rs);
 
 #endif /* FOOCKS_HKP_H */

@@ -13,7 +13,8 @@ journal, the `foocks` command and the `foocksd` server.
 ## Building and testing
 
 Needs CMake, a C17 compiler, cargo, OpenSSL, zlib, SQLite
-(`libsqlite3-dev`), libmicrohttpd (`libmicrohttpd-dev`), and the Rust
+(`libsqlite3-dev`), libmicrohttpd (`libmicrohttpd-dev`), libcurl
+(`libcurl4-gnutls-dev`), and the Rust
 crates of Sequoia as Debian packages them (`librust-sequoia-openpgp-dev`). cargo
 runs offline; point `CARGO_HOME` at a configuration that replaces crates.io
 with `/usr/share/cargo/registry`.

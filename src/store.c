@@ -91,7 +91,19 @@ static const char schema[] =
     "  event TEXT NOT NULL,"
     "  fpr BLOB,"
     "  detail TEXT NOT NULL DEFAULT '');"
-    "CREATE INDEX IF NOT EXISTS journal_time ON journal(time);";
+    "CREATE INDEX IF NOT EXISTS journal_time ON journal(time);"
+    /* Propagation (§ 9.2): what is to be passed on, peer by peer, and how
+     * far each peer's journal has been read. */
+    "CREATE TABLE IF NOT EXISTS outbox ("
+    "  id INTEGER PRIMARY KEY,"
+    "  peer TEXT NOT NULL,"
+    "  url TEXT NOT NULL,"
+    "  body BLOB NOT NULL,"
+    "  created INTEGER NOT NULL,"
+    "  next_try INTEGER NOT NULL,"
+    "  tries INTEGER NOT NULL DEFAULT 0);"
+    "CREATE INDEX IF NOT EXISTS outbox_next ON outbox(next_try);"
+    "CREATE TABLE IF NOT EXISTS peer (host TEXT PRIMARY KEY, caught_up INTEGER NOT NULL);";
 
 static sqlite3_stmt *prep(struct fk_store *s, const char *sql);
 static char letter(int state, int refusal, int64_t expires, int depth, int64_t now);
@@ -1284,6 +1296,116 @@ bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t no
     free(nodes);
     free(ids);
     return true;
+}
+
+/* ----- propagation (§ 9.2) ----- */
+
+void fk_store_journal(struct fk_store *s, int64_t now, const char *event, const struct fk_fpr *fpr,
+                      const char *detail)
+{
+    journal(s, now, event, fpr, detail);
+}
+
+bool fk_store_outbox_add(struct fk_store *s, const char *peer, const char *url, const char *body, size_t len,
+                         int64_t now)
+{
+    sqlite3_stmt *st = prep(s, "INSERT INTO outbox (peer, url, body, created, next_try) VALUES (?, ?, ?, ?, ?)");
+    if (!st)
+        return false;
+    sqlite3_bind_text(st, 1, peer, -1, SQLITE_STATIC);
+    sqlite3_bind_text(st, 2, url, -1, SQLITE_STATIC);
+    sqlite3_bind_blob(st, 3, body, (int)len, SQLITE_STATIC);
+    sqlite3_bind_int64(st, 4, now);
+    sqlite3_bind_int64(st, 5, now);
+    bool ok = sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_finalize(st);
+    return ok;
+}
+
+bool fk_store_outbox_next(struct fk_store *s, int64_t now, struct fk_outbox *out)
+{
+    sqlite3_stmt *st = prep(s, "SELECT id, peer, url, body, created, tries FROM outbox WHERE next_try <= ?"
+                               " ORDER BY next_try, id LIMIT 1");
+    bool found = false;
+    if (!st)
+        return false;
+    sqlite3_bind_int64(st, 1, now);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        out->id = sqlite3_column_int64(st, 0);
+        snprintf(out->peer, sizeof out->peer, "%s", (const char *)sqlite3_column_text(st, 1));
+        snprintf(out->url, sizeof out->url, "%s", (const char *)sqlite3_column_text(st, 2));
+        out->len = (size_t)sqlite3_column_bytes(st, 3);
+        if (!(out->body = malloc(out->len + 1)))
+            abort();
+        memcpy(out->body, sqlite3_column_blob(st, 3), out->len);
+        out->body[out->len] = 0;
+        out->created = sqlite3_column_int64(st, 4);
+        out->tries = sqlite3_column_int(st, 5);
+        found = true;
+    }
+    sqlite3_finalize(st);
+    return found;
+}
+
+void fk_store_outbox_result(struct fk_store *s, const struct fk_outbox *o, bool delivered, const char *why,
+                            int64_t now, int64_t retry_for)
+{
+    char detail[512];
+    sqlite3_stmt *st;
+    /* Again later: 1 minute, doubling, at most 6 hours; not past retry_for. */
+    int64_t wait = 60;
+    for (int i = 0; i < o->tries && wait < 6 * 3600; i++)
+        wait *= 2;
+    if (wait > 6 * 3600)
+        wait = 6 * 3600;
+    if (delivered || now + wait > o->created + retry_for) {
+        st = prep(s, "DELETE FROM outbox WHERE id = ?");
+        sqlite3_bind_int64(st, 1, o->id);
+        sqlite3_step(st);
+        sqlite3_finalize(st);
+        if (delivered)
+            snprintf(detail, sizeof detail, "to %s%s%s%s", o->peer, why && *why ? " (" : "", why ? why : "",
+                     why && *why ? ")" : "");
+        else
+            snprintf(detail, sizeof detail, "to %s, after %d tries: %s", o->peer, o->tries + 1, why ? why : "");
+        journal(s, now, delivered ? "passed on" : "dropped", NULL, detail);
+        return;
+    }
+    st = prep(s, "UPDATE outbox SET tries = tries + 1, next_try = ? WHERE id = ?");
+    sqlite3_bind_int64(st, 1, now + wait);
+    sqlite3_bind_int64(st, 2, o->id);
+    sqlite3_step(st);
+    sqlite3_finalize(st);
+}
+
+long fk_store_outbox_count(struct fk_store *s)
+{
+    sqlite3_stmt *st = prep(s, "SELECT count(*) FROM outbox");
+    long n = st && sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int64(st, 0) : 0;
+    sqlite3_finalize(st);
+    return n;
+}
+
+int64_t fk_store_caught_up(struct fk_store *s, const char *peer)
+{
+    sqlite3_stmt *st = prep(s, "SELECT caught_up FROM peer WHERE host = ?");
+    int64_t t = 0;
+    if (!st)
+        return 0;
+    sqlite3_bind_text(st, 1, peer, -1, SQLITE_STATIC);
+    if (sqlite3_step(st) == SQLITE_ROW)
+        t = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    return t;
+}
+
+void fk_store_set_caught_up(struct fk_store *s, const char *peer, int64_t t)
+{
+    sqlite3_stmt *st = prep(s, "INSERT OR REPLACE INTO peer VALUES (?, ?)");
+    sqlite3_bind_text(st, 1, peer, -1, SQLITE_STATIC);
+    sqlite3_bind_int64(st, 2, t);
+    sqlite3_step(st);
+    sqlite3_finalize(st);
 }
 
 /* ----- reading ----- */

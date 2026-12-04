@@ -228,6 +228,39 @@ int main(int argc, char **argv)
     CHECK(rs.status == 501, "op=hget: 501");
     fk_response_free(&rs);
 
+    /* Propagation (§ 9.2): a submission that changes the store is queued
+     * for every peer not in its peers= list, with the union of the lists. */
+    char e[256];
+    fk_conf_set(&conf, "name", "A.example", false, e, sizeof e);
+    fk_conf_set(&conf, "peer", "hkp://b.example", false, e, sizeof e);
+    fk_conf_set(&conf, "peer", "hkps://C.example:8443", true, e, sizeof e);
+    fk_conf_set(&conf, "peer", "hkp://a.example", true, e, sizeof e);
+    size_t llen;
+    uint8_t *late = tl_slurp(argv[1], "late.pgp", &llen);
+    char *body = malloc(8 + 3 * llen + 1), *q = body;
+    q += sprintf(q, "keytext=");
+    for (size_t i = 0; i < llen; i++)
+        q += sprintf(q, "%%%02X", late[i]);
+    struct fk_arg pa[] = { { "peers", "B.example,x.example" } };
+    struct fk_request lr = { "POST", "/pks/add", pa, 1, body, strlen(body) };
+    fk_hkp_handle(&srv, &lr, now, &rs);
+    CHECK(rs.status == 200 && rs.changed == 1, "GHOST: new");
+    fk_response_free(&rs);
+    struct fk_outbox ob;
+    CHECK(fk_store_outbox_count(srv.store) == 1 && fk_store_outbox_next(srv.store, now, &ob)
+              && !strcmp(ob.peer, "c.example")
+              && !strcmp(ob.url, "https://c.example:8443/pks/add?peers=b.example,x.example,a.example,c.example")
+              && ob.len == strlen(body) && !memcmp(ob.body, body, ob.len),
+          "queued for c.example only (b.example had it, a.example is us), as received");
+    free(ob.body);
+    fk_hkp_handle(&srv, &lr, now, &rs);
+    CHECK(rs.changed == 0 && fk_store_outbox_count(srv.store) == 1, "unchanged: nothing more queued");
+    fk_response_free(&rs);
+    fk_store_outbox_result(srv.store, &ob, true, NULL, now, 7 * 86400);
+    CHECK(fk_store_outbox_count(srv.store) == 0, "delivered: out of the queue");
+    free(body);
+    free(late);
+
     printf("%d checks, %d differences\n", checked, bad);
     fk_store_close(srv.store);
     unlink(path);

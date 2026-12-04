@@ -64,9 +64,11 @@ struct fk_conf {
 void fk_conf_init(struct fk_conf *c);
 void fk_conf_free(struct fk_conf *c);
 
-/* Set directive KEY from the text VALUE, as a line of a file would. On
- * error, false and a message in ERR. */
-bool fk_conf_set(struct fk_conf *c, const char *key, const char *value, char *err, size_t errlen);
+/* Set directive KEY from the text VALUE, as a line of a file would:
+ * "KEY = VALUE" replaces (an empty VALUE empties a list), "KEY += VALUE"
+ * (APPEND) adds to a list. On error, false and a message in ERR. */
+bool fk_conf_set(struct fk_conf *c, const char *key, const char *value, bool append,
+                 char *err, size_t errlen);
 
 /* Read every *.conf file of DIR, in the byte order of their names. A
  * directory that does not exist is no error: the defaults stand. On error,
@@ -77,10 +79,18 @@ bool fk_conf_load_dir(struct fk_conf *c, const char *dir, char *err, size_t errl
  * commented file. */
 void fk_conf_reference(FILE *out);
 
-/* The configuration as JSON (/pks/conf), without what is secret or local.
- * KEYS, if not NULL, is a comma-separated list of the directives wanted.
- * DESCRIBE adds the description of each. */
-void fk_conf_json(const struct fk_conf *c, const char *keys, bool describe, FILE *out);
+/* Is NAME a directive? */
+bool fk_conf_known(const char *name);
+
+/* The configuration in the syntax of the files, every directive or the
+ * N_KEYS named in KEYS. */
+void fk_conf_print(const struct fk_conf *c, const char *const *keys, size_t n_keys, FILE *out);
+
+/* The configuration as JSON (/pks/conf), without what is secret or local;
+ * every directive or the N_KEYS named in KEYS. DESCRIBE adds the
+ * description of each. */
+void fk_conf_json(const struct fk_conf *c, const char *const *keys, size_t n_keys, bool describe,
+                  FILE *out);
 
 /* The rules of § 3 and § 5 as the configuration sets them. The lists point
  * into C; the block list is left to the caller (files to read). */

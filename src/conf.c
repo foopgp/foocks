@@ -45,8 +45,8 @@ static const struct directive table[] = {
     { "store", STRING, AT(store), "sqlite:/var/lib/foocks/foocks.db", LOCAL,
       "Where the certificates are kept: BACKEND:LOCATION (SPEC § 7)." },
     { "root", FPRS, AT(root), "", 0,
-      "A trust root, by fingerprint; one per line (SPEC § 5.1). Without any,\n"
-      "nothing is reachable." },
+      "The trust roots, by fingerprint; 'root += FPR' adds one (SPEC § 5.1).\n"
+      "Without any, nothing is reachable." },
     { "pgpid_only", BOOL, AT(pgpid_only), "false", 0,
       "Accept only certificates in PGP ID format (SPEC § 3.2)." },
     { "accept_sha1", BOOL, AT(accept_sha1), "false", 0,
@@ -66,29 +66,30 @@ static const struct directive table[] = {
     { "expired_retention", DURATION, AT(expired_retention), "2 years", 0,
       "How long an expired certificate is kept, as it is (SPEC § 5.2)." },
     { "blocklist", PATHS, AT(blocklist), "", LOCAL,
-      "A file of fingerprints refused whatever they carry, one per line;\n"
-      "one directive per file (SPEC § 3.4)." },
-    { "delete_window", DURATION, AT(delete_window), "24 h", 0,
+      "Files of fingerprints refused whatever they carry, one per line;\n"
+      "'blocklist += FILE' adds one (SPEC § 3.4)." },
+    { "delete_window", DURATION, AT(delete_window), "24 hours", 0,
       "How old a deletion request by the holder may be (SPEC § 5.3)." },
     { "peer", PEERS, AT(peer), "", 0,
-      "A peer, hkp://HOST[:PORT] or hkps://HOST[:PORT]; one per line. The\n"
-      "submissions that change the store are passed on to them (SPEC § 9.2)." },
+      "The peers, hkp://HOST[:PORT] or hkps://HOST[:PORT]; 'peer += URL' adds\n"
+      "one. The submissions that change the store are passed on to them\n"
+      "(SPEC § 9.2)." },
     { "peer_retry", DURATION, AT(peer_retry), "7 days", 0,
       "How long a submission a peer cannot take is retried (SPEC § 9.2)." },
     { "rate_post", UINT, AT(rate_post), "120", 0,
       "POST requests per client address and per rate_window (SPEC § 12.2)." },
     { "rate_get", UINT, AT(rate_get), "600", 0,
       "GET requests per client address and per rate_window (SPEC § 12.2)." },
-    { "rate_window", DURATION, AT(rate_window), "15 min", 0,
+    { "rate_window", DURATION, AT(rate_window), "15 minutes", 0,
       "The window of rate_post and rate_get (SPEC § 12.2)." },
     { "trusted_proxy", ADDRS, AT(trusted_proxy), "", LOCAL,
-      "A reverse proxy's address, whose X-Forwarded-For is believed; one\n"
-      "per line (SPEC § 12.2)." },
+      "The reverse proxies whose X-Forwarded-For is believed, by address;\n"
+      "'trusted_proxy += ADDRESS' adds one (SPEC § 12.2)." },
     { "log_retention", DURATION, AT(log_retention), "3 years", 0,
       "How long the journal keeps its entries (SPEC § 10)." },
     { "admin", FPRS, AT(admin), "", 0,
-      "An admin, by the fingerprint of their certificate: mails are\n"
-      "encrypted to it; one per line (SPEC § 8)." },
+      "The admins, by the fingerprints of their certificates: mails are\n"
+      "encrypted to them; 'admin += FPR' adds one (SPEC § 8)." },
     { "mail_from", STRING, AT(mail_from), "", 0,
       "The From: of the mails foocks sends (SPEC § 8). Empty: no mail." },
     { "mail_sign_key", STRING, AT(mail_sign_key), "", LOCAL,
@@ -135,38 +136,64 @@ static bool parse_uint(const char *v, unsigned *out)
     return true;
 }
 
+/* The units of date(1)'s relative items, singular or plural. A month is
+ * 30 days and a year 365 here: a duration, not a calendar. */
 static const struct {
     const char *unit;
     int64_t seconds;
 } units[] = {
-    { "s", 1 }, { "sec", 1 }, { "second", 1 }, { "seconds", 1 },
-    { "min", 60 }, { "minute", 60 }, { "minutes", 60 },
-    { "h", 3600 }, { "hour", 3600 }, { "hours", 3600 },
-    { "d", 86400 }, { "day", 86400 }, { "days", 86400 },
-    { "w", 604800 }, { "week", 604800 }, { "weeks", 604800 },
-    { "month", 2592000 }, { "months", 2592000 },
-    { "y", 31536000 }, { "year", 31536000 }, { "years", 31536000 },
+    { "sec", 1 }, { "second", 1 },
+    { "min", 60 }, { "minute", 60 },
+    { "hour", 3600 },
+    { "day", 86400 },
+    { "week", 604800 },
+    { "fortnight", 1209600 },
+    { "month", 2592000 },
+    { "year", 31536000 },
 };
 
+/* One or more items, "[N] UNIT", as date(1) reads them: "2 months",
+ * "1 hour 30 minutes", "week". */
 static bool parse_duration(const char *v, int64_t *out)
 {
-    char *end;
-    if (!isdigit((unsigned char)*v))
-        return false;
-    errno = 0;
-    long long n = strtoll(v, &end, 10);
-    if (errno || n < 0)
-        return false;
-    while (*end == ' ' || *end == '\t')
-        end++;
-    for (size_t i = 0; i < sizeof units / sizeof *units; i++)
-        if (!strcmp(end, units[i].unit)) {
-            if (n > INT64_MAX / units[i].seconds)
+    int64_t total = 0;
+    const char *p = v;
+    bool any = false;
+    for (;;) {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (!*p)
+            break;
+        long long n = 1;
+        if (isdigit((unsigned char)*p)) {
+            char *end;
+            errno = 0;
+            n = strtoll(p, &end, 10);
+            if (errno)
                 return false;
-            *out = n * units[i].seconds;
-            return true;
+            p = end;
+            while (*p == ' ' || *p == '\t')
+                p++;
         }
-    return false;
+        const char *w = p;
+        while (isalpha((unsigned char)*p))
+            p++;
+        size_t len = (size_t)(p - w);
+        if (len > 1 && w[len - 1] == 's')
+            len--; /* plural */
+        int64_t unit = 0;
+        for (size_t i = 0; i < sizeof units / sizeof *units; i++)
+            if (strlen(units[i].unit) == len && !strncmp(w, units[i].unit, len))
+                unit = units[i].seconds;
+        if (!unit || n > (INT64_MAX - total) / unit)
+            return false;
+        total += n * unit;
+        any = true;
+    }
+    if (!any)
+        return false;
+    *out = total;
+    return true;
 }
 
 /* hkp://HOST[:PORT] or hkps://HOST[:PORT], a host name or an address in
@@ -248,11 +275,25 @@ static void fprlist_add(struct fk_fprlist *l, const struct fk_fpr *f)
     l->v[l->n++] = *f;
 }
 
-bool fk_conf_set(struct fk_conf *c, const char *key, const char *value, char *err, size_t errlen)
+static bool is_list(enum type t)
+{
+    return t == FPRS || t == PEERS || t == PATHS || t == ADDRS;
+}
+
+bool fk_conf_set(struct fk_conf *c, const char *key, const char *value, bool append,
+                 char *err, size_t errlen)
 {
     const struct directive *d = lookup(key);
     if (!d) {
         snprintf(err, errlen, "unknown directive '%s'", key);
+        return false;
+    }
+    if (append && !is_list(d->type)) {
+        snprintf(err, errlen, "'%s' is not a list: '+=' does not apply", key);
+        return false;
+    }
+    if (append && !*value) {
+        snprintf(err, errlen, "'%s +=' needs a value", key);
         return false;
     }
     void *f = field(c, d);
@@ -279,12 +320,13 @@ bool fk_conf_set(struct fk_conf *c, const char *key, const char *value, char *er
         return true;
     case FPRS: {
         struct fk_fprlist *l = f;
-        if (!*value) {
+        if (!append) { /* '=' replaces the list */
             free(l->v);
             l->v = NULL;
             l->n = 0;
-            return true;
         }
+        if (!*value)
+            return true;
         struct fk_fpr fpr;
         if (!fk_fpr_parse(value, &fpr))
             goto bad;
@@ -295,10 +337,10 @@ bool fk_conf_set(struct fk_conf *c, const char *key, const char *value, char *er
     case PATHS:
     case ADDRS: {
         struct fk_strlist *l = f;
-        if (!*value) {
+        if (!append) /* '=' replaces the list */
             strlist_clear(l);
+        if (!*value)
             return true;
-        }
         if ((d->type == PEERS && !valid_peer(value)) || (d->type == ADDRS && !valid_addr(value)))
             goto bad;
         strlist_add(l, value);
@@ -310,20 +352,26 @@ bad:
     return false;
 }
 
+/* An empty name stands for the host name. */
+static void default_name(struct fk_conf *c)
+{
+    if (c->name && *c->name)
+        return;
+    char host[256] = "";
+    gethostname(host, sizeof host - 1);
+    free(c->name);
+    c->name = xstrdup(host);
+}
+
 void fk_conf_init(struct fk_conf *c)
 {
     char err[256];
     memset(c, 0, sizeof *c);
     for (size_t i = 0; i < N_TABLE; i++)
         if (*table[i].def || table[i].type == STRING)
-            if (!fk_conf_set(c, table[i].name, table[i].def, err, sizeof err))
+            if (!fk_conf_set(c, table[i].name, table[i].def, false, err, sizeof err))
                 abort(); /* a default that does not parse is a bug */
-    if (!*c->name) {
-        char host[256] = "";
-        gethostname(host, sizeof host - 1);
-        free(c->name);
-        c->name = xstrdup(host);
-    }
+    default_name(c);
 }
 
 void fk_conf_free(struct fk_conf *c)
@@ -383,12 +431,15 @@ static bool load_file(struct fk_conf *c, const char *path, char *err, size_t err
             continue;
         char *eq = strchr(s, '=');
         if (!eq) {
-            snprintf(err, errlen, "%s:%u: expected 'directive = value'", path, n);
+            snprintf(err, errlen, "%s:%u: expected 'directive = value' or 'list += value'", path, n);
             ok = false;
             break;
         }
+        bool append = eq > s && eq[-1] == '+';
         *eq = 0;
-        if (!fk_conf_set(c, trim(s), trim(eq + 1), why, sizeof why)) {
+        if (append)
+            eq[-1] = 0;
+        if (!fk_conf_set(c, trim(s), trim(eq + 1), append, why, sizeof why)) {
             snprintf(err, errlen, "%s:%u: %s", path, n, why);
             ok = false;
         }
@@ -426,17 +477,108 @@ bool fk_conf_load_dir(struct fk_conf *c, const char *dir, char *err, size_t errl
         ok = load_file(c, path, err, errlen);
     }
     strlist_clear(&names);
+    default_name(c);
     return ok;
 }
 
 /* ----- output ----- */
 
+/* A duration in the largest unit of date(1) that divides it. */
+static void print_duration(FILE *out, int64_t v)
+{
+    for (size_t i = sizeof units / sizeof *units; i-- > 0;) {
+        if (v % units[i].seconds || (v == 0 && units[i].seconds != 1))
+            continue;
+        int64_t n = v / units[i].seconds;
+        const char *u = units[i].unit;
+        if (!strcmp(u, "sec"))
+            u = "second";
+        else if (!strcmp(u, "min"))
+            u = "minute";
+        fprintf(out, "%lld %s%s", (long long)n, u, n == 1 ? "" : "s");
+        return;
+    }
+}
+
+static void print_fpr(FILE *out, const struct fk_fpr *f)
+{
+    for (size_t i = 0; i < f->len; i++)
+        fprintf(out, "%s%02X", i && i % 2 == 0 ? (i == f->len / 2 ? "  " : " ") : "", f->b[i]);
+}
+
+static bool wanted(const char *const *keys, size_t n_keys, const char *name);
+
+void fk_conf_print(const struct fk_conf *c, const char *const *keys, size_t n_keys, FILE *out)
+{
+    for (size_t i = 0; i < N_TABLE; i++) {
+        const struct directive *d = &table[i];
+        if (!wanted(keys, n_keys, d->name))
+            continue;
+        const void *f = cfield(c, d);
+        switch (d->type) {
+        case BOOL:
+            fprintf(out, "%s = %s\n", d->name, *(const bool *)f ? "true" : "false");
+            break;
+        case UINT:
+            fprintf(out, "%s = %u\n", d->name, *(const unsigned *)f);
+            break;
+        case DURATION:
+            fprintf(out, "%s = ", d->name);
+            print_duration(out, *(const int64_t *)f);
+            fputc('\n', out);
+            break;
+        case STRING:
+            fprintf(out, "%s = %s\n", d->name, *(char *const *)f ? *(char *const *)f : "");
+            break;
+        case FPRS: {
+            const struct fk_fprlist *l = f;
+            if (!l->n)
+                fprintf(out, "%s =\n", d->name);
+            for (size_t k = 0; k < l->n; k++) {
+                fprintf(out, "%s %s ", d->name, k ? "+=" : "=");
+                print_fpr(out, &l->v[k]);
+                fputc('\n', out);
+            }
+            break;
+        }
+        case PEERS:
+        case PATHS:
+        case ADDRS: {
+            const struct fk_strlist *l = f;
+            if (!l->n)
+                fprintf(out, "%s =\n", d->name);
+            for (size_t k = 0; k < l->n; k++)
+                fprintf(out, "%s %s %s\n", d->name, k ? "+=" : "=", l->v[k]);
+            break;
+        }
+        }
+    }
+}
+
+bool fk_conf_known(const char *name)
+{
+    return lookup(name) != NULL;
+}
+
 void fk_conf_reference(FILE *out)
 {
-    fprintf(out, "# foocks configuration: every directive, with its default.\n"
-                 "# Files *.conf of %s, read in the byte order of their names;\n"
-                 "# a later directive replaces an earlier one, a list grows line by line\n"
-                 "# and an empty value empties it. Durations: s, min, h, d, w, month, year.\n",
+    fprintf(out,
+            "# foocks configuration: every directive, its default and what it does.\n"
+            "#\n"
+            "# This file changes nothing: every line is commented, and foocks has\n"
+            "# these defaults without it. To change one, write it in a file of your\n"
+            "# own in this directory, e.g. 50-site.conf: the files *.conf of\n"
+            "# %s are read in the byte order of their names, and\n"
+            "# a later line replaces an earlier one.\n"
+            "#\n"
+            "#   directive = value      sets it; for a list, replaces the whole list\n"
+            "#   directive =            empties a list\n"
+            "#   directive += value     adds to a list\n"
+            "#\n"
+            "# Durations as date(1) writes them: \"2 months\", \"24 hours\",\n"
+            "# \"1 hour 30 minutes\" (second, minute, hour, day, week, fortnight,\n"
+            "# month = 30 days, year = 365 days). An unknown directive or a bad value\n"
+            "# stops foocks, naming the file and the line.\n",
             FK_CONF_DIR);
     for (size_t i = 0; i < N_TABLE; i++) {
         const struct directive *d = &table[i];
@@ -447,7 +589,7 @@ void fk_conf_reference(FILE *out)
             fprintf(out, "# %.*s\n", (int)len, p);
             p += len + (nl ? 1 : 0);
         }
-        fprintf(out, "#%s = %s\n", d->name, d->def);
+        fprintf(out, "#%s =%s%s\n", d->name, *d->def ? " " : "", d->def);
     }
 }
 
@@ -475,28 +617,24 @@ static void json_fpr(FILE *out, const struct fk_fpr *f)
     fputc('"', out);
 }
 
-static bool wanted(const char *keys, const char *name)
+static bool wanted(const char *const *keys, size_t n_keys, const char *name)
 {
-    if (!keys)
+    if (!n_keys)
         return true;
-    size_t n = strlen(name);
-    for (const char *p = keys; *p;) {
-        const char *comma = strchr(p, ',');
-        size_t len = comma ? (size_t)(comma - p) : strlen(p);
-        if (len == n && !strncmp(p, name, n))
+    for (size_t i = 0; i < n_keys; i++)
+        if (!strcmp(keys[i], name))
             return true;
-        p += len + (comma ? 1 : 0);
-    }
     return false;
 }
 
-void fk_conf_json(const struct fk_conf *c, const char *keys, bool describe, FILE *out)
+void fk_conf_json(const struct fk_conf *c, const char *const *keys, size_t n_keys, bool describe,
+                  FILE *out)
 {
     bool first = true;
     fputc('{', out);
     for (size_t i = 0; i < N_TABLE; i++) {
         const struct directive *d = &table[i];
-        if ((d->flags & LOCAL) || !wanted(keys, d->name))
+        if ((d->flags & LOCAL) || !wanted(keys, n_keys, d->name))
             continue;
         fprintf(out, "%s\n  ", first ? "" : ",");
         first = false;

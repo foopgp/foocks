@@ -395,12 +395,13 @@ A summary to the admins every `report_period` (default 7 days).
 ### 11.1 Configuration
 
 A directory, `/etc/foocks/conf.d/`: the files whose names end in `.conf`
-are read in the byte order of their names (`00-site.conf` before
-`50-peers.conf`); the others (editor backups, `.dpkg-old`…) are ignored.
+are read in the byte order of their names (`000-default.conf`, then
+`50-site.conf`…); the others (editor backups, `.dpkg-old`…) are ignored.
 `--conf DIR` names another directory. foocks has a default for every
-directive, so the directory may be empty: the package ships no file there,
-only the reference (`foocks conf --reference`, generated from the code, and
-`/usr/share/doc/foocks/`).
+directive. The package installs `000-default.conf`: every directive, its
+default and what it does, **all commented**, so that it changes nothing
+(generated from the code: `foocks conf --reference`). An admin writes
+their own files beside it.
 
 Flat, no sections; one directive per line:
 
@@ -410,15 +411,16 @@ max_depth = 8
 grace_period = 2 months
 root = 5A4C 3C2B EB86 516D 53BA  D6BF FE13 49E7 47CF 1896
 peer = hkps://ram4.foopgp.org
+peer += hkps://keys.example.org
 ```
 
-- A later directive replaces an earlier one, in the same file or a later
-  file.
-- A list (`root`, `peer`, `admin`, `blocklist`, `trusted_proxy`) grows with
-  each line; an empty value (`peer =`) empties it, so a later file can
-  replace a list instead of adding to it.
-- Durations: a number and a unit, `s`, `min`, `h`, `d`, `w`, `month`
-  (30 days), `year` (365 days); plural forms accepted.
+- `directive = value` sets it; a later line replaces an earlier one, in the
+  same file or a later file. For a list (`root`, `peer`, `admin`,
+  `blocklist`, `trusted_proxy`), `=` replaces the whole list, `+=` adds to
+  it, and an empty value (`peer =`) empties it.
+- Durations as date(1) writes them: `2 months`, `24 hours`,
+  `1 hour 30 minutes`, `fortnight` (second, minute, hour, day, week,
+  fortnight, month, year; a month is 30 days and a year 365 here).
 - An unknown directive or a malformed value stops foocks, naming the file
   and the line: a typo must not pass for a default.
 - The store is one line, `store = BACKEND:LOCATION`: every backend of § 7

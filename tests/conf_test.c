@@ -81,19 +81,26 @@ int main(void)
         "  max_depth = 6  \n"
         "root = 5A4C 3C2B EB86 516D 53BA  D6BF FE13 49E7 47CF 1896\n"
         "peer = hkps://ram4.foopgp.org\n"
-        "peer = hkp://[2001:db8::1]:11371\n"
-        "grace_period = 30 days\n");
+        "peer += hkp://[2001:db8::1]:11371\n"
+        "admin = 5A4C3C2BEB86516D53BAD6BFFE1349E747CF1896\n"
+        "admin += 0000000000000000000000000000000000000001\n"
+        "grace_period = 30 days\n"
+        "rate_window = 1 hour 30 minutes\n"
+        "peer_retry = fortnight\n");
     put("20-site.conf",
         "max_depth = 7\n"
-        "peer =\n"
         "peer = hkps://keys.example.org:8443\n"
+        "admin =\n"
         "pgpid_only = yes\n");
     put("30-later.conf.dpkg-old", "max_depth = 1\n");
     put("README", "not = read\n");
     CHECK(load(&c, err, sizeof err), err);
     CHECK(c.max_depth == 7, "later file replaces");
     CHECK(c.root.n == 1 && c.root.v[0].len == 20 && c.root.v[0].b[0] == 0x5A, "fingerprint with spaces");
-    CHECK(c.peer.n == 1 && !strcmp(c.peer.v[0], "hkps://keys.example.org:8443"), "empty value empties a list");
+    CHECK(c.peer.n == 1 && !strcmp(c.peer.v[0], "hkps://keys.example.org:8443"), "'=' replaces a list");
+    CHECK(c.admin.n == 0, "empty value empties a list");
+    CHECK(c.rate_window == 5400, "1 hour 30 minutes");
+    CHECK(c.peer_retry == 14 * 86400, "fortnight, no number");
     CHECK(c.pgpid_only, "yes is true");
     CHECK(c.grace_period == 30 * 86400, "days");
 
@@ -101,14 +108,15 @@ int main(void)
     char *json = NULL;
     size_t jlen = 0;
     FILE *m = open_memstream(&json, &jlen);
-    fk_conf_json(&c, NULL, false, m);
+    fk_conf_json(&c, NULL, 0, false, m);
     fclose(m);
     CHECK(strstr(json, "\"max_depth\": 7") != NULL, "json value");
     CHECK(strstr(json, "store") == NULL && strstr(json, "mail_sign_key") == NULL
               && strstr(json, "listen") == NULL, "json hides local directives");
     free(json);
     m = open_memstream(&json, &jlen);
-    fk_conf_json(&c, "max_depth,pgpid_only,store", true, m);
+    const char *keys[] = { "max_depth", "pgpid_only", "store" };
+    fk_conf_json(&c, keys, 3, true, m);
     fclose(m);
     CHECK(strstr(json, "pgpid_only") && strstr(json, "description") && !strstr(json, "peer")
               && !strstr(json, "store"), "json keys filter, descriptions");
@@ -125,14 +133,18 @@ int main(void)
         { "max_dept = 3\n", "unknown directive" },
         { "max_depth = -1\n", "not a valid value" },
         { "max_depth = 8 levels\n", "not a valid value" },
-        { "grace_period = 2 fortnights\n", "not a valid value" },
+        { "grace_period = 2 lunations\n", "not a valid value" },
+        { "grace_period = 3 h\n", "not a valid value" },
+        { "grace_period = 2\n", "not a valid value" },
+        { "max_depth += 3\n", "is not a list" },
+        { "peer +=\n", "needs a value" },
         { "pgpid_only = maybe\n", "not a valid value" },
         { "root = 5A4C\n", "not a valid value" },
         { "peer = https://keys.example.org\n", "not a valid value" },
         { "peer = hkps://keys.example.org/pks\n", "not a valid value" },
         { "peer = hkps://keys.example.org:0\n", "not a valid value" },
         { "trusted_proxy = 300.1.1.1\n", "not a valid value" },
-        { "just words\n", "expected 'directive = value'" },
+        { "just words\n", "expected 'directive = value' or 'list += value'" },
     };
     for (size_t i = 0; i < sizeof errors / sizeof *errors; i++) {
         put("50-bad.conf", errors[i].text);
@@ -144,14 +156,63 @@ int main(void)
     drop("10-base.conf");
     rmdir(dir);
 
-    /* The reference: every directive with its default, commented. */
+    /* The reference changes nothing as it is; uncommented, it gives the
+     * defaults back, every value parsing. */
     char *ref = NULL;
     size_t rlen = 0;
     m = open_memstream(&ref, &rlen);
     fk_conf_reference(m);
     fclose(m);
     CHECK(strstr(ref, "#grace_period = 2 months") && strstr(ref, "#rate_get = 600"), "reference");
+    strcpy(dir, "/tmp/foocks-conf-test.XXXXXX");
+    if (!mkdtemp(dir)) {
+        perror("mkdtemp");
+        return 2;
+    }
+    put("000-default.conf", ref);
+    CHECK(load(&c, err, sizeof err), err);
+    char *as_is = NULL, *defaults = NULL;
+    size_t n1, n2;
+    m = open_memstream(&as_is, &n1);
+    fk_conf_print(&c, NULL, 0, m);
+    fclose(m);
+    fk_conf_free(&c);
+    char *un = malloc(rlen + 1), *o = un;
+    for (const char *p = ref; *p;) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) + 1 : strlen(p);
+        if (p[0] == '#' && p[1] >= 'a' && p[1] <= 'z') {
+            memcpy(o, p + 1, len - 1);
+            o += len - 1;
+        } else {
+            memcpy(o, p, len);
+            o += len;
+        }
+        p += len;
+    }
+    *o = 0;
+    put("000-default.conf", un);
+    char *uncommented = NULL;
+    size_t n3;
+    CHECK(load(&c, err, sizeof err), err);
+    m = open_memstream(&uncommented, &n3);
+    fk_conf_print(&c, NULL, 0, m);
+    fclose(m);
+    fk_conf_free(&c);
+    fk_conf_init(&c);
+    m = open_memstream(&defaults, &n2);
+    fk_conf_print(&c, NULL, 0, m);
+    fclose(m);
+    fk_conf_free(&c);
+    CHECK(!strcmp(as_is, defaults), "the commented reference changes nothing");
+    CHECK(!strcmp(uncommented, defaults), "the reference, uncommented, gives the defaults");
+    free(uncommented);
+    free(as_is);
+    free(defaults);
+    free(un);
     free(ref);
+    drop("000-default.conf");
+    rmdir(dir);
 
     printf("%s\n", bad ? "conf_test: FAILED" : "conf_test: ok");
     return bad != 0;

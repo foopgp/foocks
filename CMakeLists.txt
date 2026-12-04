@@ -53,6 +53,19 @@ add_executable(rules_test tests/rules_test.c)
 target_link_libraries(rules_test foocks_core)
 add_test(NAME rules COMMAND rules_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
 
+add_executable(foocks src/foocks.c)
+target_link_libraries(foocks foocks_core)
+
+# 000-default.conf: every directive, commented, from the table of conf.c.
+add_custom_command(
+  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/000-default.conf
+  COMMAND foocks conf --reference > ${CMAKE_CURRENT_BINARY_DIR}/000-default.conf
+  DEPENDS foocks
+  VERBATIM)
+add_custom_target(default_conf ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/000-default.conf)
+install(TARGETS foocks DESTINATION ${CMAKE_INSTALL_PREFIX}/bin)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/000-default.conf DESTINATION /etc/foocks/conf.d)
+
 add_executable(conf_test tests/conf_test.c)
 target_link_libraries(conf_test foocks_core)
 add_test(NAME conf COMMAND conf_test)

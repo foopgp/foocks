@@ -199,6 +199,50 @@ pub unsafe extern "C" fn fsq_cert_free(cert: *mut FsqCert) {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn fsq_dearmor(data: *const u8, len: usize, out: *mut *mut u8, out_len: *mut usize) -> c_int {
+    if data.is_null() || out.is_null() || out_len.is_null() {
+        return -1;
+    }
+    let bytes = std::slice::from_raw_parts(data, len);
+    let r = guard(None, || {
+        let first = bytes.iter().position(|b| !b.is_ascii_whitespace());
+        if first.map(|i| bytes[i] == b'-').unwrap_or(false) {
+            use std::io::Read;
+            let mut rd = openpgp::armor::Reader::from_bytes(bytes, openpgp::armor::ReaderMode::Tolerant(None));
+            let mut v = Vec::new();
+            rd.read_to_end(&mut v).ok().map(|_| v)
+        } else {
+            Some(bytes.to_vec())
+        }
+    });
+    match r {
+        Some(v) => {
+            let b = v.into_boxed_slice();
+            *out_len = b.len();
+            *out = Box::into_raw(b) as *mut u8;
+            0
+        }
+        None => -1,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fsq_cert_fingerprint(cert: *const FsqCert, out: *mut u8, len: *mut usize) -> c_int {
+    if cert.is_null() || out.is_null() || len.is_null() {
+        return -1;
+    }
+    let c = &(*cert).cert;
+    guard(-1, || {
+        let f = c.fingerprint();
+        let b = f.as_bytes();
+        let n = b.len().min(32);
+        std::ptr::copy_nonoverlapping(b.as_ptr(), out, n);
+        *len = n;
+        0
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn fsq_cert_facts(cert: *mut FsqCert, policy: *const FsqPolicy, now: i64) -> *const FsqFacts {
     if cert.is_null() || policy.is_null() {
         return std::ptr::null();

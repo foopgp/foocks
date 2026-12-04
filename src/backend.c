@@ -188,54 +188,6 @@ static bool replace(const char *dir, const char *path, const uint8_t *data, size
     return false;
 }
 
-/* One OpenPGP packet of DATA at *OFF: its tag, body and body length. */
-static bool packet(const uint8_t *d, size_t len, size_t *off, int *tag, size_t *body, size_t *blen)
-{
-    size_t p = *off;
-    if (p >= len || !(d[p] & 0x80))
-        return false;
-    uint8_t h = d[p++];
-    size_t n;
-    if (h & 0x40) { /* new format */
-        *tag = h & 0x3f;
-        if (p >= len)
-            return false;
-        if (d[p] < 192) {
-            n = d[p++];
-        } else if (d[p] < 224) {
-            if (p + 1 >= len)
-                return false;
-            n = (size_t)((d[p] - 192) << 8) + d[p + 1] + 192;
-            p += 2;
-        } else if (d[p] == 255) {
-            if (p + 4 >= len)
-                return false;
-            n = get32(d + p + 1);
-            p += 5;
-        } else {
-            return false; /* partial lengths: never in a certificate */
-        }
-    } else { /* old format */
-        *tag = (h >> 2) & 0x0f;
-        int lt = h & 3;
-        if (lt == 3)
-            return false;
-        size_t k = (size_t)1 << lt;
-        if (p + k > len)
-            return false;
-        n = 0;
-        for (size_t i = 0; i < k; i++)
-            n = n << 8 | d[p + i];
-        p += k;
-    }
-    if (n > len - p)
-        return false;
-    *body = p;
-    *blen = n;
-    *off = p + n;
-    return true;
-}
-
 /* A version 4 key's fingerprint: SHA-1 of 0x99, the length, the body. */
 static bool v4_fpr(const uint8_t *body, size_t n, uint8_t *out)
 {
@@ -261,7 +213,7 @@ static const char *gpg_refuses(const uint8_t *d, size_t len, char *why, size_t w
     size_t off = 0, body, blen;
     int tag;
     while (off < len) {
-        if (!packet(d, len, &off, &tag, &body, &blen))
+        if (!fk_packet(d, len, &off, &tag, &body, &blen))
             return "malformed packet";
         if (tag == 2 && blen && d[body] != 3 && d[body] != 4 && d[body] != 5) {
             snprintf(why, whylen, "packet(2) with unknown version %d", d[body]);
@@ -289,7 +241,7 @@ static uint8_t *kbx_blob(const uint8_t *img, size_t len, size_t *out_len)
     size_t nkeys = 0, nuids = 0, nsigs = 0, off = 0, body, blen;
     int tag;
     while (off < len) {
-        if (!packet(img, len, &off, &tag, &body, &blen))
+        if (!fk_packet(img, len, &off, &tag, &body, &blen))
             return NULL;
         nkeys += tag == 6 || tag == 14;
         nuids += tag == 13;
@@ -317,7 +269,7 @@ static uint8_t *kbx_blob(const uint8_t *img, size_t len, size_t *out_len)
     size_t uid_at = 0;
     uint8_t *uids = blob + 4 + 1 + 1 + 2 + 4 + 4 + 2 + 2 + nkeys * 28 + 2 + 2 + 2;
     while (off < len) {
-        packet(img, len, &off, &tag, &body, &blen);
+        fk_packet(img, len, &off, &tag, &body, &blen);
         if (tag == 6 || tag == 14) {
             uint8_t fpr[32];
             if (!v4_fpr(img + body, blen, fpr)) {
@@ -400,7 +352,7 @@ static bool kbx_read(struct fk_backend *b, char *err, size_t errlen)
             size_t p = 0, body, blen;
             int tag;
             struct blob x = { 0 };
-            if (packet(blob + koff, klen, &p, &tag, &body, &blen) && tag == 6
+            if (fk_packet(blob + koff, klen, &p, &tag, &body, &blen) && tag == 6
                 && v4_fpr(blob + koff + body, blen, x.fpr.b)) {
                 x.fpr.len = 20;
                 if (!(x.data = malloc(klen ? klen : 1)))

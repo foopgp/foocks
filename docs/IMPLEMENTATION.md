@@ -88,6 +88,40 @@ store keeps every verdict, and a signature is verified once, when it
 arrives; a cleaning run recomputes reachability (milliseconds) from the
 stored verdicts, not the signatures.
 
+### Backends
+
+`tests/backend_bench.sh` on the same keyrings, through `foocks import`
+(seconds; size: index and backend together), 2026-12-04:
+
+| Certificates | Backend | Import | Import again | Add one to the full store | `sync`, nothing changed | Size |
+|---|---|---|---|---|---|---|
+| 1 000 | sqlite | 4.3 | – | 0.04 | – | 3.0 MB |
+| 1 000 | certd | 8.7 | – | 0.04 | 0.06 | 4.8 MB |
+| 1 000 | keybox | 4.4 | – | 0.06 | 0.05 | 6.9 MB |
+| 5 000 | sqlite | 20.7 | 1.2 | 0.09 | – | 14.7 MB |
+| 5 000 | certd | 43.9 | 1.3 | 0.10 | 0.25 | 23.6 MB |
+| 5 000 | keybox | 21.4 | 1.3 | 0.17 | 0.18 | 34.4 MB |
+| 20 000 | sqlite | 81 | 4.7 | 0.28 | – | 59 MB |
+| 20 000 | certd | 182 | – | 0.29 | 0.92 | 95 MB |
+| 20 000 | keybox | 86 | – | 0.73 | 0.87 | 138 MB |
+
+- **certd** imports in bulk twice as slowly: a file per certificate, each
+  written and synced before its rename, as the draft wants readers never to
+  see half a certificate. Once the store is full, adding one costs what it
+  costs with sqlite.
+- **keybox** rewrites the whole file at each submission, as gpg does: adding
+  one certificate grows with the store (0.06 s at 1 000, 0.73 s at 20 000).
+  Fine at keys.foopgp.org's size; the backend to leave for a large store.
+- Both keep the SQLite index beside them, with its own copy of each
+  certificate: about twice the room.
+- **Import again**: a certificate whose bytes are those stored, or those of
+  the last copy received (its SHA-256 is kept), is answered "unchanged" at
+  once, without being judged again: 20 000 certificates in 4.7 s instead of
+  83 s, keys.foopgp.org's 131 in 0.14 s instead of 1.85 s. What remains is
+  parsing. The bytes are compared as received: serializing the parsed
+  certificate would make Sequoia verify every signature first (7.3 s for
+  5 000 certificates).
+
 ## Building
 
 CMake, as onak. The Rust part is built by cargo, offline, from the crates

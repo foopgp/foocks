@@ -43,7 +43,17 @@ static const struct directive table[] = {
     { "listen", STRING, AT(listen), "127.0.0.1:11371", LOCAL,
       "Address and port foocksd listens on, behind a TLS reverse proxy." },
     { "store", STRING, AT(store), "sqlite:/var/lib/foocks/foocks.db", LOCAL,
-      "Where the certificates are kept: BACKEND:LOCATION (SPEC § 7)." },
+      "Where the certificates are kept: BACKEND:LOCATION (SPEC § 7).\n"
+      "  sqlite:PATH   the fastest, the default.\n"
+      "  certd:DIR     Sequoia's pgp.cert.d, shared with sq: a bulk import\n"
+      "                takes twice as long (one file per certificate); adding\n"
+      "                one certificate, as long as with sqlite.\n"
+      "  keybox:FILE   GnuPG's pubring.kbx, shared with gpg: the whole file is\n"
+      "                rewritten at each submission (0.2 s with 5 000\n"
+      "                certificates, 0.7 s with 20 000), and what GnuPG cannot\n"
+      "                read is refused.\n"
+      "certd and keybox keep a SQLite index beside them, and take about twice\n"
+      "the room (docs/IMPLEMENTATION.md, Performance)." },
     { "root", FPRS, AT(root), "", 0,
       "The trust roots, by fingerprint; 'root += FPR' adds one (SPEC § 5.1).\n"
       "Without any, nothing is reachable." },

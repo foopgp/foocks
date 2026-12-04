@@ -91,6 +91,14 @@ struct fsq_facts {
     const struct fsq_subkey *subkeys;
 };
 
+/* DATA without its ASCII armor, if it has one (else a copy). Free with
+ * fsq_bytes_free(). 0, or -1 if the armor cannot be read. */
+int fsq_dearmor(const uint8_t *data, size_t len, uint8_t **out, size_t *out_len);
+
+/* CERT's fingerprint into OUT (32 bytes room), its length into LEN; no
+ * signature verified. 0, or -1 on error. */
+int fsq_cert_fingerprint(const fsq_cert *cert, uint8_t *out, size_t *len);
+
 /* What CERT holds, judged under POLICY at NOW. Owned by CERT: valid until
  * CERT is freed or fsq_cert_facts() is called on it again. NULL on error. */
 const struct fsq_facts *fsq_cert_facts(fsq_cert *cert, const fsq_policy *policy, int64_t now);

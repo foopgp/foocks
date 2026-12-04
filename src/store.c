@@ -15,6 +15,7 @@
 #include "store.h"
 #include "backend.h"
 
+#include <openssl/evp.h>
 #include <sqlite3.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,7 @@
 
 struct fk_store {
     sqlite3 *db;
+    uint8_t received[32]; /* load(): the stored certificate's "received" */
     struct fk_backend *be;
     char location[4200];
 };
@@ -45,7 +47,8 @@ static const char schema[] =
     "  updated INTEGER NOT NULL,"
     "  depth INTEGER NOT NULL DEFAULT -1,"
     "  unreachable_since INTEGER,"
-    "  tag BLOB);" /* the backend's tag of the copy written there */
+    "  tag BLOB," /* the backend's tag of the copy written there */
+    "  received BLOB);" /* SHA-256 of the last copy received, as received */
     /* Every key of a certificate, primary and subkeys, by key ID. */
     "CREATE TABLE IF NOT EXISTS key ("
     "  keyid BLOB NOT NULL,"
@@ -182,7 +185,7 @@ static void take_one(void *ctx, fsq_cert *cert, const char *error)
 static sqlite3_int64 load(struct fk_store *s, const uint8_t *fpr, size_t len, fsq_cert **cert,
                           uint8_t **data, size_t *dlen, int64_t *first_seen)
 {
-    sqlite3_stmt *st = prep(s, "SELECT id, data, first_seen FROM cert WHERE fpr = ?");
+    sqlite3_stmt *st = prep(s, "SELECT id, data, first_seen, received FROM cert WHERE fpr = ?");
     sqlite3_int64 id = 0;
     if (!st)
         return 0;
@@ -193,6 +196,10 @@ static sqlite3_int64 load(struct fk_store *s, const uint8_t *fpr, size_t len, fs
         size_t n = (size_t)sqlite3_column_bytes(st, 1);
         if (first_seen)
             *first_seen = sqlite3_column_int64(st, 2);
+        if (sqlite3_column_bytes(st, 3) == 32)
+            memcpy(s->received, sqlite3_column_blob(st, 3), 32);
+        else
+            memset(s->received, 0, 32);
         if (cert) {
             struct one o = { NULL };
             fsq_parse(b, n, take_one, &o);
@@ -298,15 +305,15 @@ struct verdict {
 /* Judge INCOMING (NULL: the stored copy of FPR alone, again) and store the
  * result. Takes INCOMING. */
 static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy,
-                               int64_t now, fsq_cert *incoming, const struct fk_fpr *fpr, char *why,
-                               size_t whylen)
+                               int64_t now, fsq_cert *incoming, const uint8_t *raw, size_t raw_len,
+                               const struct fk_fpr *fpr, char *why, size_t whylen)
 {
     enum fk_outcome outcome = FK_REFUSED;
     fsq_cert *stored = NULL;
     uint8_t *old = NULL;
     size_t old_len = 0;
     int64_t first_seen = now;
-    sqlite3_int64 id = load(s, fpr->b, fpr->len, &stored, &old, &old_len, &first_seen);
+    sqlite3_int64 id = load(s, fpr->b, fpr->len, NULL, &old, &old_len, &first_seen);
 
     /* The backend's copy, if another program changed it: merged too. */
     uint8_t *theirs = NULL;
@@ -329,6 +336,32 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
         }
     }
     free(theirs);
+
+    /* A copy identical to the stored one, or to the last one received,
+     * changes nothing: no need to judge it again (a peer passing on what we
+     * already have, a resubmission). */
+    uint8_t received[32] = { 0 };
+    bool have_received = false;
+    if (incoming && raw) {
+        /* The bytes as received: serializing the parsed certificate would
+         * have Sequoia verify every signature first. */
+        unsigned int n = 0;
+        have_received = EVP_Digest(raw, raw_len, received, &n, EVP_sha256(), NULL);
+        bool same = id && !external
+                    && ((raw_len == old_len && !memcmp(raw, old, old_len))
+                        || (have_received && !memcmp(received, s->received, 32)));
+        if (same) {
+            fsq_cert_free(incoming);
+            free(old);
+            snprintf(why, whylen, "%s", "");
+            return FK_UNCHANGED;
+        }
+    }
+    if (id) {
+        struct one o = { NULL };
+        fsq_parse(old, old_len, take_one, &o);
+        stored = o.cert;
+    }
 
     fsq_cert *merged = NULL;
     if (incoming && stored) {
@@ -416,6 +449,13 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
     sqlite3_finalize(st);
     if (!id)
         id = sqlite3_last_insert_rowid(s->db);
+    if (have_received) {
+        st = prep(s, "UPDATE cert SET received = ? WHERE id = ?");
+        sqlite3_bind_blob(st, 1, received, 32, SQLITE_STATIC);
+        sqlite3_bind_int64(st, 2, id);
+        sqlite3_step(st);
+        sqlite3_finalize(st);
+    }
 
     /* Its keys and idents, anew. */
     st = prep(s, "DELETE FROM key WHERE cert = ?");
@@ -478,11 +518,9 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
     if (fk_backend_separate(s->be) && (outcome != FK_UNCHANGED || external)) {
         uint8_t tag[64];
         size_t taglen = 0;
-        char err[512];
-        if (!fk_backend_put(s->be, fpr, data, dlen, tag, &taglen, err, sizeof err)) {
+        if (!fk_backend_put(s->be, fpr, data, dlen, tag, &taglen, why, whylen)) {
             exec(s, "ROLLBACK TO one");
             exec(s, "RELEASE one");
-            snprintf(why, whylen, "%s", err);
             outcome = FK_FAILED;
             free(v);
             free(data);
@@ -510,9 +548,15 @@ out:
 
 struct batch {
     fsq_cert **certs;
+    struct raw {
+        const uint8_t *p; /* the certificate's bytes as received, or NULL */
+        size_t len;
+    } *raw;
     size_t n, size;
     fk_submit_cb cb;
     void *ctx;
+    const uint8_t *chunk; /* set while one chunk is parsed */
+    size_t chunk_len;
 };
 
 static void collect(void *ctx, fsq_cert *cert, const char *error)
@@ -525,10 +569,38 @@ static void collect(void *ctx, fsq_cert *cert, const char *error)
     }
     if (b->n == b->size) {
         b->size = b->size ? 2 * b->size : 64;
-        if (!(b->certs = realloc(b->certs, b->size * sizeof *b->certs)))
+        if (!(b->certs = realloc(b->certs, b->size * sizeof *b->certs))
+            || !(b->raw = realloc(b->raw, b->size * sizeof *b->raw)))
             abort();
     }
+    b->raw[b->n] = (struct raw){ b->chunk, b->chunk_len };
     b->certs[b->n++] = cert;
+}
+
+/* DATA, binary, cut into certificates: each begins with a primary key
+ * packet. Each piece is parsed alone, so that its bytes as received go
+ * with it. False if DATA is not a plain sequence of packets. */
+static bool collect_pieces(struct batch *b, const uint8_t *data, size_t len)
+{
+    size_t off = 0, start = 0, body, blen;
+    int tag;
+    bool any = false;
+    while (off < len) {
+        size_t at = off;
+        if (!fk_packet(data, len, &off, &tag, &body, &blen))
+            return false;
+        if ((tag == 6 || tag == 5) && at > start) {
+            b->chunk = data + start, b->chunk_len = at - start;
+            fsq_parse(b->chunk, b->chunk_len, collect, b);
+            start = at;
+            any = true;
+        }
+    }
+    b->chunk = data + start, b->chunk_len = len - start;
+    if (len > start)
+        fsq_parse(b->chunk, b->chunk_len, collect, b);
+    b->chunk = NULL, b->chunk_len = 0;
+    return any || len > 0;
 }
 
 /* The certificates waiting for the issuer whose key ID is KEYID. */
@@ -565,14 +637,13 @@ static long run_batch(struct fk_store *s, const struct fk_rules *rules, const fs
     if (!arrived)
         abort();
     for (size_t i = 0; i < b->n; i++) {
-        const struct fsq_facts *f = fsq_cert_facts(b->certs[i], policy, now);
         struct fk_fpr fpr = { 0 };
-        if (f) {
-            fpr.len = (uint8_t)f->fpr_len;
-            memcpy(fpr.b, f->fpr, f->fpr_len);
-        }
+        size_t flen = 0;
+        bool f = !fsq_cert_fingerprint(b->certs[i], fpr.b, &flen);
+        fpr.len = (uint8_t)flen;
         char why[256] = "";
-        enum fk_outcome o = f ? process(s, rules, policy, now, b->certs[i], &fpr, why, sizeof why)
+        enum fk_outcome o = f ? process(s, rules, policy, now, b->certs[i], b->raw[i].p, b->raw[i].len, &fpr,
+                                        why, sizeof why)
                               : (fsq_cert_free(b->certs[i]), FK_REFUSED);
         if (o == FK_NEW || o == FK_UPDATED) {
             changed++;
@@ -589,7 +660,7 @@ static long run_batch(struct fk_store *s, const struct fk_rules *rules, const fs
         size_t nw = waiting(s, keyid_of(arrived[i].b, arrived[i].len), wait, 256);
         for (size_t k = 0; k < nw; k++) {
             char why[256];
-            process(s, rules, policy, now, NULL, &wait[k], why, sizeof why);
+            process(s, rules, policy, now, NULL, NULL, 0, &wait[k], why, sizeof why);
         }
     }
     free(arrived);
@@ -630,23 +701,39 @@ static void free_batch(struct batch *b)
     for (size_t i = 0; i < b->n; i++)
         fsq_cert_free(b->certs[i]);
     free(b->certs);
+    free(b->raw);
 }
 
 long fk_store_submit(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy,
                      int64_t now, const uint8_t *data, size_t len, fk_submit_cb cb, void *ctx)
 {
     struct batch b = { .cb = cb, .ctx = ctx };
-    if (fsq_parse(data, len, collect, &b) < 0) {
+    uint8_t *bin = NULL;
+    size_t blen = 0;
+    if (fsq_dearmor(data, len, &bin, &blen)) {
         if (cb)
-            cb(ctx, NULL, FK_REFUSED, "unreadable");
+            cb(ctx, NULL, FK_REFUSED, "unreadable armor");
         return 0;
     }
+    if (!collect_pieces(&b, bin, blen)) {
+        /* Not a plain sequence of packets: parsed whole, no bytes kept. */
+        free_batch(&b);
+        b = (struct batch){ .cb = cb, .ctx = ctx };
+        if (fsq_parse(bin, blen, collect, &b) < 0) {
+            if (cb)
+                cb(ctx, NULL, FK_REFUSED, "unreadable");
+            fsq_bytes_free(bin, blen);
+            return 0;
+        }
+    }
     if (!begin(s)) {
+        fsq_bytes_free(bin, blen);
         free_batch(&b);
         return -1;
     }
     long changed = run_batch(s, rules, policy, now, &b);
     free_batch(&b);
+    fsq_bytes_free(bin, blen);
     return end(s, changed >= 0) ? changed : -1;
 }
 

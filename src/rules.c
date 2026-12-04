@@ -94,6 +94,56 @@ bool fk_uid_is_clean(const uint8_t *s, size_t len)
     return true;
 }
 
+/* ----- packets ----- */
+
+/* One OpenPGP packet of DATA at *OFF: its tag, body and body length. */
+bool fk_packet(const uint8_t *d, size_t len, size_t *off, int *tag, size_t *body, size_t *blen)
+{
+    size_t p = *off;
+    if (p >= len || !(d[p] & 0x80))
+        return false;
+    uint8_t h = d[p++];
+    size_t n;
+    if (h & 0x40) { /* new format */
+        *tag = h & 0x3f;
+        if (p >= len)
+            return false;
+        if (d[p] < 192) {
+            n = d[p++];
+        } else if (d[p] < 224) {
+            if (p + 1 >= len)
+                return false;
+            n = (size_t)((d[p] - 192) << 8) + d[p + 1] + 192;
+            p += 2;
+        } else if (d[p] == 255) {
+            if (p + 4 >= len)
+                return false;
+            n = (size_t)d[p + 1] << 24 | (size_t)d[p + 2] << 16 | (size_t)d[p + 3] << 8 | d[p + 4];
+            p += 5;
+        } else {
+            return false; /* partial lengths: never in a certificate */
+        }
+    } else { /* old format */
+        *tag = (h >> 2) & 0x0f;
+        int lt = h & 3;
+        if (lt == 3)
+            return false;
+        size_t k = (size_t)1 << lt;
+        if (p + k > len)
+            return false;
+        n = 0;
+        for (size_t i = 0; i < k; i++)
+            n = n << 8 | d[p + i];
+        p += k;
+    }
+    if (n > len - p)
+        return false;
+    *body = p;
+    *blen = n;
+    *off = p + n;
+    return true;
+}
+
 /* ----- the ring ----- */
 
 void fk_ring_take(struct fk_ring *r, fsq_cert *cert)

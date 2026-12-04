@@ -133,6 +133,11 @@ bool fk_is_root(const struct fk_rules *rules, const uint8_t *fpr, size_t len);
 /* § 5.1: depth of every certificate of the ring. Needs fk_rules_apply(). */
 void fk_reach(struct fk_ring *ring, const struct fk_rules *rules);
 
+/* One OpenPGP packet of D[0..LEN] at *OFF: its tag, the offset and length
+ * of its body; *OFF moves past it. False at a malformed or partial-length
+ * packet (never in a certificate). */
+bool fk_packet(const uint8_t *d, size_t len, size_t *off, int *tag, size_t *body, size_t *blen);
+
 /* A uid foocks keeps: valid UTF-8, no control character (§ 3.1). */
 bool fk_uid_is_clean(const uint8_t *s, size_t len);
 

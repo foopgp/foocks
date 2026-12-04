@@ -19,16 +19,19 @@ override_dh_auto_configure:
 	/usr/share/cargo/bin/cargo prepare-debian $(CARGO_REGISTRY) --link-from-system
 	dh_auto_configure -- -DCMAKE_BUILD_TYPE=RelWithDebInfo
 
-# Built-Using: dh-cargo-built-using reads target/<rust type>/release.
 execute_after_dh_auto_build:
-	mkdir -p target/$(DEB_HOST_RUST_TYPE)
-	ln -sfn $(CURDIR)/obj-$(DEB_HOST_GNU_TYPE)/sq/release target/$(DEB_HOST_RUST_TYPE)/release
-	/usr/share/cargo/bin/dh-cargo-built-using foocks
 	mkdir -p debian/man
 	help2man --no-info --section 1 --name "the command line of the foocks key server" \
 	    --output debian/man/foocks.1 obj-$(DEB_HOST_GNU_TYPE)/foocks
 	help2man --no-info --section 8 --name "the foocks key server" \
 	    --output debian/man/foocksd.8 obj-$(DEB_HOST_GNU_TYPE)/foocksd
+
+# Built-Using: dh-cargo-built-using reads target/<rust type>/release and
+# writes debian/foocks.substvars, which dh_prep empties: after it, then.
+execute_after_dh_auto_install:
+	mkdir -p target/$(DEB_HOST_RUST_TYPE)
+	ln -sfn $(CURDIR)/obj-$(DEB_HOST_GNU_TYPE)/sq/release target/$(DEB_HOST_RUST_TYPE)/release
+	/usr/share/cargo/bin/dh-cargo-built-using foocks
 
 # The server tests listen on loopback addresses: one at a time.
 override_dh_auto_test:

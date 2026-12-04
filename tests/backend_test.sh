@@ -85,7 +85,9 @@ check "$tool sees every certificate" "$seen" "$accepted"
 
 # The other program adds GHOST; foocks takes it in.
 if [[ "$kind" == keybox ]] ; then
-    gpg --batch --import "$keyring/late.pgp" 2>/dev/null
+    if ! gpg --batch --import "$keyring/late.pgp" 2> "$work/gpg.err" ; then
+        cat "$work/gpg.err"
+    fi
 else
     sq --cert-store "$work/pgp.cert.d" cert import "$keyring/late.pgp" >/dev/null 2>&1
 fi
@@ -97,7 +99,9 @@ check "GHOST in foocks" "$got" found
 # ISO removed behind foocks' back; foocks removes it.
 iso=$(fpr_of ISO)
 if [[ "$kind" == keybox ]] ; then
-    gpg --batch --yes --delete-keys "$iso" 2>/dev/null
+    if ! gpg --batch --yes --delete-keys "$iso" 2> "$work/gpg.err" ; then
+        cat "$work/gpg.err"
+    fi
 else
     lower=${iso,,}
     rm --force "$work/pgp.cert.d/${lower:0:2}/${lower:2}"

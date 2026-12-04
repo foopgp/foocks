@@ -67,7 +67,7 @@ check "op=get: CORS" "$(grep --ignore-case '^access-control-allow-origin:' "$wor
 check "op=get, nothing: 404" \
     "$(curl --silent --output /dev/null --write-out '%{http_code}' "$url/pks/lookup?op=get&search=nobody@example.org")" 404
 
-if command -v gpg >/dev/null ; then
+if command -v gpg >/dev/null && command -v dirmngr >/dev/null ; then
     if GNUPGHOME=$work/gnupg gpg --batch --keyserver "hkp://127.0.0.1:$port" \
         --recv-keys "$(fpr_of R1)" "$(fpr_of R2)" 2>/dev/null ; then got=0 ; else got=$? ; fi
     check "gpg --recv-keys" "$got" 0

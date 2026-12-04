@@ -17,7 +17,8 @@ foocksd=$1 keyring=$2
 command -v curl >/dev/null || { printf "propagation_test: Notice: no curl, skipped\n" ; exit 77 ; }
 
 work=$(mktemp --directory "${TMPDIR:-/tmp}/foocks-propagation.XXXXXX")
-declare -A pid=() addr=([A]=127.0.0.1 [B]=127.0.0.2 [C]=127.0.0.3 [D]=127.0.0.4 [E]=127.0.0.5 [Z]=127.0.0.99)
+declare -A pid=() addr=([A]=127.0.0.1 [B]=127.0.0.2 [C]=127.0.0.3 [D]=127.0.0.4 [E]=127.0.0.5 [F]=127.0.0.6
+                        [G]=127.0.0.7 [H]=127.0.0.8 [Z]=127.0.0.99)
 port=$((20000 + RANDOM % 20000))
 cleanup() {
     local s
@@ -116,6 +117,26 @@ wait_for D "$all"
 check "D, started later, caught up through A's journal" "$(certificates D)" "$all"
 check "D's journal says so" "$(events D 'caught up')" 1
 check "D passed nothing on (A has them)" "$(events D 'passed on')" 0
+
+# A client (foodjis with several key servers) sends the same certificates
+# to two peers at once: they converge, nothing loops, and the extra work
+# is bounded (each of the two passes on at most once to each peer).
+extra="" start F G H
+extra="" start G F H
+extra="" start H F G
+curl --silent --output /dev/null --data-urlencode "keytext@$keyring/keyring.pgp" "$(url F)/pks/add" &
+to_f=$!
+curl --silent --output /dev/null --data-urlencode "keytext@$keyring/keyring.pgp" "$(url G)/pks/add" &
+to_g=$!
+wait "$to_f" "$to_g"
+wait_for H "$accepted"
+sleep 2
+check "the same submission to F and G at once: H has them all" "$(certificates H)" "$accepted"
+check "F and G have them all" "$(certificates F) $(certificates G)" "$accepted $accepted"
+passed=$(( $(events F 'passed on') + $(events G 'passed on') ))
+printf "info F and G passed on %s times\n" "$passed"
+check "F and G passed on at most twice each" "$(( passed >= 2 && passed <= 4 ))" 1
+check "H passed nothing on" "$(events H 'passed on')" 0
 
 # A peer nobody answers for: retried, then dropped after peer_retry.
 extra="peer_retry = 1 second\n" start E Z

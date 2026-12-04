@@ -1,0 +1,49 @@
+foocks for Debian
+=================
+
+foocksd runs as the foocks user (systemd: foocks.service) and listens on
+127.0.0.1:11371, to sit behind a TLS reverse proxy. Its store is
+/var/lib/foocks/pgp.cert.d (Sequoia's shared certificate directory, its
+index in _foocks.sqlite there).
+
+Configuration
+-------------
+
+/etc/foocks/conf.d/000-default.conf lists every directive, commented, with
+its default; it changes nothing. Write your own file beside it, e.g.
+/etc/foocks/conf.d/50-site.conf:
+
+  name = keys1.example.org
+  root = <the fingerprint of a trust root>
+  peer = hkps://keys2.example.org
+
+then `systemctl reload foocks`. `foocks conf` prints the configuration in
+force; `foocks conf --reference` the reference.
+
+A store elsewhere than /var/lib/foocks (a keybox in a home directory, say)
+needs a systemd override: ReadWritePaths=<its directory>.
+
+Reverse proxy
+-------------
+
+Apache, with mod_proxy_http:
+
+  <Location /pks/>
+      ProxyPass http://127.0.0.1:11371/pks/
+      ProxyPreserveHost On
+  </Location>
+
+and trusted_proxy = 127.0.0.1 in the configuration, so that the rate limits
+count the clients, not the proxy.
+
+The command line
+----------------
+
+foocks import FILE   submit certificates as pks/add would (no size limit)
+foocks get SEARCH    print certificates
+foocks sync          read back what sq or gpg changed in a shared store
+foocks clean         a cleaning run (foocksd runs one every clean_period)
+foocks log           the journal, newest first
+
+Run them as the foocks user (sudo -u foocks foocks ...), so that the store
+keeps its owner.

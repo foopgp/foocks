@@ -1,0 +1,44 @@
+[Unit]
+Description=foocks key server
+Documentation=file:/usr/share/doc/foocks/README.Debian
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=foocks
+Group=foocks
+ExecStart=/usr/sbin/foocksd
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+StateDirectory=foocks
+StateDirectoryMode=0755
+UMask=0022
+
+# Hardening (SPEC § 12): the store under /var/lib/foocks is all it writes.
+# A store elsewhere (a keybox in some home) needs ReadWritePaths= in an
+# override.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

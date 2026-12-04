@@ -1,0 +1,30 @@
+#!/usr/bin/make -f
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+include /usr/share/dpkg/architecture.mk
+include /usr/share/rustc/architecture.mk
+
+# The Rust part (sq/) is built by cargo, offline, from the crates Debian
+# ships in /usr/share/cargo/registry.
+export CARGO_HOME = $(CURDIR)/debian/cargo_home
+CARGO_REGISTRY = $(CURDIR)/debian/cargo_registry
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	/usr/share/cargo/bin/cargo prepare-debian $(CARGO_REGISTRY) --link-from-system
+	dh_auto_configure -- -DCMAKE_BUILD_TYPE=RelWithDebInfo
+
+# Built-Using: dh-cargo-built-using reads target/<rust type>/release.
+execute_after_dh_auto_build:
+	mkdir -p target/$(DEB_HOST_RUST_TYPE)
+	ln -sfn $(CURDIR)/obj-$(DEB_HOST_GNU_TYPE)/sq/release target/$(DEB_HOST_RUST_TYPE)/release
+	/usr/share/cargo/bin/dh-cargo-built-using foocks
+
+# The server tests listen on loopback addresses: one at a time.
+override_dh_auto_test:
+	dh_auto_test --no-parallel
+
+execute_after_dh_auto_clean:
+	rm -rf debian/cargo_home debian/cargo_registry target sq/Cargo.lock

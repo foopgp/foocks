@@ -1,0 +1,50 @@
+Source: foocks
+Section: net
+Priority: optional
+Maintainer: Jean-Jacques Brucker <jjbrucker@foopgp.org>
+Build-Depends: debhelper-compat (= 13),
+               dh-sequence-installsysusers,
+               cargo,
+               cmake,
+               dh-cargo,
+               libcurl4-gnutls-dev | libcurl-dev,
+               libmicrohttpd-dev,
+               librust-anyhow-dev,
+               librust-sequoia-openpgp-dev,
+               librust-sequoia-openpgp+compression-deflate-dev,
+               librust-sequoia-openpgp+crypto-openssl-dev,
+               libsqlite3-dev,
+               libssl-dev,
+               rustc,
+               zlib1g-dev,
+               curl <!nocheck>,
+               gpg <!nocheck>,
+               python3 <!nocheck>
+Standards-Version: 4.7.2
+Homepage: https://github.com/foopgp/foocks
+Rules-Requires-Root: no
+
+Package: foocks
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Suggests: gpg, sq
+Built-Using: ${cargo:Built-Using}
+Static-Built-Using: ${cargo:Static-Built-Using}
+Description: certificate and key server for the PGP ID web of trust
+ foocks serves OpenPGP certificates over HKP, as gpg --keyserver and other
+ clients expect, and keeps a certificate only while a chain of verified
+ certifications links it to the server's trust roots, after a retention
+ period for newcomers. It is meant for the PGP ID web of trust (an eid
+ user ID, a name, an email address), and accepts other certificates
+ unless told otherwise.
+ .
+ Every signature is verified (Sequoia); revoked, expired and broken
+ certificates are kept for a time then deleted; a journal records every
+ event, by fingerprint only. Servers pass the submissions that change
+ their store on to their peers, each applying its own rules, and catch up
+ through one another's journals.
+ .
+ The certificates can live in SQLite, in a shared certificate directory
+ (pgp.cert.d, as sq uses it) or in a GnuPG keybox, read by sq or gpg.
+ .
+ This package holds foocksd, the server, and foocks, its command line.

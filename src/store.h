@@ -27,6 +27,7 @@ enum fk_outcome {
     FK_UPDATED,
     FK_UNCHANGED,
     FK_REFUSED,
+    FK_REMOVED, /* by another program, from the backend (fk_store_sync) */
 };
 
 const char *fk_outcome_name(enum fk_outcome o);
@@ -41,6 +42,13 @@ typedef void (*fk_submit_cb)(void *ctx, const struct fk_fpr *fpr, enum fk_outcom
  * on a store error. */
 long fk_store_submit(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy,
                      int64_t now, const uint8_t *data, size_t len, fk_submit_cb cb, void *ctx);
+
+/* Read the whole backend (certd, keybox): what other programs added or
+ * changed is judged as a submission, what they removed is removed. The
+ * first time a backend is used, it receives every certificate of the
+ * index instead. Returns how many certificates changed, or -1. */
+long fk_store_sync(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy,
+                   int64_t now, fk_submit_cb cb, void *ctx);
 
 /* § 5.1 over the whole store, from the stored verdicts. */
 bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t now);

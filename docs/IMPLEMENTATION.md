@@ -56,9 +56,10 @@ Done: `sq/`; `src/rules.c`, `src/reach.c` (§ 3, § 5.1); `src/conf.c`
 the stored copy, judged with its issuers brought from the store, rebuilt
 and written with every certification's verdict, issuer and arrival time;
 an arrival has the certifications that waited for it judged again;
-reachability is recomputed from the stored verdicts. `foocks conf`,
-`import`, `get`. Tests: `ctest` (rules, store, configuration, the C
-interface), on the test keyring.
+reachability is recomputed from the stored verdicts. `src/backend.c`: the certificates in the index, in a pgp.cert.d or in a
+GnuPG keybox, shared with sq and gpg (SPEC § 7.1). `foocks conf`,
+`import`, `get`, `sync`. Tests: `ctest` (rules, store, configuration, the C
+interface, the backends with gpg and sq), on the test keyring.
 
 On keys.foopgp.org's 131 certificates, the store and the rules in memory
 give the same answers (126 accepted, 628 certifications counted, the same

@@ -249,29 +249,45 @@ Three paths outside the HKP ones ([draft-ietf-openpgp-hkp-01] § 4.1 leaves
 
 ## 7. Storage
 
-### 7.1 Backend interface
+### 7.1 Index and backends
 
-Storage goes through one interface (C function table), so that backends can
-be added without touching the rest:
+The **index** is always SQLite: every certificate as the rules left it,
+its state, depth, first sight, every certification's verdict, issuer and
+arrival, and what certificates are searched by (fingerprint and key ID of
+every key, email address, eid, `FN:` name). Every search goes through it,
+whatever the backend: a certificate directory has no index but the
+fingerprint, a keybox only key IDs and user IDs to scan.
 
-- get by fingerprint, by key ID, by text (email, eid, name);
-- store (merge is done above the backend), delete;
-- iterate over all certificates (cleaning, synchronisation);
-- per-certificate metadata: first seen, reachable since / unreachable since,
-  last change.
+A **backend** holds the certificates themselves, in a form other programs
+read and write (`store = BACKEND:LOCATION`, § 11.1):
 
-Indexes and metadata a backend cannot hold (a flat file tree has no index)
-live in a SQLite side file, rebuilt from the certificates when lost.
+| Backend | Where | Index | Lock |
+|---|---|---|---|
+| `sqlite:PATH` | in the index | PATH | SQLite's |
+| `certd:DIR` | Sequoia's pgp.cert.d ([draft-nwjw-openpgp-cert-d-00]): one binary certificate per file, `<2 hex>/<38 hex>` | `DIR/_foocks.sqlite` (§ 3.6 of the draft leaves `_` names to extensions) | flock(2) on `DIR/writelock` |
+| `keybox:FILE` | GnuPG's keybox (`pubring.kbx`), version 1 blobs as GnuPG 2.4 writes them | `FILE.foocks.sqlite` | GnuPG's `FILE.lock` |
 
-### 7.2 Backends
+- Every write merges the backend's copy first (another program may have
+  changed it), under the backend's lock, as the draft asks.
+- **`foocks sync`** (and foocksd at start and at each cleaning run) reads the
+  whole backend: what other programs added or changed is judged as a
+  submission (§ 4); what they removed is removed from the index: an admin
+  who deletes a certificate with gpg or sq means it.
+- A backend used for the first time receives every certificate of the
+  index.
+- The keybox gets only what GnuPG 2.4 reads: it refuses a whole
+  certificate that carries a version 6 signature packet ("packet(2) with
+  unknown version 6"), so such signatures (§ 3.5) stay in the index and out
+  of the keybox. Blobs that are not OpenPGP (gpgsm's X.509) are kept as
+  they were.
 
-| Backend | Use | Priority |
-|---|---|---|
-| SQLite | default | first |
-| flat git | certificates in git, one packet per line, readable diffs | second |
-| pgp.cert.d | Sequoia's store ([draft-nwjw-openpgp-cert-d-00]): binary certificate per file, `<2 hex>/<38 hex>` | later |
-| keyboxd | GnuPG's store, through its daemon | later |
-| db4 | onak's format, for migration | import first, read-write if needed |
+### 7.2 Backends to come
+
+| Backend | Use |
+|---|---|
+| flat git | certificates in git, one packet per line, readable diffs |
+| keyboxd | GnuPG's store, through its daemon |
+| db4 | onak's format, for migration: import first |
 
 **Flat git.** The format studied in November (`flatpgp`): one line per packet,
 `<kind> <readable fields> <base64 of the packet>`, canonical order (primary
@@ -550,6 +566,12 @@ the block list, multi-search.
 15. ~~Collision warnings and propagation~~: a collision only causes mail
     (§ 8).
 16. ~~Default of `rate_get`~~: 600 per 15 minutes (§ 12.2).
+17. GnuPG 2.4 refuses a whole certificate carrying a version 6 signature
+    (tried 2026-12-04: a v4 certificate certified by a v6 post-quantum key
+    cannot be imported). HKP serves the certificates as stored (§ 3.5
+    keeps such certifications, unverified): a GnuPG user could not fetch
+    them. Strip version 6 signatures from what HKP serves until version 6
+    is accepted, as the keybox backend does?
 
 ## References
 

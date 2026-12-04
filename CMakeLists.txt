@@ -45,9 +45,9 @@ set_target_properties(foocks_sq PROPERTIES
 add_dependencies(foocks_sq sq_build)
 
 # The rules of SPEC.md, in C.
-add_library(foocks_core STATIC src/rules.c src/reach.c src/conf.c src/store.c)
+add_library(foocks_core STATIC src/rules.c src/reach.c src/conf.c src/store.c src/backend.c)
 target_include_directories(foocks_core PUBLIC src)
-target_link_libraries(foocks_core PUBLIC foocks_sq SQLite::SQLite3)
+target_link_libraries(foocks_core PUBLIC foocks_sq SQLite::SQLite3 OpenSSL::Crypto)
 
 enable_testing()
 add_library(testlib STATIC tests/testlib.c)
@@ -60,6 +60,12 @@ target_link_libraries(rules_test testlib)
 add_executable(store_test tests/store_test.c)
 target_link_libraries(store_test testlib)
 add_test(NAME store COMMAND store_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
+foreach(kind keybox certd)
+  add_test(NAME backend_${kind}
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/backend_test.sh $<TARGET_FILE:foocks>
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring ${kind})
+  set_tests_properties(backend_${kind} PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()
 add_test(NAME rules COMMAND rules_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
 
 add_executable(foocks src/foocks.c)

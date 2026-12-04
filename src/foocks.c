@@ -168,7 +168,7 @@ static uint8_t *read_all(FILE *f, size_t *len)
 /* ----- import ----- */
 
 struct tally {
-    long n[4];
+    long n[5];
     bool verbose;
 };
 
@@ -238,6 +238,43 @@ static int act_import(int argc, char **argv)
            t.n[FK_UNCHANGED], t.n[FK_REFUSED]);
     close_all(&x);
     return rc;
+}
+
+/* ----- sync ----- */
+
+static void sync_help(void)
+{
+    printf("Usage: foocks sync [OPTIONS]\n"
+           "Read the whole backend (certd, keybox): what other programs (sq, gpg) added\n"
+           "or changed there is judged as a submission, what they removed is removed.\n"
+           "The first time a backend is used, it receives every certificate instead.\n"
+           "\n"
+           "OPTIONS:\n"
+           "  -v, --verbose     One line per certificate: fingerprint, outcome, why\n"
+           "  -h, --help        Print this help\n");
+}
+
+static int act_sync(int argc, char **argv)
+{
+    struct tally t = { 0 };
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "-v") || !strcmp(a, "--verbose"))
+            t.verbose = true;
+        else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
+            sync_help();
+            return 0;
+        } else
+            return usage_error("sync", "Unrecognized option '%s'.", a);
+    }
+    struct ctx x;
+    if (!open_all(&x))
+        return 1;
+    long n = fk_store_sync(x.store, &x.rules, x.policy, time(NULL), report, &t);
+    printf("new %ld, updated %ld, unchanged %ld, refused %ld, removed %ld\n", t.n[FK_NEW], t.n[FK_UPDATED],
+           t.n[FK_UNCHANGED], t.n[FK_REFUSED], t.n[FK_REMOVED]);
+    close_all(&x);
+    return n < 0;
 }
 
 /* ----- get ----- */
@@ -356,6 +393,7 @@ static const struct {
     { "conf", act_conf, "Print the configuration, or the reference of every directive" },
     { "import", act_import, "Submit certificates from files to the store" },
     { "get", act_get, "Print certificates from the store, armored" },
+    { "sync", act_sync, "Read back what other programs changed in the backend" },
 };
 
 static void help(void)

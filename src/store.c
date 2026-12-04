@@ -13,6 +13,7 @@
  * from the stored verdicts, without verifying anything again.
  */
 #include "store.h"
+#include "backend.h"
 
 #include <sqlite3.h>
 #include <stdio.h>
@@ -21,6 +22,8 @@
 
 struct fk_store {
     sqlite3 *db;
+    struct fk_backend *be;
+    char location[4200];
 };
 
 static const char schema[] =
@@ -41,7 +44,8 @@ static const char schema[] =
     "  first_seen INTEGER NOT NULL,"
     "  updated INTEGER NOT NULL,"
     "  depth INTEGER NOT NULL DEFAULT -1,"
-    "  unreachable_since INTEGER);"
+    "  unreachable_since INTEGER,"
+    "  tag BLOB);" /* the backend's tag of the copy written there */
     /* Every key of a certificate, primary and subkeys, by key ID. */
     "CREATE TABLE IF NOT EXISTS key ("
     "  keyid BLOB NOT NULL,"
@@ -70,6 +74,8 @@ static const char schema[] =
     "  PRIMARY KEY (target, sig));"
     "CREATE INDEX IF NOT EXISTS certification_issuer ON certification(issuer_keyid, keep);";
 
+static sqlite3_stmt *prep(struct fk_store *s, const char *sql);
+
 const char *fk_outcome_name(enum fk_outcome o)
 {
     switch (o) {
@@ -77,29 +83,42 @@ const char *fk_outcome_name(enum fk_outcome o)
     case FK_UPDATED: return "updated";
     case FK_UNCHANGED: return "unchanged";
     case FK_REFUSED: return "refused";
+    case FK_REMOVED: return "removed";
     }
     return "?";
 }
 
 struct fk_store *fk_store_open(const char *location, char *err, size_t errlen)
 {
-    if (strncmp(location, "sqlite:", 7)) {
-        snprintf(err, errlen, "store '%s': only sqlite:PATH for now", location);
+    char index[4200];
+    struct fk_backend *be = fk_backend_open(location, index, sizeof index, err, errlen);
+    if (!be)
         return NULL;
-    }
     struct fk_store *s = calloc(1, sizeof *s);
     if (!s)
         abort();
+    s->be = be;
+    snprintf(s->location, sizeof s->location, "%s", location);
     char *msg = NULL;
-    if (sqlite3_open_v2(location + 7, &s->db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) != SQLITE_OK
+    if (sqlite3_open_v2(index, &s->db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) != SQLITE_OK
         || sqlite3_exec(s->db, schema, NULL, NULL, &msg) != SQLITE_OK) {
-        snprintf(err, errlen, "%s: %s", location + 7, msg ? msg : sqlite3_errmsg(s->db));
+        snprintf(err, errlen, "%s: %s", index, msg ? msg : sqlite3_errmsg(s->db));
         sqlite3_free(msg);
         sqlite3_close(s->db);
+        fk_backend_close(be);
         free(s);
         return NULL;
     }
     sqlite3_busy_timeout(s->db, 5000);
+    /* A new index knows its backend from the start: no first sync to
+     * populate it, and what others remove is seen as removed. */
+    sqlite3_stmt *st = prep(s, "INSERT INTO meta SELECT 'backend', ? WHERE NOT EXISTS (SELECT 1 FROM cert)"
+                               " AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'backend')");
+    if (st) {
+        sqlite3_bind_text(st, 1, location, -1, SQLITE_STATIC);
+        sqlite3_step(st);
+        sqlite3_finalize(st);
+    }
     return s;
 }
 
@@ -108,6 +127,7 @@ void fk_store_close(struct fk_store *s)
     if (!s)
         return;
     sqlite3_close(s->db);
+    fk_backend_close(s->be);
     free(s);
 }
 
@@ -287,6 +307,28 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
     int64_t first_seen = now;
     sqlite3_int64 id = load(s, fpr->b, fpr->len, &stored, &old, &old_len, &first_seen);
 
+    /* The backend's copy, if another program changed it: merged too. */
+    uint8_t *theirs = NULL;
+    size_t theirs_len = 0;
+    bool external = false;
+    if (fk_backend_separate(s->be) && fk_backend_get(s->be, fpr, &theirs, &theirs_len)
+        && !(id && theirs_len == old_len && !memcmp(theirs, old, old_len))) {
+        struct one o = { NULL };
+        fsq_parse(theirs, theirs_len, take_one, &o);
+        if (o.cert) {
+            external = true;
+            if (incoming) {
+                fsq_cert *m = fsq_cert_merge(o.cert, incoming);
+                fsq_cert_free(o.cert);
+                fsq_cert_free(incoming);
+                incoming = m;
+            } else {
+                incoming = o.cert;
+            }
+        }
+    }
+    free(theirs);
+
     fsq_cert *merged = NULL;
     if (incoming && stored) {
         merged = fsq_cert_merge(stored, incoming);
@@ -311,6 +353,8 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
     f = e->facts;
     if (e->refusal != FK_ACCEPTED) {
         snprintf(why, whylen, "%s", fk_refusal_name(e->refusal));
+        if (!id && external)
+            fk_backend_del(s->be, fpr); /* refused: not left where others read */
         goto out;
     }
 
@@ -427,6 +471,19 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
         sqlite3_step(st);
     }
     sqlite3_finalize(st);
+
+    /* The backend's copy. */
+    if (fk_backend_separate(s->be) && (outcome != FK_UNCHANGED || external)) {
+        uint8_t tag[64];
+        size_t taglen = 0;
+        if (!fk_backend_put(s->be, fpr, data, dlen, tag, &taglen))
+            fprintf(stderr, "foocks: store: cannot write to the backend\n");
+        st = prep(s, "UPDATE cert SET tag = ? WHERE id = ?");
+        sqlite3_bind_blob(st, 1, tag, (int)taglen, SQLITE_STATIC);
+        sqlite3_bind_int64(st, 2, id);
+        sqlite3_step(st);
+        sqlite3_finalize(st);
+    }
     free(v);
     free(data);
     fsq_cert_free(rebuilt);
@@ -484,44 +541,35 @@ static size_t waiting(struct fk_store *s, const uint8_t *keyid, struct fk_fpr *o
     return n;
 }
 
-long fk_store_submit(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy,
-                     int64_t now, const uint8_t *data, size_t len, fk_submit_cb cb, void *ctx)
+/* The work of one batch, under the transaction and the backend's lock:
+ * each certificate of B, then those that waited for one of the arrivals,
+ * then § 5.1. Returns how many changed the store. */
+static long run_batch(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy,
+                      int64_t now, struct batch *b)
 {
-    struct batch b = { .cb = cb, .ctx = ctx };
-    if (fsq_parse(data, len, collect, &b) < 0) {
-        if (cb)
-            cb(ctx, NULL, FK_REFUSED, "unreadable");
-        return 0;
-    }
-    if (!exec(s, "BEGIN IMMEDIATE")) {
-        for (size_t i = 0; i < b.n; i++)
-            fsq_cert_free(b.certs[i]);
-        free(b.certs);
-        return -1;
-    }
     long changed = 0;
-    struct fk_fpr *arrived = calloc(b.n + 1, sizeof *arrived);
+    struct fk_fpr *arrived = calloc(b->n + 1, sizeof *arrived);
     size_t n_arrived = 0;
     if (!arrived)
         abort();
-    for (size_t i = 0; i < b.n; i++) {
-        const struct fsq_facts *f = fsq_cert_facts(b.certs[i], policy, now);
+    for (size_t i = 0; i < b->n; i++) {
+        const struct fsq_facts *f = fsq_cert_facts(b->certs[i], policy, now);
         struct fk_fpr fpr = { 0 };
         if (f) {
             fpr.len = (uint8_t)f->fpr_len;
             memcpy(fpr.b, f->fpr, f->fpr_len);
         }
         char why[256] = "";
-        enum fk_outcome o = f ? process(s, rules, policy, now, b.certs[i], &fpr, why, sizeof why)
-                              : (fsq_cert_free(b.certs[i]), FK_REFUSED);
+        enum fk_outcome o = f ? process(s, rules, policy, now, b->certs[i], &fpr, why, sizeof why)
+                              : (fsq_cert_free(b->certs[i]), FK_REFUSED);
         if (o == FK_NEW || o == FK_UPDATED) {
             changed++;
             arrived[n_arrived++] = fpr;
         }
-        if (cb)
-            cb(ctx, f ? &fpr : NULL, o, why);
+        if (b->cb)
+            b->cb(b->ctx, f ? &fpr : NULL, o, why);
     }
-    free(b.certs);
+    b->n = 0;
 
     /* Those who waited for one of the arrivals are judged again. */
     struct fk_fpr wait[256];
@@ -533,12 +581,157 @@ long fk_store_submit(struct fk_store *s, const struct fk_rules *rules, const fsq
         }
     }
     free(arrived);
-    bool ok = fk_store_reach(s, rules, now) && exec(s, "COMMIT");
-    if (!ok) {
+    return fk_store_reach(s, rules, now) ? changed : -1;
+}
+
+static bool begin(struct fk_store *s)
+{
+    char err[512];
+    if (!exec(s, "BEGIN IMMEDIATE"))
+        return false;
+    if (!fk_backend_lock(s->be, err, sizeof err)) {
+        fprintf(stderr, "foocks: store: %s\n", err);
         exec(s, "ROLLBACK");
+        return false;
+    }
+    return true;
+}
+
+/* The backend first: if the index then fails, the next sync finds the
+ * backend ahead and catches up. */
+static bool end(struct fk_store *s, bool ok)
+{
+    char err[512];
+    if (ok && !fk_backend_commit(s->be, err, sizeof err)) {
+        fprintf(stderr, "foocks: store: %s\n", err);
+        ok = false;
+    }
+    ok = ok && exec(s, "COMMIT");
+    if (!ok)
+        exec(s, "ROLLBACK");
+    fk_backend_unlock(s->be);
+    return ok;
+}
+
+static void free_batch(struct batch *b)
+{
+    for (size_t i = 0; i < b->n; i++)
+        fsq_cert_free(b->certs[i]);
+    free(b->certs);
+}
+
+long fk_store_submit(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy,
+                     int64_t now, const uint8_t *data, size_t len, fk_submit_cb cb, void *ctx)
+{
+    struct batch b = { .cb = cb, .ctx = ctx };
+    if (fsq_parse(data, len, collect, &b) < 0) {
+        if (cb)
+            cb(ctx, NULL, FK_REFUSED, "unreadable");
+        return 0;
+    }
+    if (!begin(s)) {
+        free_batch(&b);
         return -1;
     }
-    return changed;
+    long changed = run_batch(s, rules, policy, now, &b);
+    free_batch(&b);
+    return end(s, changed >= 0) ? changed : -1;
+}
+
+/* ----- synchronisation with the backend ----- */
+
+struct scan {
+    struct fk_store *s;
+    struct batch *b;
+    sqlite3_stmt *seen, *tag;
+};
+
+/* A certificate of the backend: known with the same tag, or to judge. */
+static void scanned(void *ctx, const struct fk_fpr *fpr, const uint8_t *data, size_t len,
+                    const uint8_t *tag, size_t taglen)
+{
+    struct scan *sc = ctx;
+    sqlite3_reset(sc->seen);
+    sqlite3_bind_blob(sc->seen, 1, fpr->b, fpr->len, SQLITE_TRANSIENT);
+    sqlite3_step(sc->seen);
+    sqlite3_reset(sc->tag);
+    sqlite3_bind_blob(sc->tag, 1, fpr->b, fpr->len, SQLITE_STATIC);
+    if (sqlite3_step(sc->tag) == SQLITE_ROW && (size_t)sqlite3_column_bytes(sc->tag, 0) == taglen
+        && !memcmp(sqlite3_column_blob(sc->tag, 0), tag, taglen))
+        return;
+    struct one o = { NULL };
+    fsq_parse(data, len, take_one, &o);
+    if (o.cert)
+        collect(sc->b, o.cert, NULL);
+}
+
+long fk_store_sync(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy,
+                   int64_t now, fk_submit_cb cb, void *ctx)
+{
+    if (!fk_backend_separate(s->be))
+        return 0;
+    if (!begin(s))
+        return -1;
+    long changed = 0;
+    bool ok = true;
+
+    /* First use of this backend: it gets every certificate of the index. */
+    sqlite3_stmt *st = prep(s, "SELECT value FROM meta WHERE key = 'backend'");
+    bool known = sqlite3_step(st) == SQLITE_ROW && !strcmp((const char *)sqlite3_column_text(st, 0), s->location);
+    sqlite3_finalize(st);
+    if (!known) {
+        st = prep(s, "SELECT id, fpr, data FROM cert");
+        sqlite3_stmt *up = prep(s, "UPDATE cert SET tag = ? WHERE id = ?");
+        while (ok && sqlite3_step(st) == SQLITE_ROW) {
+            struct fk_fpr f = { 0 };
+            f.len = (uint8_t)sqlite3_column_bytes(st, 1);
+            memcpy(f.b, sqlite3_column_blob(st, 1), f.len);
+            uint8_t tag[64];
+            size_t taglen = 0;
+            ok = fk_backend_put(s->be, &f, sqlite3_column_blob(st, 2), (size_t)sqlite3_column_bytes(st, 2), tag,
+                                &taglen);
+            sqlite3_reset(up);
+            sqlite3_bind_blob(up, 1, tag, (int)taglen, SQLITE_STATIC);
+            sqlite3_bind_int64(up, 2, sqlite3_column_int64(st, 0));
+            sqlite3_step(up);
+        }
+        sqlite3_finalize(st);
+        sqlite3_finalize(up);
+        st = prep(s, "INSERT OR REPLACE INTO meta VALUES ('backend', ?)");
+        sqlite3_bind_text(st, 1, s->location, -1, SQLITE_STATIC);
+        sqlite3_step(st);
+        sqlite3_finalize(st);
+    }
+
+    /* What others added or changed is judged; what they removed goes. */
+    struct batch b = { .cb = cb, .ctx = ctx };
+    exec(s, "CREATE TEMP TABLE IF NOT EXISTS seen (fpr BLOB PRIMARY KEY)");
+    exec(s, "DELETE FROM seen");
+    struct scan sc = { s, &b, prep(s, "INSERT OR IGNORE INTO seen VALUES (?)"),
+                       prep(s, "SELECT tag FROM cert WHERE fpr = ?") };
+    ok = ok && fk_backend_scan(s->be, scanned, &sc);
+    sqlite3_finalize(sc.seen);
+    sqlite3_finalize(sc.tag);
+    if (ok && known) {
+        st = prep(s, "SELECT fpr FROM cert WHERE fpr NOT IN (SELECT fpr FROM seen)");
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            struct fk_fpr f = { 0 };
+            f.len = (uint8_t)sqlite3_column_bytes(st, 0);
+            memcpy(f.b, sqlite3_column_blob(st, 0), f.len);
+            if (cb)
+                cb(ctx, &f, FK_REMOVED, "removed from the backend by another program");
+            changed++;
+        }
+        sqlite3_finalize(st);
+        exec(s, "DELETE FROM cert WHERE fpr NOT IN (SELECT fpr FROM seen)");
+    }
+    if (ok) {
+        long n = run_batch(s, rules, policy, now, &b);
+        ok = n >= 0;
+        changed += n;
+    }
+    free_batch(&b);
+    return end(s, ok) ? changed : -1;
 }
 
 /* ----- § 5.1 ----- */

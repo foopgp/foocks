@@ -1,0 +1,425 @@
+// foocks-sq - what the packets say: foocks' interface to Sequoia.
+//
+// Copyright 2026 Jean-Jacques Brucker (u4sRyUhEbNU5OwyLEjfSwaXAe_42.17-002.76) <jjbrucker@foopgp.org>
+// Copyright 2026 Mnêmê (u5001777236237.945e_43.30_005.38 claude-opus-5-5) <mneme@foopgp.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// The C interface is foocks_sq.h, which documents every function. No
+// decision of foocks' own is taken here (docs/IMPLEMENTATION.md).
+
+use openpgp::cert::prelude::*;
+use openpgp::packet::Signature;
+use openpgp::parse::Parse;
+use openpgp::policy::{HashAlgoSecurity, Policy, StandardPolicy};
+use openpgp::serialize::SerializeInto;
+use openpgp::types::{HashAlgorithm, RevocationStatus, SignatureType};
+use openpgp::{KeyHandle, Packet};
+use sequoia_openpgp as openpgp;
+use std::ffi::{c_char, c_int, c_long, c_void, CString};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+pub struct FsqPolicy(StandardPolicy<'static>);
+
+#[repr(C)]
+pub struct FsqUid {
+    value: *const u8,
+    len: usize,
+    bound: c_int,
+    revoked: c_int,
+}
+
+#[repr(C)]
+pub struct FsqCertification {
+    uid: usize,
+    typ: c_int,
+    issuer: [u8; 32],
+    issuer_len: usize,
+    created: i64,
+    hash_algo: c_int,
+    pk_algo: c_int,
+}
+
+#[repr(C)]
+pub struct FsqFacts {
+    version: c_int,
+    fpr: [u8; 32],
+    fpr_len: usize,
+    state: c_int,
+    created: i64,
+    expires: i64,
+    n_uids: usize,
+    uids: *const FsqUid,
+    n_certifications: usize,
+    certifications: *const FsqCertification,
+}
+
+struct Facts {
+    head: FsqFacts,
+    _uids: Vec<FsqUid>,
+    _certifications: Vec<FsqCertification>,
+}
+
+pub struct FsqCert {
+    cert: Cert,
+    facts: Option<Box<Facts>>,
+}
+
+const LIVE: c_int = 0;
+const REVOKED: c_int = 1;
+const EXPIRED: c_int = 2;
+const INVALID: c_int = 3;
+
+const VALID: c_int = 1;
+const BAD: c_int = 0;
+const UNSUPPORTED: c_int = -1;
+const REFUSED: c_int = -2;
+const ERROR: c_int = -3;
+
+/// Run F, and give DEFAULT if it panics: a panic must not cross into C.
+fn guard<T>(default: T, f: impl FnOnce() -> T) -> T {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(default)
+}
+
+fn time(t: i64) -> SystemTime {
+    if t >= 0 {
+        UNIX_EPOCH + Duration::from_secs(t as u64)
+    } else {
+        UNIX_EPOCH
+    }
+}
+
+fn secs(t: SystemTime) -> i64 {
+    t.duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// The third-party signatures on the uids, in the order of the facts:
+/// per uid, its certifications, then the revocations of certifications.
+fn third_party(cert: &Cert) -> Vec<(usize, &Signature)> {
+    let mut v = Vec::new();
+    for (i, ua) in cert.userids().enumerate() {
+        for s in ua.certifications() {
+            v.push((i, s));
+        }
+        for s in ua.other_revocations() {
+            v.push((i, s));
+        }
+    }
+    v
+}
+
+#[no_mangle]
+pub extern "C" fn fsq_policy_new(accept_sha1: c_int) -> *mut FsqPolicy {
+    guard(std::ptr::null_mut(), || {
+        let mut p = StandardPolicy::new();
+        if accept_sha1 != 0 {
+            p.accept_hash(HashAlgorithm::SHA1);
+        } else {
+            p.reject_hash(HashAlgorithm::SHA1);
+        }
+        p.reject_hash(HashAlgorithm::MD5);
+        p.reject_hash(HashAlgorithm::RipeMD);
+        Box::into_raw(Box::new(FsqPolicy(p)))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fsq_policy_free(policy: *mut FsqPolicy) {
+    if !policy.is_null() {
+        drop(Box::from_raw(policy));
+    }
+}
+
+pub type FsqCertCb = unsafe extern "C" fn(ctx: *mut c_void, cert: *mut FsqCert, error: *const c_char);
+
+#[no_mangle]
+pub unsafe extern "C" fn fsq_parse(data: *const u8, len: usize, cb: Option<FsqCertCb>, ctx: *mut c_void) -> c_long {
+    let Some(cb) = cb else { return -1 };
+    if data.is_null() {
+        return -1;
+    }
+    let bytes = std::slice::from_raw_parts(data, len);
+    guard(-1, || {
+        let Ok(parser) = CertParser::from_bytes(bytes) else { return -1 };
+        let mut n: c_long = 0;
+        for r in parser {
+            match r {
+                Ok(cert) => {
+                    cb(ctx, Box::into_raw(Box::new(FsqCert { cert, facts: None })), std::ptr::null());
+                    n += 1;
+                }
+                Err(e) => {
+                    let msg = CString::new(e.to_string().replace('\0', " ")).unwrap_or_default();
+                    cb(ctx, std::ptr::null_mut(), msg.as_ptr());
+                }
+            }
+        }
+        n
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fsq_cert_free(cert: *mut FsqCert) {
+    if !cert.is_null() {
+        drop(Box::from_raw(cert));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fsq_cert_facts(cert: *mut FsqCert, policy: *const FsqPolicy, now: i64) -> *const FsqFacts {
+    if cert.is_null() || policy.is_null() {
+        return std::ptr::null();
+    }
+    let (fc, p) = (&mut *cert, &(*policy).0);
+    guard(std::ptr::null(), || {
+        let c = &fc.cert;
+        let t = time(now);
+        let pk = c.primary_key().key();
+        let vc = c.with_policy(p, t);
+        let state = if matches!(c.revocation_status(p, t), RevocationStatus::Revoked(_)) {
+            REVOKED
+        } else if vc.is_err() {
+            INVALID
+        } else if vc.as_ref().map(|v| v.alive().is_err()).unwrap_or(false) {
+            EXPIRED
+        } else {
+            LIVE
+        };
+        let expires = vc
+            .as_ref()
+            .ok()
+            .and_then(|v| v.primary_key().key_expiration_time())
+            .map(secs)
+            .unwrap_or(0);
+
+        let uids: Vec<FsqUid> = c
+            .userids()
+            .map(|ua| {
+                let v = ua.userid().value();
+                FsqUid {
+                    value: v.as_ptr(),
+                    len: v.len(),
+                    bound: ua.clone().with_policy(p, t).is_ok() as c_int,
+                    revoked: matches!(ua.revocation_status(p, t), RevocationStatus::Revoked(_)) as c_int,
+                }
+            })
+            .collect();
+
+        let certifications: Vec<FsqCertification> = third_party(c)
+            .into_iter()
+            .map(|(i, s)| {
+                let issuers = s.get_issuers();
+                let h = issuers
+                    .iter()
+                    .find(|h| matches!(h, KeyHandle::Fingerprint(_)))
+                    .or_else(|| issuers.first());
+                let mut issuer = [0u8; 32];
+                let bytes: &[u8] = match h {
+                    Some(KeyHandle::Fingerprint(f)) => f.as_bytes(),
+                    Some(KeyHandle::KeyID(k)) => k.as_bytes(),
+                    None => &[],
+                };
+                let n = bytes.len().min(32);
+                issuer[..n].copy_from_slice(&bytes[..n]);
+                FsqCertification {
+                    uid: i,
+                    typ: (s.typ() == SignatureType::CertificationRevocation) as c_int,
+                    issuer,
+                    issuer_len: n,
+                    created: s.signature_creation_time().map(secs).unwrap_or(0),
+                    hash_algo: u8::from(s.hash_algo()) as c_int,
+                    pk_algo: u8::from(s.pk_algo()) as c_int,
+                }
+            })
+            .collect();
+
+        let fpr = c.fingerprint();
+        let mut fb = [0u8; 32];
+        let fl = fpr.as_bytes().len().min(32);
+        fb[..fl].copy_from_slice(&fpr.as_bytes()[..fl]);
+
+        let head = FsqFacts {
+            version: pk.version() as c_int,
+            fpr: fb,
+            fpr_len: fl,
+            state,
+            created: secs(pk.creation_time()),
+            expires,
+            n_uids: uids.len(),
+            uids: uids.as_ptr(),
+            n_certifications: certifications.len(),
+            certifications: certifications.as_ptr(),
+        };
+        let f = Box::new(Facts { head, _uids: uids, _certifications: certifications });
+        let ptr: *const FsqFacts = &f.head;
+        fc.facts = Some(f);
+        ptr
+    })
+}
+
+/// Map a verification error to a verdict.
+fn verdict_of(e: &anyhow::Error) -> c_int {
+    match e.downcast_ref::<openpgp::Error>() {
+        Some(openpgp::Error::UnsupportedPublicKeyAlgorithm(_))
+        | Some(openpgp::Error::UnsupportedHashAlgorithm(_))
+        | Some(openpgp::Error::UnsupportedSignatureType(_)) => UNSUPPORTED,
+        _ => BAD,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fsq_certification_verify(
+    target: *mut FsqCert,
+    n: usize,
+    issuer: *mut FsqCert,
+    policy: *const FsqPolicy,
+    now: i64,
+) -> c_int {
+    if target.is_null() || issuer.is_null() || policy.is_null() {
+        return ERROR;
+    }
+    let (tc, ic, p) = (&(*target).cert, &(*issuer).cert, &(*policy).0);
+    guard(ERROR, || {
+        let sigs = third_party(tc);
+        let Some(&(i, sig)) = sigs.get(n) else { return ERROR };
+        let Some(ua) = tc.userids().nth(i) else { return ERROR };
+        // Ask first: a key of an unknown algorithm comes back from Sequoia
+        // 2.0 as a "malformed packet" error, not as an unsupported one.
+        if !sig.pk_algo().is_supported() || !sig.hash_algo().is_supported() {
+            return UNSUPPORTED;
+        }
+        let pk = tc.primary_key().key();
+        let mut verdict = BAD;
+        for ka in ic.keys() {
+            let r = if sig.typ() == SignatureType::CertificationRevocation {
+                sig.clone().verify_userid_revocation(ka.key(), pk, ua.userid())
+            } else {
+                sig.clone().verify_userid_binding(ka.key(), pk, ua.userid())
+            };
+            match r {
+                Ok(()) => {
+                    verdict = VALID;
+                    break;
+                }
+                Err(e) => {
+                    if verdict_of(&e) == UNSUPPORTED {
+                        verdict = UNSUPPORTED;
+                    }
+                }
+            }
+        }
+        if verdict == VALID && p.signature(sig, HashAlgoSecurity::CollisionResistance).is_err() {
+            return REFUSED;
+        }
+        let _ = now;
+        verdict
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fsq_cert_rebuild(
+    cert: *mut FsqCert,
+    policy: *const FsqPolicy,
+    now: i64,
+    keep_uid: *const u8,
+    keep_certification: *const u8,
+) -> *mut FsqCert {
+    if cert.is_null() || policy.is_null() || keep_uid.is_null() || keep_certification.is_null() {
+        return std::ptr::null_mut();
+    }
+    let (c, p) = (&(*cert).cert, &(*policy).0);
+    let n_uids = c.userids().count();
+    let sigs = third_party(c);
+    let keep_uid = std::slice::from_raw_parts(keep_uid, n_uids);
+    let keep_cert = std::slice::from_raw_parts(keep_certification, sigs.len());
+    guard(std::ptr::null_mut(), || {
+        let t = time(now);
+        let Ok(vc) = c.with_policy(p, t) else { return std::ptr::null_mut() };
+        let mut packets: Vec<Packet> = vec![c.primary_key().key().clone().into()];
+        if let Ok(s) = vc.primary_key().direct_key_signature() {
+            packets.push(s.clone().into());
+        }
+        packets.extend(c.primary_key().self_revocations().map(|s| s.clone().into()));
+
+        for (i, ua) in c.userids().enumerate() {
+            if keep_uid[i] == 0 {
+                continue;
+            }
+            let Ok(vua) = ua.clone().with_policy(p, t) else { continue };
+            packets.push(ua.userid().clone().into());
+            packets.push(vua.binding_signature().clone().into());
+            packets.extend(ua.self_revocations().map(|s| s.clone().into()));
+            for (n, &(u, s)) in sigs.iter().enumerate() {
+                if u == i && keep_cert[n] != 0 {
+                    packets.push(s.clone().into());
+                }
+            }
+        }
+        for ua in c.user_attributes() {
+            let Ok(vua) = ua.clone().with_policy(p, t) else { continue };
+            packets.push(ua.user_attribute().clone().into());
+            packets.push(vua.binding_signature().clone().into());
+            packets.extend(ua.self_revocations().map(|s| s.clone().into()));
+        }
+        for ka in c.keys().subkeys() {
+            let Ok(vka) = ka.clone().with_policy(p, t) else { continue };
+            packets.push(ka.key().clone().into());
+            packets.push(vka.binding_signature().clone().into());
+            packets.extend(ka.self_revocations().map(|s| s.clone().into()));
+        }
+        match Cert::from_packets(packets.into_iter()) {
+            Ok(cert) => Box::into_raw(Box::new(FsqCert { cert, facts: None })),
+            Err(_) => std::ptr::null_mut(),
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fsq_cert_merge(a: *const FsqCert, b: *const FsqCert) -> *mut FsqCert {
+    if a.is_null() || b.is_null() {
+        return std::ptr::null_mut();
+    }
+    let (a, b) = (&(*a).cert, &(*b).cert);
+    guard(std::ptr::null_mut(), || match a.clone().merge_public(b.clone()) {
+        Ok(cert) => Box::into_raw(Box::new(FsqCert { cert, facts: None })),
+        Err(_) => std::ptr::null_mut(),
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fsq_cert_serialize(cert: *const FsqCert, armor: c_int, out: *mut *mut u8, len: *mut usize) -> c_int {
+    if cert.is_null() || out.is_null() || len.is_null() {
+        return -1;
+    }
+    let c = &(*cert).cert;
+    let r = guard(None, || {
+        if armor != 0 {
+            c.armored().to_vec().ok()
+        } else {
+            c.to_vec().ok()
+        }
+    });
+    match r {
+        Some(v) => {
+            let b = v.into_boxed_slice();
+            *len = b.len();
+            *out = Box::into_raw(b) as *mut u8;
+            0
+        }
+        None => -1,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fsq_bytes_free(bytes: *mut u8, len: usize) {
+    if !bytes.is_null() {
+        drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(bytes, len)));
+    }
+}
+
+/// For Rust callers (the fuzz target): the numbers of uids and
+/// certifications in FACTS, whose fields are private.
+pub unsafe fn fsq_facts_counts(facts: *const FsqFacts) -> (usize, usize) {
+    ((*facts).n_uids, (*facts).n_certifications)
+}

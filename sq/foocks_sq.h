@@ -1,0 +1,115 @@
+/* foocks_sq.h - what the packets say: foocks' interface to Sequoia.
+ *
+ * Copyright 2026 Jean-Jacques Brucker (u4sRyUhEbNU5OwyLEjfSwaXAe_42.17-002.76) <jjbrucker@foopgp.org>
+ * Copyright 2026 Mnêmê (u5001777236237.945e_43.30_005.38 claude-opus-5-5) <mneme@foopgp.org>
+ *
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * The Rust side parses, verifies, merges, rebuilds and serializes
+ * certificates. It takes no decision of foocks' own: the C side reads the
+ * facts, decides what to keep (SPEC.md), and asks for a rebuild.
+ *
+ * Handles are opaque and freed by the function named for them. Times are
+ * seconds since the epoch. No function keeps a pointer it was given.
+ */
+#ifndef FOOCKS_SQ_H
+#define FOOCKS_SQ_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct fsq_policy fsq_policy;
+typedef struct fsq_cert fsq_cert;
+
+/* Sequoia's standard policy, without cut-off dates for hashes: SHA-1
+ * accepted at every date if ACCEPT_SHA1, refused at every date otherwise;
+ * MD5 and RIPEMD-160 refused at every date. */
+fsq_policy *fsq_policy_new(int accept_sha1);
+void fsq_policy_free(fsq_policy *policy);
+
+/* Called once per certificate found by fsq_parse(): CERT is the callee's to
+ * free; or CERT is NULL and ERROR says why a part could not be read. */
+typedef void (*fsq_cert_cb)(void *ctx, fsq_cert *cert, const char *error);
+
+/* Parse DATA[0..LEN], binary or armored. Returns the number of
+ * certificates passed to CB, or -1 if DATA cannot be read at all. */
+long fsq_parse(const uint8_t *data, size_t len, fsq_cert_cb cb, void *ctx);
+void fsq_cert_free(fsq_cert *cert);
+
+enum fsq_state {
+    FSQ_LIVE = 0,     /* valid, not revoked, not expired */
+    FSQ_REVOKED = 1, /* revoked by its holder */
+    FSQ_EXPIRED = 2,
+    FSQ_INVALID = 3, /* no valid self-signature under the policy */
+};
+
+enum fsq_sig_type {
+    FSQ_CERTIFICATION = 0,          /* types 0x10 to 0x13 */
+    FSQ_CERTIFICATION_REVOCATION = 1, /* type 0x30 */
+};
+
+struct fsq_uid {
+    const uint8_t *value; /* as in the packet: not NUL-terminated, maybe not UTF-8 */
+    size_t len;
+    int bound;   /* has a valid binding self-signature */
+    int revoked; /* revoked by the holder */
+};
+
+/* A signature on a uid by another key than the certificate's own. */
+struct fsq_certification {
+    size_t uid;        /* index in fsq_facts.uids */
+    int type;        /* enum fsq_sig_type */
+    uint8_t issuer[32]; /* issuer fingerprint (20 or 32 bytes), else key ID (8) */
+    size_t issuer_len;
+    int64_t created;
+    int hash_algo; /* RFC 9580 § 9.5 */
+    int pk_algo;   /* RFC 9580 § 9.1 */
+};
+
+struct fsq_facts {
+    int version;
+    uint8_t fpr[32];
+    size_t fpr_len;
+    int state; /* enum fsq_state */
+    int64_t created;
+    int64_t expires; /* 0: does not expire */
+    size_t n_uids;
+    const struct fsq_uid *uids;
+    size_t n_certifications;
+    const struct fsq_certification *certifications;
+};
+
+/* What CERT holds, judged under POLICY at NOW. Owned by CERT: valid until
+ * CERT is freed or fsq_cert_facts() is called on it again. NULL on error. */
+const struct fsq_facts *fsq_cert_facts(fsq_cert *cert, const fsq_policy *policy, int64_t now);
+
+enum fsq_verdict {
+    FSQ_VALID = 1,
+    FSQ_BAD = 0,          /* does not verify */
+    FSQ_UNSUPPORTED = -1, /* an algorithm the library does not know */
+    FSQ_REFUSED = -2,     /* verifies, but the policy refuses it (SHA-1...) */
+    FSQ_ERROR = -3,
+};
+
+/* Verify certification number N of TARGET (index in its facts) as made by
+ * ISSUER. Returns an enum fsq_verdict. */
+int fsq_certification_verify(fsq_cert *target, size_t n, fsq_cert *issuer,
+                 const fsq_policy *policy, int64_t now);
+
+/* A new certificate holding: the primary key with its latest valid
+ * self-signature and its revocations; the valid subkeys and user
+ * attributes, likewise; the uids where KEEP_UID[i] is non-zero, likewise;
+ * the certifications where KEEP_CERTIFICATION[n] is non-zero (indexes of
+ * the facts). NULL if CERT has no valid self-signature. */
+fsq_cert *fsq_cert_rebuild(fsq_cert *cert, const fsq_policy *policy, int64_t now,
+               const uint8_t *keep_uid, const uint8_t *keep_certification);
+
+/* Union of two copies of the same certificate; NULL if the fingerprints
+ * differ. */
+fsq_cert *fsq_cert_merge(const fsq_cert *a, const fsq_cert *b);
+
+/* CERT as bytes, armored if ARMOR. Free with fsq_bytes_free(). */
+int fsq_cert_serialize(const fsq_cert *cert, int armor, uint8_t **out, size_t *len);
+void fsq_bytes_free(uint8_t *bytes, size_t len);
+
+#endif /* FOOCKS_SQ_H */

@@ -1,0 +1,17 @@
+[package]
+name = "foocks-sq"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-only"
+description = "What the packets say: foocks' interface to Sequoia"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+anyhow = "1"
+sequoia-openpgp = { version = "2", default-features = false, features = ["crypto-openssl", "compression-deflate"] }
+
+[profile.release]
+panic = "unwind"

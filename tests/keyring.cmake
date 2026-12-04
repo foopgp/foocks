@@ -1,0 +1,23 @@
+# Run sq_report on the test keyring, without and with late.pgp, and judge
+# the reports with check.py. Called by ctest (CMakeLists.txt).
+set(all ${CMAKE_CURRENT_BINARY_DIR}/keyring-all.pgp)
+execute_process(COMMAND cat ${KEYRING}/keyring.pgp ${KEYRING}/late.pgp OUTPUT_FILE ${all})
+
+foreach(case IN ITEMS plain late)
+  if(case STREQUAL "plain")
+    set(ring ${KEYRING}/keyring.pgp)
+    set(flag "")
+  else()
+    set(ring ${all})
+    set(flag --late)
+  endif()
+  set(report ${CMAKE_CURRENT_BINARY_DIR}/report-${case}.tsv)
+  execute_process(COMMAND ${REPORT} ${ring} OUTPUT_FILE ${report} RESULT_VARIABLE rc)
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "sq_report failed on ${ring}")
+  endif()
+  execute_process(COMMAND ${PYTHON} -I ${KEYRING}/check.py ${report} ${flag} RESULT_VARIABLE rc)
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "unexpected answers (${case})")
+  endif()
+endforeach()

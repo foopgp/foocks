@@ -1,0 +1,53 @@
+# foocks - certificate and key server
+#
+# SPDX-License-Identifier: GPL-2.0-only
+cmake_minimum_required(VERSION 3.25)
+project(foocks VERSION 0.0.1 LANGUAGES C)
+
+set(CMAKE_C_STANDARD 17)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+add_compile_options(-Wall -Wextra)
+
+option(FOOCKS_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+if(FOOCKS_SANITIZE)
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
+find_package(OpenSSL REQUIRED)
+find_package(ZLIB REQUIRED)
+find_package(Threads REQUIRED)
+
+# sq/: the Rust layer over Sequoia (docs/IMPLEMENTATION.md), built by cargo
+# offline. CARGO_HOME, if set, points cargo at the crate sources (Debian:
+# /usr/share/cargo/registry).
+find_program(CARGO cargo REQUIRED)
+set(SQ_DIR ${CMAKE_CURRENT_SOURCE_DIR}/sq)
+set(SQ_LIB ${CMAKE_CURRENT_BINARY_DIR}/sq/release/libfoocks_sq.a)
+file(GLOB SQ_SOURCES CONFIGURE_DEPENDS ${SQ_DIR}/src/*.rs)
+add_custom_command(
+  OUTPUT ${SQ_LIB}
+  COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${CMAKE_CURRENT_BINARY_DIR}/sq
+          ${CARGO} build --release --offline --manifest-path ${SQ_DIR}/Cargo.toml
+  DEPENDS ${SQ_DIR}/Cargo.toml ${SQ_SOURCES}
+  COMMENT "Building sq/ (Rust) with cargo"
+  VERBATIM)
+add_custom_target(sq_build DEPENDS ${SQ_LIB})
+add_library(foocks_sq STATIC IMPORTED)
+set_target_properties(foocks_sq PROPERTIES
+  IMPORTED_LOCATION ${SQ_LIB}
+  INTERFACE_INCLUDE_DIRECTORIES ${SQ_DIR}
+  INTERFACE_LINK_LIBRARIES "OpenSSL::SSL;OpenSSL::Crypto;ZLIB::ZLIB;Threads::Threads;${CMAKE_DL_LIBS};m")
+add_dependencies(foocks_sq sq_build)
+
+enable_testing()
+add_executable(sq_report tests/sq_report.c)
+target_link_libraries(sq_report foocks_sq)
+
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME keyring
+    COMMAND ${CMAKE_COMMAND} -DREPORT=$<TARGET_FILE:sq_report> -DPYTHON=${Python3_EXECUTABLE}
+            -DKEYRING=${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring.cmake)
+endif()

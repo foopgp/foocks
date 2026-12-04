@@ -78,6 +78,10 @@ add_test(NAME foocksd
           ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
 set_tests_properties(foocksd PROPERTIES SKIP_RETURN_CODE 77)
 
+add_test(NAME forms
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/forms_test.sh $<TARGET_FILE:foocks>
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
+
 foreach(kind keybox certd)
   add_test(NAME backend_${kind}
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/backend_test.sh $<TARGET_FILE:foocks>

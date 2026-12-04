@@ -905,9 +905,9 @@ long fk_store_submit(struct fk_store *s, const struct fk_rules *rules, const fsq
     struct batch b = { .cb = cb, .ctx = ctx };
     uint8_t *bin = NULL;
     size_t blen = 0;
-    if (fsq_dearmor(data, len, &bin, &blen)) {
+    if (fsq_unwrap(data, len, &bin, &blen)) {
         if (cb)
-            cb(ctx, NULL, FK_REFUSED, "unreadable armor");
+            cb(ctx, NULL, FK_REFUSED, "unreadable: armor, message or size");
         return 0;
     }
     if (!collect_pieces(&b, bin, blen)) {

@@ -13,6 +13,10 @@ unsafe extern "C" fn collect(ctx: *mut c_void, cert: *mut FsqCert, _error: *cons
 }
 
 fuzz_target!(|data: &[u8]| unsafe {
+    let (mut u, mut ul) = (std::ptr::null_mut(), 0usize);
+    if fsq_unwrap(data.as_ptr(), data.len(), &mut u, &mut ul) == 0 {
+        fsq_bytes_free(u, ul);
+    }
     let p = fsq_policy_new(0);
     let mut certs: Vec<*mut FsqCert> = Vec::new();
     fsq_parse(data.as_ptr(), data.len(), Some(collect), &mut certs as *mut _ as *mut c_void);

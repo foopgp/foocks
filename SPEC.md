@@ -153,7 +153,13 @@ matter, plus what PGP ID decides for its own certificates.
 
 ## 4. Submission
 
-`POST /pks/add` (HKP). For each certificate in the request:
+`POST /pks/add` (HKP). The `keytext` may hold one armored block or several,
+binary data, or a message (`BEGIN PGP MESSAGE`: compressed, literal data,
+signed): every block is read, and a message gives the certificates its
+literal data holds (the message's own signature is not needed: each
+certificate is judged for itself). A secret key gives its public part
+only; nothing secret is ever stored. At most 64 MB once unwrapped (a
+decompression bomb is refused). For each certificate in the request:
 
 1. parse; refuse what is malformed;
 2. refuse block-listed fingerprints;

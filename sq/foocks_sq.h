@@ -98,6 +98,15 @@ struct fsq_facts {
  * with fsq_bytes_free(). 0, or -1. */
 int fsq_armor(const uint8_t *data, size_t len, uint8_t **out, size_t *out_len);
 
+/* The certificates DATA carries, as a binary sequence: every armored block
+ * (not only the first); inside a message (compressed, literal data,
+ * signed: "BEGIN PGP MESSAGE"), the content of its literal data,
+ * unwrapped in turn (armored or not), the message's own signature
+ * ignored; certificates compressed without literal data. A plain sequence
+ * of certificates comes out byte for byte. At most 64 MB out, 4 levels of
+ * literal data. Free with fsq_bytes_free(). 0, or -1. */
+int fsq_unwrap(const uint8_t *data, size_t len, uint8_t **out, size_t *out_len);
+
 /* DATA without its ASCII armor, if it has one (else a copy). Free with
  * fsq_bytes_free(). 0, or -1 if the armor cannot be read. */
 int fsq_dearmor(const uint8_t *data, size_t len, uint8_t **out, size_t *out_len);

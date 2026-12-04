@@ -226,6 +226,123 @@ pub unsafe extern "C" fn fsq_armor(data: *const u8, len: usize, out: *mut *mut u
     }
 }
 
+const UNWRAP_MAX: usize = 64 << 20; // bytes out, decompression included
+const UNWRAP_DEPTH: usize = 4; // literal data inside literal data...
+
+/// Every armored block of BYTES, dearmored; BYTES itself if it holds none.
+fn dearmor_all(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
+    use std::io::Read;
+    let begin = b"-----BEGIN PGP ";
+    let find = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).position(|w| w == needle);
+    let first = bytes.iter().position(|b| !b.is_ascii_whitespace());
+    if !first.map(|i| bytes[i] == b'-').unwrap_or(false) {
+        return Some(vec![bytes.to_vec()]);
+    }
+    let mut blocks = Vec::new();
+    let mut rest = bytes;
+    while let Some(pos) = find(rest, begin) {
+        let chunk = &rest[pos..];
+        let mut v = Vec::new();
+        openpgp::armor::Reader::from_bytes(chunk, openpgp::armor::ReaderMode::Tolerant(None))
+            .read_to_end(&mut v)
+            .ok()?;
+        blocks.push(v);
+        // past this block's footer line
+        let end = find(chunk, b"-----END PGP ")?;
+        let tail = &chunk[end + 13..];
+        let close = find(tail, b"-----")?;
+        rest = &tail[close + 5..];
+    }
+    if blocks.is_empty() {
+        None
+    } else {
+        Some(blocks)
+    }
+}
+
+/// Certificates out of BYTES (binary or armored, one or several blocks):
+/// a plain sequence of certificates comes out as it is; a message
+/// (compressed, literal data, signed) gives the content of its literal
+/// data, itself unwrapped; certificates compressed without literal data
+/// come out re-serialized.
+fn unwrap(bytes: &[u8], depth: usize, budget: &mut usize, out: &mut Vec<u8>) -> Option<()> {
+    use openpgp::parse::{PacketParser, PacketParserResult};
+    use openpgp::serialize::Serialize;
+    use std::io::Read;
+    for blob in dearmor_all(bytes)? {
+        // A plain sequence: no container, no literal data, no one-pass signature.
+        let mut plain = true;
+        let mut ppr = PacketParser::from_bytes(&blob).ok()?;
+        while let PacketParserResult::Some(pp) = ppr {
+            if matches!(pp.packet, Packet::CompressedData(_) | Packet::Literal(_) | Packet::OnePassSig(_)) {
+                plain = false;
+                break;
+            }
+            ppr = pp.next().ok()?.1;
+        }
+        if plain {
+            if blob.len() > *budget {
+                return None;
+            }
+            *budget -= blob.len();
+            out.extend_from_slice(&blob);
+            continue;
+        }
+        // A message: what its literal data holds; else its key packets.
+        let (mut keys, mut literal, mut has_literal) = (Vec::new(), Vec::new(), false);
+        let mut ppr = PacketParser::from_bytes(&blob).ok()?;
+        while let PacketParserResult::Some(mut pp) = ppr {
+            match pp.packet {
+                Packet::Literal(_) if depth < UNWRAP_DEPTH => {
+                    has_literal = true;
+                    let mut body = Vec::new();
+                    (&mut pp).take(*budget as u64 + 1).read_to_end(&mut body).ok()?;
+                    if body.len() > *budget {
+                        return None;
+                    }
+                    unwrap(&body, depth + 1, budget, &mut literal)?;
+                }
+                Packet::PublicKey(_) | Packet::PublicSubkey(_) | Packet::SecretKey(_) | Packet::SecretSubkey(_)
+                | Packet::UserID(_) | Packet::UserAttribute(_) | Packet::Signature(_) => {
+                    let mut v = Vec::new();
+                    pp.packet.serialize(&mut v).ok()?;
+                    if v.len() > *budget {
+                        return None;
+                    }
+                    *budget -= v.len();
+                    keys.extend_from_slice(&v);
+                }
+                _ => {}
+            }
+            ppr = pp.recurse().ok()?.1; // into compressed data
+        }
+        out.extend_from_slice(if has_literal { &literal } else { &keys });
+    }
+    Some(())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fsq_unwrap(data: *const u8, len: usize, out: *mut *mut u8, out_len: *mut usize) -> c_int {
+    if data.is_null() || out.is_null() || out_len.is_null() {
+        return -1;
+    }
+    let bytes = std::slice::from_raw_parts(data, len);
+    let r = guard(None, || {
+        let mut v = Vec::new();
+        let mut budget = UNWRAP_MAX;
+        unwrap(bytes, 0, &mut budget, &mut v).map(|_| v)
+    });
+    match r {
+        Some(v) => {
+            let b = v.into_boxed_slice();
+            *out_len = b.len();
+            *out = Box::into_raw(b) as *mut u8;
+            0
+        }
+        None => -1,
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn fsq_dearmor(data: *const u8, len: usize, out: *mut *mut u8, out_len: *mut usize) -> c_int {
     if data.is_null() || out.is_null() || out_len.is_null() {

@@ -716,6 +716,7 @@ void fk_conf_rules(const struct fk_conf *c, struct fk_rules *r)
     r->grace_period = c->grace_period;
     r->revoked_retention = c->revoked_retention;
     r->expired_retention = c->expired_retention;
+    r->log_retention = c->log_retention;
 }
 
 bool fk_conf_blocklist(const struct fk_conf *c, struct fk_fprlist *out, char *err, size_t errlen)

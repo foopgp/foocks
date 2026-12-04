@@ -64,6 +64,15 @@ long fk_store_clean(struct fk_store *s, const struct fk_rules *rules, const fsq_
 /* § 5.1 over the whole store, from the stored verdicts. */
 bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t now);
 
+/* The journal (§ 10), newest first: the entries from FROM back to TO
+ * (seconds since the epoch), at most LIMIT. Events: the outcomes of
+ * submissions (new, updated, unchanged, refused, failed), deleted,
+ * removed, reachable, unreachable, collision; DETAIL says why, never with
+ * a user ID or an address. Returns how many, or -1. */
+typedef void (*fk_log_cb)(void *ctx, int64_t seq, int64_t time, const char *event, const struct fk_fpr *fpr,
+                          const char *detail);
+long fk_store_log(struct fk_store *s, int64_t from, int64_t to, long limit, fk_log_cb cb, void *ctx);
+
 /* What the store knows of the certificate FPR. */
 struct fk_status {
     bool found;

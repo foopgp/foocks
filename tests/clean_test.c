@@ -61,6 +61,31 @@ static int depth(struct fk_store *s, const char *label)
     return st.found ? st.depth : -99;
 }
 
+/* Counts of the journal's events. */
+struct count {
+    const char *event;
+    long n;
+    int64_t oldest;
+};
+
+static void counting(void *ctx, int64_t seq, int64_t t, const char *event, const struct fk_fpr *fpr,
+                     const char *detail)
+{
+    struct count *c = ctx;
+    (void)seq, (void)fpr, (void)detail;
+    if (!c->event || !strcmp(c->event, event))
+        c->n++;
+    if (!c->oldest || t < c->oldest)
+        c->oldest = t;
+}
+
+static long events(struct fk_store *s, const char *event, int64_t now)
+{
+    struct count c = { event, 0, 0 };
+    fk_store_log(s, now, 0, 1000000, counting, &c);
+    return c.n;
+}
+
 static char path[64];
 
 static struct fk_store *fresh(void)
@@ -132,6 +157,9 @@ int main(int argc, char **argv)
         CHECK(!present(s, unreachable_ones[i]), unreachable_ones[i]);
     CHECK(present(s, "REVCER") && present(s, "EXPC") && depth(s, "H8") == 8 && depth(s, "B") == 2,
           "the revoked, the expired and the reachable stay");
+    CHECK(events(s, "deleted", t0 + 61 * DAY) == (long)N_UNREACHABLE, "journal: one entry per deletion");
+    CHECK(events(s, "collision", t0) == 1, "journal: the collision of COLL1 and COLL2, once");
+    CHECK(events(s, "new", t0) > 0 && events(s, "refused", t0) == 4, "journal: the submission");
 
     /* The revoked certificate, stripped: one uid (its eid), no subkey. */
     uint8_t *data = NULL;
@@ -157,6 +185,11 @@ int main(int argc, char **argv)
     CHECK(fk_store_clean(s, &rules, policy, expired + 731 * DAY, NULL, NULL) == 1 && !present(s, "EXPC"),
           "the expired past two years");
     CHECK(depth(s, "H8") == 8 && depth(s, "COLL2") == 1, "the reachable stay, years later");
+    /* Three years of journal: the submission's entries are gone. */
+    fk_store_clean(s, &rules, policy, t0 + 3 * 365 * DAY + DAY, NULL, NULL);
+    struct count all = { NULL, 0, 0 };
+    fk_store_log(s, t0 + 4 * 365 * DAY, 0, 1000000, counting, &all);
+    CHECK(all.n > 0 && all.oldest >= t0 + DAY, "journal: entries older than log_retention go");
     done(s);
 
     /* An issuer that comes within the grace period saves what it certified. */

@@ -77,7 +77,15 @@ static const char schema[] =
     "  created INTEGER NOT NULL,"
     "  arrived INTEGER NOT NULL,"
     "  PRIMARY KEY (target, sig));"
-    "CREATE INDEX IF NOT EXISTS certification_issuer ON certification(issuer_keyid, keep);";
+    "CREATE INDEX IF NOT EXISTS certification_issuer ON certification(issuer_keyid, keep);"
+    /* The journal (§ 10): certificates by fingerprint only. */
+    "CREATE TABLE IF NOT EXISTS journal ("
+    "  seq INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "  time INTEGER NOT NULL,"
+    "  event TEXT NOT NULL,"
+    "  fpr BLOB,"
+    "  detail TEXT NOT NULL DEFAULT '');"
+    "CREATE INDEX IF NOT EXISTS journal_time ON journal(time);";
 
 static sqlite3_stmt *prep(struct fk_store *s, const char *sql);
 
@@ -163,6 +171,22 @@ static bool exec(struct fk_store *s, const char *sql)
 static const uint8_t *keyid_of(const uint8_t *fpr, size_t len)
 {
     return len == 20 ? fpr + 12 : fpr;
+}
+
+/* One entry of the journal (§ 10). */
+static void journal(struct fk_store *s, int64_t now, const char *event, const struct fk_fpr *fpr,
+                    const char *detail)
+{
+    sqlite3_stmt *st = prep(s, "INSERT INTO journal (time, event, fpr, detail) VALUES (?, ?, ?, ?)");
+    if (!st)
+        return;
+    sqlite3_bind_int64(st, 1, now);
+    sqlite3_bind_text(st, 2, event, -1, SQLITE_STATIC);
+    if (fpr && fpr->len)
+        sqlite3_bind_blob(st, 3, fpr->b, fpr->len, SQLITE_STATIC);
+    sqlite3_bind_text(st, 4, detail ? detail : "", -1, SQLITE_STATIC);
+    sqlite3_step(st);
+    sqlite3_finalize(st);
 }
 
 /* The stored copy of FPR: its row id and certificate, or 0. */
@@ -528,6 +552,31 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
             add_idents(st, id, &rf->uids[u]);
     sqlite3_finalize(st);
 
+    /* A collision (§ 8): an address of this PGP ID certificate on another
+     * PGP ID certificate, with another eid. The journal names the other
+     * certificate, never the address. */
+    if (pgpid && (outcome == FK_NEW || outcome == FK_UPDATED)) {
+        st = prep(s, "SELECT DISTINCT c.fpr FROM ident me"
+                     " JOIN ident o ON o.kind = ?2 AND o.value = me.value AND o.cert != me.cert"
+                     " JOIN cert c ON c.id = o.cert"
+                     " WHERE me.cert = ?1 AND me.kind = ?2 AND c.pgpid = 1"
+                     " AND NOT EXISTS (SELECT 1 FROM ident a JOIN ident b ON a.kind = ?3 AND b.kind = ?3"
+                     "   AND a.value = b.value WHERE a.cert = ?1 AND b.cert = c.id)");
+        sqlite3_bind_int64(st, 1, id);
+        sqlite3_bind_int(st, 2, FK_IDENT_EMAIL);
+        sqlite3_bind_int(st, 3, FK_IDENT_EID);
+        char other[80];
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            const uint8_t *o = sqlite3_column_blob(st, 0);
+            int ol = sqlite3_column_bytes(st, 0);
+            int k = snprintf(other, sizeof other, "address shared with ");
+            for (int i = 0; i < ol && k < (int)sizeof other - 2; i++)
+                k += snprintf(other + k, sizeof other - k, "%02X", o[i]);
+            journal(s, now, "collision", fpr, other);
+        }
+        sqlite3_finalize(st);
+    }
+
     /* Its certifications, keeping their arrival times. */
     st = prep(s, "CREATE TEMP TABLE IF NOT EXISTS arrived_before (sig BLOB PRIMARY KEY, arrived INTEGER)");
     sqlite3_step(st);
@@ -601,6 +650,7 @@ struct batch {
     void *ctx;
     const uint8_t *chunk; /* set while one chunk is parsed */
     size_t chunk_len;
+    const char *from; /* the journal's detail, when not the outcome's reason */
 };
 
 static void collect(void *ctx, fsq_cert *cert, const char *error)
@@ -695,6 +745,7 @@ static long run_batch(struct fk_store *s, const struct fk_rules *rules, const fs
         }
         if (b->cb)
             b->cb(b->ctx, f ? &fpr : NULL, o, why);
+        journal(s, now, fk_outcome_name(o), f ? &fpr : NULL, *why ? why : b->from);
     }
     b->n = 0;
 
@@ -837,6 +888,7 @@ long fk_store_sync(struct fk_store *s, const struct fk_rules *rules, const fsq_p
                 /* The index holds what the backend holds: out of both. */
                 if (cb)
                     cb(ctx, &f, FK_FAILED, err);
+                journal(s, now, "failed", &f, err);
                 sqlite3_stmt *del = prep(s, "DELETE FROM cert WHERE id = ?");
                 sqlite3_bind_int64(del, 1, sqlite3_column_int64(st, 0));
                 sqlite3_step(del);
@@ -857,7 +909,7 @@ long fk_store_sync(struct fk_store *s, const struct fk_rules *rules, const fsq_p
     }
 
     /* What others added or changed is judged; what they removed goes. */
-    struct batch b = { .cb = cb, .ctx = ctx };
+    struct batch b = { .cb = cb, .ctx = ctx, .from = "from the backend" };
     exec(s, "CREATE TEMP TABLE IF NOT EXISTS seen (fpr BLOB PRIMARY KEY)");
     exec(s, "DELETE FROM seen");
     struct scan sc = { s, &b, prep(s, "INSERT OR IGNORE INTO seen VALUES (?)"),
@@ -873,6 +925,7 @@ long fk_store_sync(struct fk_store *s, const struct fk_rules *rules, const fsq_p
             memcpy(f.b, sqlite3_column_blob(st, 0), f.len);
             if (cb)
                 cb(ctx, &f, FK_REMOVED, "removed from the backend by another program");
+            journal(s, now, "removed", &f, "from the backend, by another program");
             changed++;
         }
         sqlite3_finalize(st);
@@ -974,6 +1027,12 @@ long fk_store_clean(struct fk_store *s, const struct fk_rules *rules, const fsq_
         judge_again(s, rules, policy, now, sql, now - rules->grace_period);
     }
 
+    /* The journal keeps its entries log_retention (§ 10). */
+    st = prep(s, "DELETE FROM journal WHERE time < ?");
+    sqlite3_bind_int64(st, 1, now - rules->log_retention);
+    sqlite3_step(st);
+    sqlite3_finalize(st);
+
     /* What has had its time goes; then what it carried may become
      * unreachable, and starts its own grace period. */
     bool ok = fk_store_reach(s, rules, now);
@@ -1009,6 +1068,7 @@ long fk_store_clean(struct fk_store *s, const struct fk_rules *rules, const fsq_
         deleted++;
         if (cb)
             cb(ctx, &f, FK_DELETED, why);
+        journal(s, now, "deleted", &f, why);
     }
     sqlite3_finalize(st);
     sqlite3_finalize(del);
@@ -1039,16 +1099,24 @@ bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t no
     struct fk_node *nodes = malloc(size * sizeof *nodes);
     if (!ids || !nodes)
         abort();
-    sqlite3_stmt *st = prep(s, "SELECT id, fpr, state, expires, refusal FROM cert ORDER BY id");
+    int *before = malloc(size * sizeof *before);
+    uint8_t *unset = malloc(size);
+    if (!before || !unset)
+        abort();
+    sqlite3_stmt *st = prep(s, "SELECT id, fpr, state, expires, refusal, depth, unreachable_since IS NULL"
+                               " FROM cert ORDER BY id");
     if (!st)
         return false;
     while (sqlite3_step(st) == SQLITE_ROW) {
         if (n == size) {
             size *= 2;
-            if (!(ids = realloc(ids, size * sizeof *ids)) || !(nodes = realloc(nodes, size * sizeof *nodes)))
+            if (!(ids = realloc(ids, size * sizeof *ids)) || !(nodes = realloc(nodes, size * sizeof *nodes))
+                || !(before = realloc(before, size * sizeof *before)) || !(unset = realloc(unset, size)))
                 abort();
         }
         ids[n] = sqlite3_column_int64(st, 0);
+        before[n] = sqlite3_column_int(st, 5);
+        unset[n] = (uint8_t)sqlite3_column_int(st, 6);
         struct fk_node *nd = &nodes[n];
         memset(nd, 0, sizeof *nd);
         nd->accepted = sqlite3_column_int(st, 4) == FK_ACCEPTED;
@@ -1087,15 +1155,29 @@ bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t no
 
     st = prep(s, "UPDATE cert SET depth = ?1,"
                  " unreachable_since = CASE WHEN ?1 >= 0 THEN NULL"
-                 " ELSE coalesce(unreachable_since, ?2) END WHERE id = ?3");
+                 " ELSE coalesce(unreachable_since, ?2) END WHERE id = ?3 RETURNING fpr");
     for (size_t i = 0; i < n; i++) {
+        bool now_reachable = nodes[i].depth >= 0, was_reachable = before[i] >= 0;
+        if (nodes[i].depth == before[i] && (now_reachable || !unset[i]))
+            continue; /* nothing to write */
         sqlite3_reset(st);
         sqlite3_bind_int(st, 1, nodes[i].depth);
         sqlite3_bind_int64(st, 2, now);
         sqlite3_bind_int64(st, 3, ids[i]);
-        sqlite3_step(st);
+        if (sqlite3_step(st) == SQLITE_ROW && now_reachable != was_reachable) {
+            struct fk_fpr f = { 0 };
+            f.len = (uint8_t)sqlite3_column_bytes(st, 0);
+            memcpy(f.b, sqlite3_column_blob(st, 0), f.len);
+            char depth[32] = "";
+            if (now_reachable)
+                snprintf(depth, sizeof depth, "depth %d", nodes[i].depth);
+            sqlite3_reset(st); /* finish the statement before the next one */
+            journal(s, now, now_reachable ? "reachable" : "unreachable", &f, depth);
+        }
     }
     sqlite3_finalize(st);
+    free(before);
+    free(unset);
     free(edges);
     free(nodes);
     free(ids);
@@ -1103,6 +1185,31 @@ bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t no
 }
 
 /* ----- reading ----- */
+
+long fk_store_log(struct fk_store *s, int64_t from, int64_t to, long limit, fk_log_cb cb, void *ctx)
+{
+    sqlite3_stmt *st = prep(s, "SELECT seq, time, event, fpr, detail FROM journal"
+                               " WHERE time <= ?1 AND time >= ?2 ORDER BY seq DESC LIMIT ?3");
+    if (!st)
+        return -1;
+    sqlite3_bind_int64(st, 1, from);
+    sqlite3_bind_int64(st, 2, to);
+    sqlite3_bind_int64(st, 3, limit);
+    long n = 0;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        struct fk_fpr f = { 0 };
+        int len = sqlite3_column_bytes(st, 3);
+        if (len == 20 || len == 32) {
+            f.len = (uint8_t)len;
+            memcpy(f.b, sqlite3_column_blob(st, 3), (size_t)len);
+        }
+        cb(ctx, sqlite3_column_int64(st, 0), sqlite3_column_int64(st, 1), (const char *)sqlite3_column_text(st, 2),
+           f.len ? &f : NULL, (const char *)sqlite3_column_text(st, 4));
+        n++;
+    }
+    sqlite3_finalize(st);
+    return n;
+}
 
 bool fk_store_status(struct fk_store *s, const struct fk_fpr *fpr, struct fk_status *out)
 {

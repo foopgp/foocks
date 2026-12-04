@@ -389,9 +389,11 @@ on.
 foocks keeps its own journal, in the store, not through syslog: it serves it
 (`/pks/log`, § 6.1) and deletes its entries after `log_retention` (default 3
 years). One entry per event: submission (new / updated / unchanged / refused
-+ reason), collision, reachability change, deletion (+ reason), mail sent
-(kind, recipient fingerprint), submission passed on to a peer, catching up
-with a peer. Certificates are named by their fingerprints (v4 or v6) only:
++ reason / failed + the backend's message), collision (the other
+certificate's fingerprint), reachability change (reachable at depth N,
+unreachable), deletion by the rules (+ reason), removal from the backend
+by another program, mail sent (kind, recipient fingerprint), submission
+passed on to a peer, catching up with a peer. Certificates are named by their fingerprints (v4 or v6) only:
 no user ID, no email address, no client IP address. A forgotten certificate
 (§ 5.2) loses its packets, not the trace of its fingerprint in the journal.
 

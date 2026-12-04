@@ -3,6 +3,9 @@
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 include /usr/share/dpkg/architecture.mk
 include /usr/share/rustc/architecture.mk
+# What /usr/share/cargo/bin/cargo prepare-debian needs from the environment.
+export DEB_HOST_GNU_TYPE DEB_HOST_RUST_TYPE
+export DEB_CARGO_CRATE = foocks-sq_$(shell sed -n 's/^version = "\(.*\)"/\1/p' sq/Cargo.toml)
 
 # The Rust part (sq/) is built by cargo, offline, from the crates Debian
 # ships in /usr/share/cargo/registry.
@@ -21,10 +24,15 @@ execute_after_dh_auto_build:
 	mkdir -p target/$(DEB_HOST_RUST_TYPE)
 	ln -sfn $(CURDIR)/obj-$(DEB_HOST_GNU_TYPE)/sq/release target/$(DEB_HOST_RUST_TYPE)/release
 	/usr/share/cargo/bin/dh-cargo-built-using foocks
+	mkdir -p debian/man
+	help2man --no-info --section 1 --name "the command line of the foocks key server" \
+	    --output debian/man/foocks.1 obj-$(DEB_HOST_GNU_TYPE)/foocks
+	help2man --no-info --section 8 --name "the foocks key server" \
+	    --output debian/man/foocksd.8 obj-$(DEB_HOST_GNU_TYPE)/foocksd
 
 # The server tests listen on loopback addresses: one at a time.
 override_dh_auto_test:
 	dh_auto_test --no-parallel
 
 execute_after_dh_auto_clean:
-	rm -rf debian/cargo_home debian/cargo_registry target sq/Cargo.lock
+	rm -rf debian/cargo_home debian/cargo_registry debian/man target sq/Cargo.lock

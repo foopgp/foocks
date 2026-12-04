@@ -404,7 +404,8 @@ foocks keeps its own journal, in the store, not through syslog: it serves it
 (`/pks/log`, § 6.1) and deletes its entries after `log_retention` (default 3
 years). One entry per event: submission (new / updated / unchanged / refused
 + reason / failed + the backend's message); collision (§ 8), `email` or `eid`,
-with the other certificate's fingerprint (`email, with <fingerprint>`),
+with both certificates and their status (`email: <fingerprint> (L) with
+<fingerprint> (L)`),
 looked for when a certificate changes or becomes Linked, one entry per
 pair, so that the mail it calls for can be sent to all of them; linked at depth N, unlinked; broken
 (+ reason), mended; deletion by the rules (+ reason); removal from the

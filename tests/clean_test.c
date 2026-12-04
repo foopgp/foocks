@@ -84,7 +84,7 @@ static void collision_detail(void *ctx, int64_t seq, int64_t t, const char *even
 {
     (void)seq, (void)t, (void)fpr;
     if (!strcmp(event, "collision"))
-        snprintf(ctx, 160, "%s", detail);
+        snprintf(ctx, 200, "%s", detail);
 }
 
 static long events(struct fk_store *s, const char *event, int64_t now)
@@ -174,13 +174,16 @@ int main(int argc, char **argv)
           "the revoked, the expired and the linked stay");
     CHECK(events(s, "deleted", t0 + 61 * DAY) == (long)N_UNREACHABLE, "journal: one entry per deletion");
     CHECK(events(s, "collision", t0) == 1, "journal: the collision of COLL1 and COLL2, once");
-    char detail[160] = "";
+    char detail[200] = "";
     fk_store_log(s, t0, 0, 1000000, collision_detail, detail);
-    char want[160];
-    int k = snprintf(want, sizeof want, "email: Linked, with ");
+    char want[200];
+    int k = snprintf(want, sizeof want, "email: ");
+    for (size_t i = 0; i < by("COLL1")->fpr.len; i++)
+        k += snprintf(want + k, sizeof want - k, "%02X", by("COLL1")->fpr.b[i]);
+    k += snprintf(want + k, sizeof want - k, " (L) with ");
     for (size_t i = 0; i < by("COLL2")->fpr.len; i++)
         k += snprintf(want + k, sizeof want - k, "%02X", by("COLL2")->fpr.b[i]);
-    snprintf(want + k, sizeof want - k, ": Linked");
+    snprintf(want + k, sizeof want - k, " (L)");
     CHECK(!strcmp(detail, want), "journal: an email collision of two Linked certificates, once");
     CHECK(events(s, "new", t0) > 0 && events(s, "refused", t0) == 4, "journal: the submission");
 

@@ -394,11 +394,15 @@ static void collisions(struct fk_store *s, int64_t now)
                 memcpy(me.b, sqlite3_column_blob(st, 1), me.len);
                 const uint8_t *o = sqlite3_column_blob(st, 3);
                 int ol = sqlite3_column_bytes(st, 3);
-                char detail[120];
-                int n = snprintf(detail, sizeof detail, "%s: Linked, with ", kinds[k].kind);
-                for (int x = 0; x < ol && n < (int)sizeof detail - 12; x++)
+                /* "email: <FPR> (L) with <FPR> (L)" */
+                char detail[200];
+                int n = snprintf(detail, sizeof detail, "%s: ", kinds[k].kind);
+                for (size_t x = 0; x < me.len; x++)
+                    n += snprintf(detail + n, sizeof detail - n, "%02X", me.b[x]);
+                n += snprintf(detail + n, sizeof detail - n, " (L) with ");
+                for (int x = 0; x < ol && n < (int)sizeof detail - 8; x++)
                     n += snprintf(detail + n, sizeof detail - n, "%02X", o[x]);
-                snprintf(detail + n, sizeof detail - n, ": Linked");
+                snprintf(detail + n, sizeof detail - n, " (L)");
                 journal(s, now, "collision", &me, detail);
             }
         }

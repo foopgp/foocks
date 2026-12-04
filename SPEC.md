@@ -390,8 +390,47 @@ A summary to the admins every `report_period` (default 7 days).
 - `foocksd`: the HTTP server (behind a TLS reverse proxy).
 - `foocks`: the command line — add, get, delete, clean, check (reachability
   of one certificate and why), import (from onak db4, from a keyring), export,
-  rules (print, hash), peers.
-- Configuration: one file, `/etc/foocks.ini`.
+  conf (print the configuration, or the reference of every directive), peers.
+
+### 11.1 Configuration
+
+A directory, `/etc/foocks/conf.d/`: the files whose names end in `.conf`
+are read in the byte order of their names (`00-site.conf` before
+`50-peers.conf`); the others (editor backups, `.dpkg-old`…) are ignored.
+`--conf DIR` names another directory. foocks has a default for every
+directive, so the directory may be empty: the package ships no file there,
+only the reference (`foocks conf --reference`, generated from the code, and
+`/usr/share/doc/foocks/`).
+
+Flat, no sections; one directive per line:
+
+```
+# a comment, on a line of its own
+max_depth = 8
+grace_period = 2 months
+root = 5A4C 3C2B EB86 516D 53BA  D6BF FE13 49E7 47CF 1896
+peer = hkps://ram4.foopgp.org
+```
+
+- A later directive replaces an earlier one, in the same file or a later
+  file.
+- A list (`root`, `peer`, `admin`, `blocklist`, `trusted_proxy`) grows with
+  each line; an empty value (`peer =`) empties it, so a later file can
+  replace a list instead of adding to it.
+- Durations: a number and a unit, `s`, `min`, `h`, `d`, `w`, `month`
+  (30 days), `year` (365 days); plural forms accepted.
+- An unknown directive or a malformed value stops foocks, naming the file
+  and the line: a typo must not pass for a default.
+- The store is one line, `store = BACKEND:LOCATION`: every backend of § 7
+  is local and needs a path only. A remote backend, if one comes, would
+  take a URL on the same line (`store = postgresql://host:port/base`), and
+  its secrets (password, token) a file of their own, named by a directive
+  and readable by foocks alone: the configuration directory stays free of
+  secrets.
+
+`/pks/conf` (§ 6.1) serves the same directives as JSON, with the
+description of each, except those that are secret or local (file paths,
+the mail signing key).
 
 ## 12. Security
 

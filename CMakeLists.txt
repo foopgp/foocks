@@ -44,7 +44,7 @@ set_target_properties(foocks_sq PROPERTIES
 add_dependencies(foocks_sq sq_build)
 
 # The rules of SPEC.md, in C.
-add_library(foocks_core STATIC src/rules.c src/reach.c)
+add_library(foocks_core STATIC src/rules.c src/reach.c src/conf.c)
 target_include_directories(foocks_core PUBLIC src)
 target_link_libraries(foocks_core PUBLIC foocks_sq)
 
@@ -52,6 +52,10 @@ enable_testing()
 add_executable(rules_test tests/rules_test.c)
 target_link_libraries(rules_test foocks_core)
 add_test(NAME rules COMMAND rules_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
+
+add_executable(conf_test tests/conf_test.c)
+target_link_libraries(conf_test foocks_core)
+add_test(NAME conf COMMAND conf_test)
 
 add_executable(rules_bench tests/rules_bench.c)
 target_link_libraries(rules_bench foocks_core)

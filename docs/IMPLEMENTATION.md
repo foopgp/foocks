@@ -42,7 +42,7 @@ built before its design.
    what the packets say.
 2. `src/rules.c`: § 3 on one certificate; `src/reach.c`: § 5.1. The test:
    the answers of `tests/keyring/expected.tsv`, both `pgpid_only` values.
-3. Configuration (`/etc/foocks.ini`), SQLite store, `foocks` command
+3. Configuration (`/etc/foocks/conf.d/`, SPEC § 11.1), SQLite store, `foocks` command
    (import, show, clean).
 4. `foocksd`: HKP lookup and submission (libmicrohttpd), multi-search.
 5. Cleaning runs, grace periods and retention, journal.

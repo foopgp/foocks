@@ -1,0 +1,89 @@
+/* conf.h - the configuration: a directory of flat files (SPEC.md § 11.1).
+ *
+ * Copyright 2026 Jean-Jacques Brucker (u4sRyUhEbNU5OwyLEjfSwaXAe_42.17-002.76) <jjbrucker@foopgp.org>
+ * Copyright 2026 Mnêmê (u5001777236237.945e_43.30_005.38 claude-opus-5-5) <mneme@foopgp.org>
+ *
+ * SPDX-License-Identifier: GPL-2.0-only
+ */
+#ifndef FOOCKS_CONF_H
+#define FOOCKS_CONF_H
+
+#include "foocks.h"
+
+#include <stdio.h>
+
+#define FK_CONF_DIR "/etc/foocks/conf.d"
+
+struct fk_strlist {
+    char **v;
+    size_t n;
+};
+
+struct fk_fprlist {
+    struct fk_fpr *v;
+    size_t n;
+};
+
+/* Every directive, by its name. Durations in seconds. */
+struct fk_conf {
+    /* the server */
+    char *name;
+    char *listen;
+    char *store;
+    /* what is kept (§ 3, § 5) */
+    struct fk_fprlist root;
+    bool pgpid_only;
+    bool accept_sha1;
+    bool expired_certifiers_count;
+    unsigned max_depth;
+    unsigned max_certs_per_uid;
+    int64_t grace_period;
+    int64_t revoked_retention;
+    int64_t expired_retention;
+    struct fk_strlist blocklist;
+    /* deletion by the holder (§ 5.3) */
+    int64_t delete_window;
+    /* propagation (§ 9) */
+    struct fk_strlist peer;
+    int64_t peer_retry;
+    /* request rate (§ 12.2) */
+    unsigned rate_post;
+    unsigned rate_get;
+    int64_t rate_window;
+    struct fk_strlist trusted_proxy;
+    /* journal and mail (§ 8, § 10) */
+    int64_t log_retention;
+    struct fk_fprlist admin;
+    char *mail_from;
+    char *mail_sign_key;
+    char *mta;
+    int64_t report_period;
+};
+
+/* The defaults of every directive. */
+void fk_conf_init(struct fk_conf *c);
+void fk_conf_free(struct fk_conf *c);
+
+/* Set directive KEY from the text VALUE, as a line of a file would. On
+ * error, false and a message in ERR. */
+bool fk_conf_set(struct fk_conf *c, const char *key, const char *value, char *err, size_t errlen);
+
+/* Read every *.conf file of DIR, in the byte order of their names. A
+ * directory that does not exist is no error: the defaults stand. On error,
+ * false and a message naming the file and line in ERR. */
+bool fk_conf_load_dir(struct fk_conf *c, const char *dir, char *err, size_t errlen);
+
+/* The reference: every directive, its default and what it does, as a
+ * commented file. */
+void fk_conf_reference(FILE *out);
+
+/* The configuration as JSON (/pks/conf), without what is secret or local.
+ * KEYS, if not NULL, is a comma-separated list of the directives wanted.
+ * DESCRIBE adds the description of each. */
+void fk_conf_json(const struct fk_conf *c, const char *keys, bool describe, FILE *out);
+
+/* The rules of § 3 and § 5 as the configuration sets them. The lists point
+ * into C; the block list is left to the caller (files to read). */
+void fk_conf_rules(const struct fk_conf *c, struct fk_rules *r);
+
+#endif /* FOOCKS_CONF_H */

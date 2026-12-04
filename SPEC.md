@@ -66,6 +66,10 @@ foocks:
   keys.foopgp.org in 2026-12, refusing SHA-1 costs no certificate and no user
   ID beyond what Sequoia's standard policy already refuses
   (eval/EVALUATION.md, round 5). MD5 and RIPEMD-160 are always refused.
+- Weak keys, refused with no option: DSA, ElGamal, and RSA under 2048 bits.
+  A certificate whose primary key is one of them is refused; a subkey that
+  is one of them is dropped. On keys.foopgp.org in 2026-12: 3 certificates
+  refused, 6 losing subkeys, none of them linked to the root.
 
 ### 3.2 PGP ID format
 

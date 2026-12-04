@@ -19,8 +19,11 @@ Build-Depends: debhelper-compat (= 13),
                rustc,
                zlib1g-dev,
                curl <!nocheck>,
+               dirmngr <!nocheck>,
                gpg <!nocheck>,
-               python3 <!nocheck>
+               gpg-agent <!nocheck>,
+               python3 <!nocheck>,
+               sq <!nocheck>
 Standards-Version: 4.7.2
 Homepage: https://github.com/foopgp/foocks
 Rules-Requires-Root: no

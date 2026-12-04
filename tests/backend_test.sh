@@ -52,10 +52,24 @@ run() {
     "$foocks" --conf "$work/conf.d" "$@"
 }
 
-# Accepted with pgpid_only = false, late.pgp aside.
+# Accepted with pgpid_only = false, late.pgp aside. A keybox cannot hold
+# PQV4: GnuPG 2.4 refuses a certificate carrying a version 6 signature, and
+# the submission fails with its message.
 accepted=$(awk -F'\t' '!/^#/ && $4 != "refused" && $6 !~ /^late.pgp/' "$keyring/expected.tsv" | wc --lines)
-check "import" "$(run import "$keyring/keyring.pgp" | tail --lines=1)" \
-    "new $accepted, updated 0, unchanged 0, refused $(( $(grep --count --invert-match '^#' "$keyring/expected.tsv") - 1 - accepted ))"
+refused=$(( $(grep --count --invert-match '^#' "$keyring/expected.tsv") - 1 - accepted ))
+failed=0
+if [[ "$kind" == keybox ]] ; then
+    failed=1
+    accepted=$((accepted - 1))
+fi
+run import --verbose "$keyring/keyring.pgp" > "$work/import.out"
+check "import" "$(tail --lines=1 "$work/import.out")" \
+    "new $accepted, updated 0, unchanged 0, refused $refused, failed $failed"
+if [[ "$kind" == keybox ]] ; then
+    check "PQV4 fails with GnuPG's message" \
+        "$(grep "^$(fpr_of PQV4)" "$work/import.out" | cut --fields=2-)" \
+        "$(printf 'failed\tkeybox: packet(2) with unknown version 6')"
+fi
 
 # The other program reads them all.
 if [[ "$kind" == keybox ]] ; then
@@ -76,7 +90,7 @@ else
     sq --cert-store "$work/pgp.cert.d" cert import "$keyring/late.pgp" >/dev/null 2>&1
 fi
 check "sync takes in what $tool added" "$(run sync | tail --lines=1)" \
-    "new 1, updated 0, unchanged 0, refused 0, removed 0"
+    "new 1, updated 0, unchanged 0, refused 0, failed 0, removed 0"
 if run get "0x$(fpr_of GHOST)" >/dev/null 2>&1 ; then got=found ; else got=absent ; fi
 check "GHOST in foocks" "$got" found
 
@@ -89,11 +103,11 @@ else
     rm --force "$work/pgp.cert.d/${lower:0:2}/${lower:2}"
 fi
 check "sync removes what was removed" "$(run sync | tail --lines=1)" \
-    "new 0, updated 0, unchanged 0, refused 0, removed 1"
+    "new 0, updated 0, unchanged 0, refused 0, failed 0, removed 1"
 if run get "0x$iso" >/dev/null 2>&1 ; then got=found ; else got=absent ; fi
 check "ISO gone from foocks" "$got" absent
 
 check "a last sync changes nothing" "$(run sync | tail --lines=1)" \
-    "new 0, updated 0, unchanged 0, refused 0, removed 0"
+    "new 0, updated 0, unchanged 0, refused 0, failed 0, removed 0"
 
 (( failures == 0 ))

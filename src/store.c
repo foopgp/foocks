@@ -84,6 +84,7 @@ const char *fk_outcome_name(enum fk_outcome o)
     case FK_UNCHANGED: return "unchanged";
     case FK_REFUSED: return "refused";
     case FK_REMOVED: return "removed";
+    case FK_FAILED: return "failed";
     }
     return "?";
 }
@@ -390,6 +391,7 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
     }
 
     outcome = !id ? FK_NEW : (dlen == old_len && !memcmp(data, old, dlen)) ? FK_UNCHANGED : FK_UPDATED;
+    exec(s, "SAVEPOINT one"); /* undone if the backend refuses it */
 
     /* The certificate. */
     sqlite3_stmt *st;
@@ -476,14 +478,24 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
     if (fk_backend_separate(s->be) && (outcome != FK_UNCHANGED || external)) {
         uint8_t tag[64];
         size_t taglen = 0;
-        if (!fk_backend_put(s->be, fpr, data, dlen, tag, &taglen))
-            fprintf(stderr, "foocks: store: cannot write to the backend\n");
+        char err[512];
+        if (!fk_backend_put(s->be, fpr, data, dlen, tag, &taglen, err, sizeof err)) {
+            exec(s, "ROLLBACK TO one");
+            exec(s, "RELEASE one");
+            snprintf(why, whylen, "%s", err);
+            outcome = FK_FAILED;
+            free(v);
+            free(data);
+            fsq_cert_free(rebuilt);
+            goto out;
+        }
         st = prep(s, "UPDATE cert SET tag = ? WHERE id = ?");
         sqlite3_bind_blob(st, 1, tag, (int)taglen, SQLITE_STATIC);
         sqlite3_bind_int64(st, 2, id);
         sqlite3_step(st);
         sqlite3_finalize(st);
     }
+    exec(s, "RELEASE one");
     free(v);
     free(data);
     fsq_cert_free(rebuilt);
@@ -688,8 +700,18 @@ long fk_store_sync(struct fk_store *s, const struct fk_rules *rules, const fsq_p
             memcpy(f.b, sqlite3_column_blob(st, 1), f.len);
             uint8_t tag[64];
             size_t taglen = 0;
-            ok = fk_backend_put(s->be, &f, sqlite3_column_blob(st, 2), (size_t)sqlite3_column_bytes(st, 2), tag,
-                                &taglen);
+            char err[512];
+            if (!fk_backend_put(s->be, &f, sqlite3_column_blob(st, 2), (size_t)sqlite3_column_bytes(st, 2), tag,
+                                &taglen, err, sizeof err)) {
+                /* The index holds what the backend holds: out of both. */
+                if (cb)
+                    cb(ctx, &f, FK_FAILED, err);
+                sqlite3_stmt *del = prep(s, "DELETE FROM cert WHERE id = ?");
+                sqlite3_bind_int64(del, 1, sqlite3_column_int64(st, 0));
+                sqlite3_step(del);
+                sqlite3_finalize(del);
+                continue;
+            }
             sqlite3_reset(up);
             sqlite3_bind_blob(up, 1, tag, (int)taglen, SQLITE_STATIC);
             sqlite3_bind_int64(up, 2, sqlite3_column_int64(st, 0));

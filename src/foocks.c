@@ -168,7 +168,7 @@ static uint8_t *read_all(FILE *f, size_t *len)
 /* ----- import ----- */
 
 struct tally {
-    long n[5];
+    long n[6];
     bool verbose;
 };
 
@@ -234,8 +234,8 @@ static int act_import(int argc, char **argv)
         if (k >= argc)
             break;
     }
-    printf("new %ld, updated %ld, unchanged %ld, refused %ld\n", t.n[FK_NEW], t.n[FK_UPDATED],
-           t.n[FK_UNCHANGED], t.n[FK_REFUSED]);
+    printf("new %ld, updated %ld, unchanged %ld, refused %ld, failed %ld\n", t.n[FK_NEW], t.n[FK_UPDATED],
+           t.n[FK_UNCHANGED], t.n[FK_REFUSED], t.n[FK_FAILED]);
     close_all(&x);
     return rc;
 }
@@ -271,8 +271,8 @@ static int act_sync(int argc, char **argv)
     if (!open_all(&x))
         return 1;
     long n = fk_store_sync(x.store, &x.rules, x.policy, time(NULL), report, &t);
-    printf("new %ld, updated %ld, unchanged %ld, refused %ld, removed %ld\n", t.n[FK_NEW], t.n[FK_UPDATED],
-           t.n[FK_UNCHANGED], t.n[FK_REFUSED], t.n[FK_REMOVED]);
+    printf("new %ld, updated %ld, unchanged %ld, refused %ld, failed %ld, removed %ld\n", t.n[FK_NEW],
+           t.n[FK_UPDATED], t.n[FK_UNCHANGED], t.n[FK_REFUSED], t.n[FK_FAILED], t.n[FK_REMOVED]);
     close_all(&x);
     return n < 0;
 }

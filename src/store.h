@@ -28,6 +28,7 @@ enum fk_outcome {
     FK_UNCHANGED,
     FK_REFUSED,
     FK_REMOVED, /* by another program, from the backend (fk_store_sync) */
+    FK_FAILED,  /* accepted, but the backend cannot hold it: a server error */
 };
 
 const char *fk_outcome_name(enum fk_outcome o);

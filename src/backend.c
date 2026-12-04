@@ -253,31 +253,22 @@ static bool v4_fpr(const uint8_t *body, size_t n, uint8_t *out)
 
 /* ----- keybox ----- */
 
-/* DATA without what GnuPG 2.4 cannot read: a signature packet of a version
- * other than 3, 4 or 5 makes it refuse the whole certificate ("packet(2)
- * with unknown version 6"), so a version 6 certification on a version 4
- * certificate would hide the certificate from gpg. The index keeps the
- * whole certificate. */
-static uint8_t *gpg_readable(const uint8_t *d, size_t len, size_t *out_len)
+/* Why GnuPG 2.4 could not read DATA, or NULL. It refuses a whole
+ * certificate that carries a signature packet of a version other than 3,
+ * 4 or 5; the message is its own. */
+static const char *gpg_refuses(const uint8_t *d, size_t len, char *why, size_t whylen)
 {
-    uint8_t *out = malloc(len ? len : 1);
-    if (!out)
-        abort();
-    size_t off = 0, n = 0, body, blen;
+    size_t off = 0, body, blen;
     int tag;
     while (off < len) {
-        size_t start = off;
-        if (!packet(d, len, &off, &tag, &body, &blen)) {
-            free(out);
-            return NULL;
+        if (!packet(d, len, &off, &tag, &body, &blen))
+            return "malformed packet";
+        if (tag == 2 && blen && d[body] != 3 && d[body] != 4 && d[body] != 5) {
+            snprintf(why, whylen, "packet(2) with unknown version %d", d[body]);
+            return why;
         }
-        if (tag == 2 && blen && d[body] != 3 && d[body] != 4 && d[body] != 5)
-            continue;
-        memcpy(out + n, d + start, off - start);
-        n += off - start;
     }
-    *out_len = n;
-    return out;
+    return NULL;
 }
 
 static void put32(uint8_t **p, uint32_t v)
@@ -693,46 +684,50 @@ bool fk_backend_get(struct fk_backend *b, const struct fk_fpr *fpr, uint8_t **da
 }
 
 bool fk_backend_put(struct fk_backend *b, const struct fk_fpr *fpr, const uint8_t *data, size_t len,
-                    uint8_t *tag, size_t *taglen)
+                    uint8_t *tag, size_t *taglen, char *err, size_t errlen)
 {
     *taglen = 0;
+    snprintf(err, errlen, "%s", "");
     if (b->kind == SQLITE)
         return true;
     if (b->kind == CERTD) {
         char dir[4200], file[4300];
         certd_path(b, fpr, dir, sizeof dir, file, sizeof file);
-        if (mkdir(dir, 0755) && errno != EEXIST)
-            return false;
         struct stat st;
-        if (!replace(b->path, file, data, len, "_foocks.tmp") || stat(file, &st))
+        if ((mkdir(dir, 0755) && errno != EEXIST) || !replace(b->path, file, data, len, "_foocks.tmp")
+            || stat(file, &st)) {
+            set_err(err, errlen, "certd: cannot write", file);
             return false;
+        }
         certd_tag(&st, tag, taglen);
         return true;
     }
     /* keybox */
-    if (fpr->len != 20)
-        return false; /* version 1 blobs: v4 only */
-    size_t flen;
-    uint8_t *filtered = gpg_readable(data, len, &flen);
-    if (!filtered)
+    char why[128];
+    const char *refused = fpr->len != 20 ? "version 1 blobs hold version 4 keys only" : gpg_refuses(data, len, why, sizeof why);
+    if (refused) {
+        snprintf(err, errlen, "keybox: %s", refused);
         return false;
-    data = filtered;
-    len = flen;
+    }
+    uint8_t *copy = malloc(len ? len : 1);
+    if (!copy)
+        abort();
+    memcpy(copy, data, len);
     sha("SHA256", data, len, tag);
     *taglen = 32;
     for (size_t i = 0; i < b->n; i++)
         if (b->blobs[i].fpr.len == 20 && !memcmp(b->blobs[i].fpr.b, fpr->b, 20)) {
             if (b->blobs[i].len == len && !memcmp(b->blobs[i].data, data, len)) {
-                free(filtered);
+                free(copy);
                 return true;
             }
             free(b->blobs[i].data);
-            b->blobs[i].data = filtered;
+            b->blobs[i].data = copy;
             b->blobs[i].len = len;
             b->dirty = true;
             return true;
         }
-    struct blob x = { .fpr = *fpr, .data = filtered, .len = len };
+    struct blob x = { .fpr = *fpr, .data = copy, .len = len };
     blobs_add(b, x);
     b->dirty = true;
     return true;

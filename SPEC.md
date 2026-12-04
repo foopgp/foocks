@@ -275,10 +275,14 @@ read and write (`store = BACKEND:LOCATION`, § 11.1):
   who deletes a certificate with gpg or sq means it.
 - A backend used for the first time receives every certificate of the
   index.
-- The keybox gets only what GnuPG 2.4 reads: it refuses a whole
-  certificate that carries a version 6 signature packet ("packet(2) with
-  unknown version 6"), so such signatures (§ 3.5) stay in the index and out
-  of the keybox. Blobs that are not OpenPGP (gpgsm's X.509) are kept as
+- A backend that cannot hold a certificate as it is refuses it, and the
+  submission fails (`pks/add`: a 5XX error) with the backend's message;
+  nothing is changed to make it fit, and the index does not keep it
+  either. A keybox cannot hold what GnuPG 2.4 cannot read: a certificate
+  carrying a version 6 signature packet ("packet(2) with unknown version
+  6"). It is a limit of that backend, not a rule of foocks: the other
+  backends keep such certificates (§ 3.5).
+- In a keybox, blobs that are not OpenPGP (gpgsm's X.509) are kept as
   they were.
 
 ### 7.2 Backends to come
@@ -566,12 +570,9 @@ the block list, multi-search.
 15. ~~Collision warnings and propagation~~: a collision only causes mail
     (§ 8).
 16. ~~Default of `rate_get`~~: 600 per 15 minutes (§ 12.2).
-17. GnuPG 2.4 refuses a whole certificate carrying a version 6 signature
-    (tried 2026-12-04: a v4 certificate certified by a v6 post-quantum key
-    cannot be imported). HKP serves the certificates as stored (§ 3.5
-    keeps such certifications, unverified): a GnuPG user could not fetch
-    them. Strip version 6 signatures from what HKP serves until version 6
-    is accepted, as the keybox backend does?
+17. ~~GnuPG 2.4 and version 6 signatures~~: a limit of the keybox
+    backend, which refuses such certificates; HKP serves certificates as
+    stored (§ 7.1).
 
 ## References
 

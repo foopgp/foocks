@@ -50,9 +50,11 @@ bool fk_backend_get(struct fk_backend *b, const struct fk_fpr *fpr, uint8_t **da
 
 /* Write or remove one certificate (DATA: binary, one certificate). TAG
  * receives its new tag (up to 64 bytes). Under the lock; a keybox is
- * rewritten by fk_backend_commit(). */
+ * rewritten by fk_backend_commit(). A backend that cannot hold the
+ * certificate as it is refuses it, false, and ERR says why (a keybox: what
+ * GnuPG 2.4 cannot read); nothing is changed to make it fit. */
 bool fk_backend_put(struct fk_backend *b, const struct fk_fpr *fpr, const uint8_t *data, size_t len,
-                    uint8_t *tag, size_t *taglen);
+                    uint8_t *tag, size_t *taglen, char *err, size_t errlen);
 bool fk_backend_del(struct fk_backend *b, const struct fk_fpr *fpr);
 bool fk_backend_commit(struct fk_backend *b, char *err, size_t errlen);
 

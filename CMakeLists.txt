@@ -8,6 +8,8 @@ set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 add_compile_options(-Wall -Wextra)
+# POSIX.1-2008 on top of plain C17: clocks, sockets, files.
+add_compile_definitions(_POSIX_C_SOURCE=200809L)
 
 option(FOOCKS_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 if(FOOCKS_SANITIZE)
@@ -50,6 +52,9 @@ enable_testing()
 add_executable(rules_test tests/rules_test.c)
 target_link_libraries(rules_test foocks_core)
 add_test(NAME rules COMMAND rules_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
+
+add_executable(rules_bench tests/rules_bench.c)
+target_link_libraries(rules_bench foocks_core)
 
 add_executable(sq_report tests/sq_report.c)
 target_link_libraries(sq_report foocks_sq)

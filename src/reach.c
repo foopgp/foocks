@@ -31,11 +31,42 @@ static bool carries(const struct fk_ring *ring, size_t s, const struct fk_entry 
 
 void fk_reach(struct fk_ring *ring, const struct fk_rules *rules)
 {
+    /* The edges, issuer to certified, as one array sorted by issuer
+     * (counting sort): first[s] .. first[s + 1] are the certificates S
+     * may carry. */
+    size_t *first = calloc(ring->n + 1, sizeof *first);
     size_t *queue = malloc((ring->n ? ring->n : 1) * sizeof *queue);
-    if (!queue)
+    if (!first || !queue)
         abort();
-    size_t head = 0, tail = 0;
+    size_t n_edges = 0;
+    for (size_t t = 0; t < ring->n; t++) {
+        const struct fk_entry *e = &ring->e[t];
+        if (e->refusal != FK_ACCEPTED)
+            continue;
+        for (size_t n = 0; n < e->facts->n_certifications; n++)
+            if (e->keep[n] == FK_COUNTED && e->issuer[n] != FK_NONE) {
+                first[e->issuer[n] + 1]++;
+                n_edges++;
+            }
+    }
+    for (size_t s = 0; s < ring->n; s++)
+        first[s + 1] += first[s];
+    struct edge { size_t target, n; } *edges = malloc((n_edges ? n_edges : 1) * sizeof *edges);
+    size_t *fill = malloc((ring->n ? ring->n : 1) * sizeof *fill);
+    if (!edges || !fill)
+        abort();
+    memcpy(fill, first, ring->n * sizeof *fill);
+    for (size_t t = 0; t < ring->n; t++) {
+        const struct fk_entry *e = &ring->e[t];
+        if (e->refusal != FK_ACCEPTED)
+            continue;
+        for (size_t n = 0; n < e->facts->n_certifications; n++)
+            if (e->keep[n] == FK_COUNTED && e->issuer[n] != FK_NONE)
+                edges[fill[e->issuer[n]]++] = (struct edge){ t, n };
+    }
+    free(fill);
 
+    size_t head = 0, tail = 0;
     for (size_t i = 0; i < ring->n; i++) {
         struct fk_entry *e = &ring->e[i];
         e->depth = -1;
@@ -51,29 +82,24 @@ void fk_reach(struct fk_ring *ring, const struct fk_rules *rules)
         }
     }
 
-    /* The walk. Each step looks at every live candidate's certifications
-     * for one issued by the certificate taken from the queue: fine for the
-     * thousands of certificates of a key server; an index by issuer comes
-     * with the store. */
     while (head < tail) {
         size_t s = queue[head++];
         int d = ring->e[s].depth;
         if ((unsigned)d >= rules->max_depth)
             continue;
-        for (size_t i = 0; i < ring->n; i++) {
-            struct fk_entry *t = &ring->e[i];
-            if (t->depth >= 0 || t->refusal != FK_ACCEPTED)
+        for (size_t k = first[s]; k < first[s + 1]; k++) {
+            struct fk_entry *t = &ring->e[edges[k].target];
+            if (t->depth >= 0)
                 continue;
             if (t->facts->state != FSQ_LIVE && t->facts->state != FSQ_EXPIRED)
                 continue;
-            for (size_t n = 0; n < t->facts->n_certifications; n++) {
-                if (carries(ring, s, t, n, rules)) {
-                    t->depth = d + 1;
-                    queue[tail++] = i;
-                    break;
-                }
+            if (carries(ring, s, t, edges[k].n, rules)) {
+                t->depth = d + 1;
+                queue[tail++] = edges[k].target;
             }
         }
     }
+    free(edges);
+    free(first);
     free(queue);
 }

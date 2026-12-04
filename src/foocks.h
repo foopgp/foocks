@@ -75,10 +75,18 @@ struct fk_entry {
 
 #define FK_NONE ((size_t)-1)
 
-/* A set of certificates, in memory. */
+/* A set of certificates, in memory, with an index by key ID built by
+ * fk_rules_apply(). */
 struct fk_ring {
     struct fk_entry *e;
     size_t n, size;
+    struct fk_keyid_ref *index;
+    size_t n_index;
+};
+
+struct fk_keyid_ref {
+    uint8_t keyid[8];
+    size_t entry;
 };
 
 /* Add every certificate of DATA; the ring owns them. Returns how many, or

@@ -139,28 +139,62 @@ void fk_ring_free(struct fk_ring *ring)
         fsq_cert_free(ring->e[i].cert);
     }
     free(ring->e);
+    free(ring->index);
     memset(ring, 0, sizeof *ring);
+}
+
+/* The key ID of a fingerprint: its last 8 bytes for v4, its first 8 for v6. */
+static const uint8_t *keyid_of(const uint8_t *fpr, size_t len)
+{
+    return len == 20 ? fpr + 12 : fpr;
+}
+
+static int by_keyid(const void *a, const void *b)
+{
+    return memcmp(((const struct fk_keyid_ref *)a)->keyid, ((const struct fk_keyid_ref *)b)->keyid, 8);
+}
+
+static void index_build(struct fk_ring *ring)
+{
+    free(ring->index);
+    ring->index = malloc((ring->n ? ring->n : 1) * sizeof *ring->index);
+    if (!ring->index)
+        abort();
+    ring->n_index = 0;
+    for (size_t i = 0; i < ring->n; i++) {
+        const struct fsq_facts *f = ring->e[i].facts;
+        if (!f || (f->fpr_len != 20 && f->fpr_len != 32))
+            continue;
+        memcpy(ring->index[ring->n_index].keyid, keyid_of(f->fpr, f->fpr_len), 8);
+        ring->index[ring->n_index++].entry = i;
+    }
+    qsort(ring->index, ring->n_index, sizeof *ring->index, by_keyid);
 }
 
 size_t fk_ring_find(const struct fk_ring *ring, const uint8_t *issuer, size_t len)
 {
-    for (size_t i = 0; i < ring->n; i++) {
-        const struct fsq_facts *f = ring->e[i].facts;
-        if (!f)
-            continue;
-        if (len == f->fpr_len && !memcmp(issuer, f->fpr, len))
-            return i;
-        /* a key ID: the last 8 bytes of a v4 fingerprint, the first 8 of a v6 */
-        if (len == 8 && f->fpr_len == 20 && !memcmp(issuer, f->fpr + 12, 8))
-            return i;
-        if (len == 8 && f->fpr_len == 32 && !memcmp(issuer, f->fpr, 8))
-            return i;
+    if ((len != 8 && len != 20 && len != 32) || !ring->index)
+        return FK_NONE;
+    struct fk_keyid_ref key;
+    memcpy(key.keyid, len == 8 ? issuer : keyid_of(issuer, len), 8);
+    const struct fk_keyid_ref *hit = bsearch(&key, ring->index, ring->n_index, sizeof key, by_keyid);
+    if (!hit)
+        return FK_NONE;
+    /* Several certificates may share a key ID: walk them all. */
+    while (hit > ring->index && !by_keyid(hit - 1, &key))
+        hit--;
+    for (; hit < ring->index + ring->n_index && !by_keyid(hit, &key); hit++) {
+        const struct fsq_facts *f = ring->e[hit->entry].facts;
+        if (len == 8 || (len == f->fpr_len && !memcmp(issuer, f->fpr, len)))
+            return hit->entry;
     }
     return FK_NONE;
 }
 
 size_t fk_ring_find_fpr(const struct fk_ring *ring, const struct fk_fpr *fpr)
 {
+    if (ring->index)
+        return fk_ring_find(ring, fpr->b, fpr->len);
     for (size_t i = 0; i < ring->n; i++) {
         const struct fsq_facts *f = ring->e[i].facts;
         if (f && f->fpr_len == fpr->len && !memcmp(f->fpr, fpr->b, fpr->len))
@@ -319,6 +353,7 @@ void fk_rules_apply(struct fk_ring *ring, const struct fk_rules *rules,
         e->facts = fsq_cert_facts(e->cert, policy, now);
         e->depth = -1;
     }
+    index_build(ring);
     for (size_t i = 0; i < ring->n; i++) {
         struct fk_entry *e = &ring->e[i];
         if (e->facts)

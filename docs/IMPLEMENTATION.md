@@ -51,15 +51,22 @@ built before its design.
 
 ## Where it stands
 
-Steps 1 and 2 are done: `sq/`, `src/rules.c`, `src/reach.c`, and their
-tests (`ctest`). Known limits, to lift with the store (step 3):
+Done: `sq/`; `src/rules.c`, `src/reach.c` (§ 3, § 5.1); `src/conf.c`
+(§ 11.1); `src/store.c`, SQLite (§ 4, § 7): a submission is merged with
+the stored copy, judged with its issuers brought from the store, rebuilt
+and written with every certification's verdict, issuer and arrival time;
+an arrival has the certifications that waited for it judged again;
+reachability is recomputed from the stored verdicts. `foocks conf`,
+`import`, `get`. Tests: `ctest` (rules, store, configuration, the C
+interface), on the test keyring.
 
-- the ring is in memory and searched linearly; the walk of § 5.1 looks at
-  every candidate at each step;
-- an issuer is found by its primary key only: a certification made with a
-  subkey counts as from an absent issuer;
-- the grace periods need arrival times, which the store will keep: an
-  unverified certification is kept for now, never dropped for its age.
+On keys.foopgp.org's 131 certificates, the store and the rules in memory
+give the same answers (126 accepted, 628 certifications counted, the same
+depths); importing takes 2.3 s, importing again changes nothing.
+
+Not yet: the grace periods and retentions (cleaning, § 5.2), the
+stripping of revoked certificates, the journal (§ 10), `foocksd` (HKP),
+the mail, the holder's deletion, propagation; an issuer found by a subkey.
 
 ## Performance
 

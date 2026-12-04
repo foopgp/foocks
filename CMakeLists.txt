@@ -20,6 +20,7 @@ endif()
 find_package(OpenSSL REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(Threads REQUIRED)
+find_package(SQLite3 REQUIRED)
 
 # sq/: the Rust layer over Sequoia (docs/IMPLEMENTATION.md), built by cargo
 # offline. CARGO_HOME, if set, points cargo at the crate sources (Debian:
@@ -44,13 +45,21 @@ set_target_properties(foocks_sq PROPERTIES
 add_dependencies(foocks_sq sq_build)
 
 # The rules of SPEC.md, in C.
-add_library(foocks_core STATIC src/rules.c src/reach.c src/conf.c)
+add_library(foocks_core STATIC src/rules.c src/reach.c src/conf.c src/store.c)
 target_include_directories(foocks_core PUBLIC src)
-target_link_libraries(foocks_core PUBLIC foocks_sq)
+target_link_libraries(foocks_core PUBLIC foocks_sq SQLite::SQLite3)
 
 enable_testing()
+add_library(testlib STATIC tests/testlib.c)
+target_include_directories(testlib PUBLIC tests)
+target_link_libraries(testlib PUBLIC foocks_core)
+
 add_executable(rules_test tests/rules_test.c)
-target_link_libraries(rules_test foocks_core)
+target_link_libraries(rules_test testlib)
+
+add_executable(store_test tests/store_test.c)
+target_link_libraries(store_test testlib)
+add_test(NAME store COMMAND store_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
 add_test(NAME rules COMMAND rules_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
 
 add_executable(foocks src/foocks.c)

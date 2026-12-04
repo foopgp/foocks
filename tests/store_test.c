@@ -1,0 +1,152 @@
+/* store_test KEYRING_DIR - the SQLite store on the test keyring: submit
+ * keyring.pgp, check every answer of expected.tsv, submit late.pgp (the
+ * issuer UNK waits for), check again, submit everything once more (nothing
+ * changes); lookups by key ID, address, eid, name. Both pgpid_only values.
+ *
+ * Copyright 2026 Jean-Jacques Brucker (u4sRyUhEbNU5OwyLEjfSwaXAe_42.17-002.76) <jjbrucker@foopgp.org>
+ * Copyright 2026 Mnêmê (u5001777236237.945e_43.30_005.38 claude-opus-5-5) <mneme@foopgp.org>
+ *
+ * SPDX-License-Identifier: GPL-2.0-only
+ */
+#include "store.h"
+#include "testlib.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+static struct tl_expect ex[TL_MAX];
+static size_t nex;
+static int bad, checked;
+
+static void answer(const struct fk_status *st, char *out, size_t max)
+{
+    if (!st->found)
+        snprintf(out, max, "refused"); /* a refused certificate is not stored */
+    else if (st->state == FSQ_REVOKED)
+        snprintf(out, max, "revoked");
+    else if (st->state == FSQ_EXPIRED)
+        snprintf(out, max, "expired");
+    else if (st->depth >= 0)
+        snprintf(out, max, "%d", st->depth);
+    else
+        snprintf(out, max, "unreachable");
+}
+
+static void check_all(struct fk_store *s, int only, bool late)
+{
+    for (size_t x = 0; x < nex; x++) {
+        if (ex[x].late && !late)
+            continue;
+        struct fk_status st;
+        char got[16];
+        fk_store_status(s, &ex[x].fpr, &st);
+        answer(&st, got, sizeof got);
+        const char *want = tl_want(&ex[x], only, late);
+        checked++;
+        if (strcmp(got, want)) {
+            bad++;
+            printf("pgpid_only=%d late=%d %-9s expected %-12s got %s\n", only, late, ex[x].label, want, got);
+        }
+    }
+}
+
+#define CHECK(cond, what)                                                   \
+    do {                                                                    \
+        checked++;                                                          \
+        if (!(cond)) {                                                      \
+            bad++;                                                          \
+            printf("pgpid_only=%d FAIL line %d: %s\n", only, __LINE__, what); \
+        }                                                                   \
+    } while (0)
+
+static const struct tl_expect *by_label(const char *label)
+{
+    for (size_t i = 0; i < nex; i++)
+        if (!strcmp(ex[i].label, label))
+            return &ex[i];
+    abort();
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 2) {
+        fprintf(stderr, "Usage: store_test KEYRING_DIR\n");
+        return 2;
+    }
+    const char *dir = argv[1];
+    nex = tl_read_expected(dir, ex, TL_MAX);
+    struct fk_fpr roots[2], blocked[16];
+    size_t nroots = tl_roots(ex, nex, roots, 2);
+    size_t nblocked = tl_read_blocklist(dir, blocked, 16);
+    size_t klen, llen;
+    uint8_t *kdata = tl_slurp(dir, "keyring.pgp", &klen);
+    uint8_t *ldata = tl_slurp(dir, "late.pgp", &llen);
+    fsq_policy *policy = fsq_policy_new(0);
+    int64_t now = time(NULL);
+
+    for (int only = 0; only <= 1; only++) {
+        char path[] = "/tmp/foocks-store-test.XXXXXX", location[64], err[512];
+        int fd = mkstemp(path);
+        if (fd < 0) {
+            perror("mkstemp");
+            return 2;
+        }
+        close(fd);
+        snprintf(location, sizeof location, "sqlite:%s", path);
+        struct fk_store *s = fk_store_open(location, err, sizeof err);
+        if (!s) {
+            fprintf(stderr, "%s\n", err);
+            return 2;
+        }
+        struct fk_rules rules;
+        fk_rules_default(&rules);
+        rules.pgpid_only = only;
+        rules.roots = roots;
+        rules.n_roots = nroots;
+        rules.blocked = blocked;
+        rules.n_blocked = nblocked;
+
+        long changed = fk_store_submit(s, &rules, policy, now, kdata, klen, NULL, NULL);
+        CHECK(changed > 0, "the keyring changes the store");
+        check_all(s, only, false);
+        CHECK(fk_store_submit(s, &rules, policy, now, ldata, llen, NULL, NULL) == 1, "late.pgp: one new");
+        check_all(s, only, true);
+        CHECK(fk_store_submit(s, &rules, policy, now, kdata, klen, NULL, NULL) == 0, "again: nothing changes");
+        CHECK(fk_store_submit(s, &rules, policy, now, ldata, llen, NULL, NULL) == 0, "again: nothing changes");
+        check_all(s, only, true);
+
+        /* Lookups. */
+        const struct tl_expect *r1 = by_label("R1");
+        uint8_t *data = NULL;
+        size_t dlen = 0;
+        CHECK(fk_store_get(s, r1->fpr.b + 12, 8, &data, &dlen) && dlen > 0, "get by key ID");
+        free(data);
+        data = NULL;
+        CHECK(fk_store_get(s, r1->fpr.b, 20, &data, &dlen) && dlen > 0, "get by fingerprint");
+        free(data);
+        struct fk_fpr found[8];
+        CHECK(fk_store_search(s, FK_IDENT_EMAIL, "R1@Example.ORG", found, 8) == 1
+                  && !memcmp(found[0].b, r1->fpr.b, 20), "search by address, any case");
+        CHECK(fk_store_search(s, FK_IDENT_EID, "u4TESTR1", found, 8) == 1, "search by eid");
+        CHECK(fk_store_search(s, FK_IDENT_FN, "Test R1", found, 8) == 1, "search by name");
+        CHECK(fk_store_search(s, FK_IDENT_EMAIL, "coll@example.org", found, 8) == 2, "two certificates, one address");
+        CHECK(fk_store_search(s, FK_IDENT_EMAIL, "nul@example.org", found, 8) == 1
+                  && fk_store_search(s, FK_IDENT_FN, "Test NUL", found, 8) == 1, "the NUL uid dropped, the others kept");
+
+        fk_store_close(s);
+        unlink(path);
+        char aux[sizeof path + 8];
+        snprintf(aux, sizeof aux, "%s-wal", path);
+        unlink(aux);
+        snprintf(aux, sizeof aux, "%s-shm", path);
+        unlink(aux);
+    }
+    printf("%d checks, %d differences\n", checked, bad);
+    fsq_policy_free(policy);
+    free(kdata);
+    free(ldata);
+    return bad != 0;
+}

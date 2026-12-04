@@ -1,0 +1,69 @@
+/* store.h - where the certificates are kept (SPEC.md § 4, § 7).
+ *
+ * Copyright 2026 Jean-Jacques Brucker (u4sRyUhEbNU5OwyLEjfSwaXAe_42.17-002.76) <jjbrucker@foopgp.org>
+ * Copyright 2026 Mnêmê (u5001777236237.945e_43.30_005.38 claude-opus-5-5) <mneme@foopgp.org>
+ *
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * The store keeps each certificate as the rules left it, and beside it
+ * what the rules found: every certification's verdict, issuer and arrival
+ * time, every certificate's state, depth and first sight. A signature is
+ * verified once, when it arrives; reachability is recomputed from the
+ * stored verdicts.
+ */
+#ifndef FOOCKS_STORE_H
+#define FOOCKS_STORE_H
+
+#include "foocks.h"
+
+struct fk_store;
+
+/* Open LOCATION, "sqlite:PATH", creating the database if needed. */
+struct fk_store *fk_store_open(const char *location, char *err, size_t errlen);
+void fk_store_close(struct fk_store *s);
+
+enum fk_outcome {
+    FK_NEW,
+    FK_UPDATED,
+    FK_UNCHANGED,
+    FK_REFUSED,
+};
+
+const char *fk_outcome_name(enum fk_outcome o);
+
+/* What became of one submitted certificate. FPR is NULL when the
+ * certificate could not be read at all. */
+typedef void (*fk_submit_cb)(void *ctx, const struct fk_fpr *fpr, enum fk_outcome outcome,
+                             const char *why);
+
+/* § 4: submit every certificate of DATA, then recompute reachability.
+ * Returns how many certificates changed the store (new or updated), or -1
+ * on a store error. */
+long fk_store_submit(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy,
+                     int64_t now, const uint8_t *data, size_t len, fk_submit_cb cb, void *ctx);
+
+/* § 5.1 over the whole store, from the stored verdicts. */
+bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t now);
+
+/* What the store knows of the certificate FPR. */
+struct fk_status {
+    bool found;
+    int state; /* enum fsq_state */
+    int depth; /* -1: unreachable */
+    int64_t first_seen;
+    int64_t unreachable_since; /* 0: reachable */
+};
+
+bool fk_store_status(struct fk_store *s, const struct fk_fpr *fpr, struct fk_status *out);
+
+/* The certificate whose primary key or subkey has this fingerprint or key
+ * ID (8, 20 or 32 bytes), as stored, binary. Free with free(). */
+bool fk_store_get(struct fk_store *s, const uint8_t *id, size_t len, uint8_t **out, size_t *outlen);
+
+/* The fingerprints of the certificates carrying the email address, eid or
+ * name TEXT (exact; the address case-insensitive), at most MAX. */
+enum fk_ident { FK_IDENT_EMAIL = 1, FK_IDENT_EID = 2, FK_IDENT_FN = 3 };
+size_t fk_store_search(struct fk_store *s, enum fk_ident kind, const char *text,
+                       struct fk_fpr *out, size_t max);
+
+#endif /* FOOCKS_STORE_H */

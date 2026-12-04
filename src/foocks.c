@@ -10,6 +10,10 @@
  * Exit codes: 0 done, 1 failed, 2 bad usage.
  */
 #include "conf.h"
+#include "store.h"
+
+#include <ctype.h>
+#include <time.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -97,6 +101,251 @@ static int act_conf(int argc, char **argv)
     return 0;
 }
 
+/* ----- the store, with the rules of the configuration ----- */
+
+struct ctx {
+    struct fk_conf conf;
+    struct fk_rules rules;
+    struct fk_fprlist blocked;
+    fsq_policy *policy;
+    struct fk_store *store;
+};
+
+static bool open_all(struct ctx *x)
+{
+    char err[1024];
+    memset(x, 0, sizeof *x);
+    if (!load(&x->conf))
+        return false;
+    if (!fk_conf_blocklist(&x->conf, &x->blocked, err, sizeof err)) {
+        fprintf(stderr, "foocks: Error: %s\n", err);
+        fk_conf_free(&x->conf);
+        return false;
+    }
+    fk_conf_rules(&x->conf, &x->rules);
+    x->rules.blocked = x->blocked.v;
+    x->rules.n_blocked = x->blocked.n;
+    x->policy = fsq_policy_new(x->conf.accept_sha1);
+    x->store = fk_store_open(x->conf.store, err, sizeof err);
+    if (!x->store) {
+        fprintf(stderr, "foocks: Error: %s\n", err);
+        fsq_policy_free(x->policy);
+        free(x->blocked.v);
+        fk_conf_free(&x->conf);
+        return false;
+    }
+    return true;
+}
+
+static void close_all(struct ctx *x)
+{
+    fk_store_close(x->store);
+    fsq_policy_free(x->policy);
+    free(x->blocked.v);
+    fk_conf_free(&x->conf);
+}
+
+static void print_fpr(FILE *out, const struct fk_fpr *f)
+{
+    for (size_t i = 0; i < f->len; i++)
+        fprintf(out, "%02X", f->b[i]);
+}
+
+static uint8_t *read_all(FILE *f, size_t *len)
+{
+    uint8_t *buf = NULL;
+    size_t size = 0, n;
+    *len = 0;
+    do {
+        if (*len == size && !(buf = realloc(buf, size = size ? 2 * size : 1 << 20)))
+            abort();
+        n = fread(buf + *len, 1, size - *len, f);
+        *len += n;
+    } while (n > 0);
+    return buf;
+}
+
+/* ----- import ----- */
+
+struct tally {
+    long n[4];
+    bool verbose;
+};
+
+static void report(void *ctx, const struct fk_fpr *fpr, enum fk_outcome o, const char *why)
+{
+    struct tally *t = ctx;
+    t->n[o]++;
+    if (!t->verbose)
+        return;
+    if (fpr)
+        print_fpr(stdout, fpr);
+    else
+        printf("-");
+    printf("\t%s%s%s\n", fk_outcome_name(o), why && *why ? "\t" : "", why ? why : "");
+}
+
+static void import_help(void)
+{
+    printf("Usage: foocks import [OPTIONS] [FILE]...\n"
+           "Submit the certificates of each FILE (binary or armored; standard input\n"
+           "without FILE) to the store, as a submission would (SPEC § 4).\n"
+           "\n"
+           "OPTIONS:\n"
+           "  -v, --verbose     One line per certificate: fingerprint, outcome, why\n"
+           "  -h, --help        Print this help\n");
+}
+
+static int act_import(int argc, char **argv)
+{
+    struct tally t = { 0 };
+    int i = 1;
+    for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "-v") || !strcmp(a, "--verbose"))
+            t.verbose = true;
+        else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
+            import_help();
+            return 0;
+        } else if (!strcmp(a, "--")) {
+            i++;
+            break;
+        } else
+            return usage_error("import", "Unrecognized option '%s'.", a);
+    }
+    struct ctx x;
+    if (!open_all(&x))
+        return 1;
+    int rc = 0;
+    for (int k = i; k < argc || k == i; k++) {
+        FILE *f = k < argc && strcmp(argv[k], "-") ? fopen(argv[k], "rb") : stdin;
+        if (!f) {
+            perror(argv[k]);
+            rc = 1;
+            continue;
+        }
+        size_t len;
+        uint8_t *data = read_all(f, &len);
+        if (f != stdin)
+            fclose(f);
+        if (fk_store_submit(x.store, &x.rules, x.policy, time(NULL), data, len, report, &t) < 0)
+            rc = 1;
+        free(data);
+        if (k >= argc)
+            break;
+    }
+    printf("new %ld, updated %ld, unchanged %ld, refused %ld\n", t.n[FK_NEW], t.n[FK_UPDATED],
+           t.n[FK_UNCHANGED], t.n[FK_REFUSED]);
+    close_all(&x);
+    return rc;
+}
+
+/* ----- get ----- */
+
+static void get_help(void)
+{
+    printf("Usage: foocks get [OPTIONS] SEARCH...\n"
+           "Print the certificates found, armored. SEARCH: a fingerprint or key ID\n"
+           "(0x optional), an email address, an eid, or a name (FN:).\n"
+           "\n"
+           "OPTIONS:\n"
+           "  -h, --help        Print this help\n");
+}
+
+static bool hex_id(const char *s, uint8_t *out, size_t *len)
+{
+    if (!strncmp(s, "0x", 2) || !strncmp(s, "0X", 2))
+        s += 2;
+    size_t n = strlen(s);
+    if (n != 16 && n != 40 && n != 64)
+        return false;
+    for (size_t i = 0; i < n; i += 2) {
+        if (!isxdigit((unsigned char)s[i]) || !isxdigit((unsigned char)s[i + 1]))
+            return false;
+        char b[3] = { s[i], s[i + 1], 0 };
+        out[i / 2] = (uint8_t)strtoul(b, NULL, 16);
+    }
+    *len = n / 2;
+    return true;
+}
+
+struct firstcert {
+    fsq_cert *c;
+};
+
+static void first_cert(void *ctx, fsq_cert *c, const char *e)
+{
+    struct firstcert *f = ctx;
+    (void)e;
+    if (c && !f->c)
+        f->c = c;
+    else if (c)
+        fsq_cert_free(c);
+}
+
+static bool print_armored(const uint8_t *data, size_t len)
+{
+    struct firstcert f = { NULL };
+    fsq_parse(data, len, first_cert, &f);
+    uint8_t *out = NULL;
+    size_t olen = 0;
+    bool ok = f.c && !fsq_cert_serialize(f.c, 1, &out, &olen) && fwrite(out, 1, olen, stdout) == olen;
+    fsq_bytes_free(out, olen);
+    fsq_cert_free(f.c);
+    return ok;
+}
+
+static int act_get(int argc, char **argv)
+{
+    int i = 1;
+    for (; i < argc && argv[i][0] == '-'; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
+            get_help();
+            return 0;
+        } else if (!strcmp(a, "--")) {
+            i++;
+            break;
+        } else
+            return usage_error("get", "Unrecognized option '%s'.", a);
+    }
+    if (i == argc)
+        return usage_error("get", "%s", "Nothing to search for.");
+    struct ctx x;
+    if (!open_all(&x))
+        return 1;
+    int rc = 0;
+    for (; i < argc; i++) {
+        uint8_t id[32], *data = NULL;
+        size_t len = 0, dlen = 0, n = 0;
+        struct fk_fpr found[100];
+        if (hex_id(argv[i], id, &len)) {
+            if (fk_store_get(x.store, id, len, &data, &dlen)) {
+                print_armored(data, dlen);
+                free(data);
+                continue;
+            }
+        } else if (strchr(argv[i], '@')) {
+            n = fk_store_search(x.store, FK_IDENT_EMAIL, argv[i], found, 100);
+        } else {
+            n = fk_store_search(x.store, FK_IDENT_EID, argv[i], found, 100);
+            if (!n)
+                n = fk_store_search(x.store, FK_IDENT_FN, argv[i], found, 100);
+        }
+        for (size_t k = 0; k < n; k++)
+            if (fk_store_get(x.store, found[k].b, found[k].len, &data, &dlen)) {
+                print_armored(data, dlen);
+                free(data);
+            }
+        if (!n) {
+            fprintf(stderr, "foocks: Notice: Nothing found for '%s'.\n", argv[i]);
+            rc = 1;
+        }
+    }
+    close_all(&x);
+    return rc;
+}
+
 /* ----- main ----- */
 
 static const struct {
@@ -105,6 +354,8 @@ static const struct {
     const char *what;
 } actions[] = {
     { "conf", act_conf, "Print the configuration, or the reference of every directive" },
+    { "import", act_import, "Submit certificates from files to the store" },
+    { "get", act_get, "Print certificates from the store, armored" },
 };
 
 static void help(void)

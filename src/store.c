@@ -1,0 +1,697 @@
+/* store.c - the SQLite store (SPEC.md § 4, § 7).
+ *
+ * Copyright 2026 Jean-Jacques Brucker (u4sRyUhEbNU5OwyLEjfSwaXAe_42.17-002.76) <jjbrucker@foopgp.org>
+ * Copyright 2026 Mnêmê (u5001777236237.945e_43.30_005.38 claude-opus-5-5) <mneme@foopgp.org>
+ *
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * A submission, certificate by certificate: merge it with the stored copy,
+ * bring its issuers from the store, apply § 3 to it alone, rebuild it from
+ * what is kept, and write it with every certification's verdict. A
+ * certificate that arrives may be the issuer others were waiting for:
+ * their certifications are judged again. Then § 5.1 over the whole store,
+ * from the stored verdicts, without verifying anything again.
+ */
+#include "store.h"
+
+#include <sqlite3.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct fk_store {
+    sqlite3 *db;
+};
+
+static const char schema[] =
+    "PRAGMA foreign_keys = ON;"
+    "PRAGMA journal_mode = WAL;"
+    "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);"
+    "INSERT OR IGNORE INTO meta VALUES ('schema', '1');"
+    /* A certificate as the rules left it, and what the store knows of it. */
+    "CREATE TABLE IF NOT EXISTS cert ("
+    "  id INTEGER PRIMARY KEY,"
+    "  fpr BLOB UNIQUE NOT NULL,"
+    "  version INTEGER NOT NULL,"
+    "  state INTEGER NOT NULL,"   /* enum fsq_state, when last judged */
+    "  created INTEGER NOT NULL,"
+    "  expires INTEGER NOT NULL," /* 0: does not expire */
+    "  pgpid INTEGER NOT NULL,"
+    "  data BLOB NOT NULL,"
+    "  first_seen INTEGER NOT NULL,"
+    "  updated INTEGER NOT NULL,"
+    "  depth INTEGER NOT NULL DEFAULT -1,"
+    "  unreachable_since INTEGER);"
+    /* Every key of a certificate, primary and subkeys, by key ID. */
+    "CREATE TABLE IF NOT EXISTS key ("
+    "  keyid BLOB NOT NULL,"
+    "  fpr BLOB NOT NULL,"
+    "  is_primary INTEGER NOT NULL,"
+    "  cert INTEGER NOT NULL REFERENCES cert(id) ON DELETE CASCADE);"
+    "CREATE INDEX IF NOT EXISTS key_keyid ON key(keyid);"
+    "CREATE INDEX IF NOT EXISTS key_fpr ON key(fpr);"
+    "CREATE INDEX IF NOT EXISTS key_cert ON key(cert);"
+    /* What a certificate can be searched by (§ 6). */
+    "CREATE TABLE IF NOT EXISTS ident ("
+    "  kind INTEGER NOT NULL,"
+    "  value TEXT NOT NULL,"
+    "  cert INTEGER NOT NULL REFERENCES cert(id) ON DELETE CASCADE);"
+    "CREATE INDEX IF NOT EXISTS ident_value ON ident(kind, value);"
+    "CREATE INDEX IF NOT EXISTS ident_cert ON ident(cert);"
+    /* Every certification kept, with its verdict (enum fk_keep). */
+    "CREATE TABLE IF NOT EXISTS certification ("
+    "  target INTEGER NOT NULL REFERENCES cert(id) ON DELETE CASCADE,"
+    "  sig BLOB NOT NULL,"
+    "  issuer BLOB NOT NULL,"
+    "  issuer_keyid BLOB NOT NULL,"
+    "  keep INTEGER NOT NULL,"
+    "  created INTEGER NOT NULL,"
+    "  arrived INTEGER NOT NULL,"
+    "  PRIMARY KEY (target, sig));"
+    "CREATE INDEX IF NOT EXISTS certification_issuer ON certification(issuer_keyid, keep);";
+
+const char *fk_outcome_name(enum fk_outcome o)
+{
+    switch (o) {
+    case FK_NEW: return "new";
+    case FK_UPDATED: return "updated";
+    case FK_UNCHANGED: return "unchanged";
+    case FK_REFUSED: return "refused";
+    }
+    return "?";
+}
+
+struct fk_store *fk_store_open(const char *location, char *err, size_t errlen)
+{
+    if (strncmp(location, "sqlite:", 7)) {
+        snprintf(err, errlen, "store '%s': only sqlite:PATH for now", location);
+        return NULL;
+    }
+    struct fk_store *s = calloc(1, sizeof *s);
+    if (!s)
+        abort();
+    char *msg = NULL;
+    if (sqlite3_open_v2(location + 7, &s->db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) != SQLITE_OK
+        || sqlite3_exec(s->db, schema, NULL, NULL, &msg) != SQLITE_OK) {
+        snprintf(err, errlen, "%s: %s", location + 7, msg ? msg : sqlite3_errmsg(s->db));
+        sqlite3_free(msg);
+        sqlite3_close(s->db);
+        free(s);
+        return NULL;
+    }
+    sqlite3_busy_timeout(s->db, 5000);
+    return s;
+}
+
+void fk_store_close(struct fk_store *s)
+{
+    if (!s)
+        return;
+    sqlite3_close(s->db);
+    free(s);
+}
+
+/* ----- small helpers ----- */
+
+static sqlite3_stmt *prep(struct fk_store *s, const char *sql)
+{
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(s->db, sql, -1, &st, NULL) != SQLITE_OK) {
+        fprintf(stderr, "foocks: store: %s: %s\n", sql, sqlite3_errmsg(s->db));
+        return NULL;
+    }
+    return st;
+}
+
+static bool exec(struct fk_store *s, const char *sql)
+{
+    char *msg = NULL;
+    if (sqlite3_exec(s->db, sql, NULL, NULL, &msg) == SQLITE_OK)
+        return true;
+    fprintf(stderr, "foocks: store: %s: %s\n", sql, msg ? msg : "?");
+    sqlite3_free(msg);
+    return false;
+}
+
+static const uint8_t *keyid_of(const uint8_t *fpr, size_t len)
+{
+    return len == 20 ? fpr + 12 : fpr;
+}
+
+/* The stored copy of FPR: its row id and certificate, or 0. */
+static sqlite3_int64 load(struct fk_store *s, const uint8_t *fpr, size_t len, fsq_cert **cert,
+                          uint8_t **data, size_t *dlen, int64_t *first_seen);
+
+struct one {
+    fsq_cert *cert;
+};
+
+static void take_one(void *ctx, fsq_cert *cert, const char *error)
+{
+    struct one *o = ctx;
+    (void)error;
+    if (!cert)
+        return;
+    if (o->cert)
+        fsq_cert_free(cert); /* a stored copy is one certificate */
+    else
+        o->cert = cert;
+}
+
+static sqlite3_int64 load(struct fk_store *s, const uint8_t *fpr, size_t len, fsq_cert **cert,
+                          uint8_t **data, size_t *dlen, int64_t *first_seen)
+{
+    sqlite3_stmt *st = prep(s, "SELECT id, data, first_seen FROM cert WHERE fpr = ?");
+    sqlite3_int64 id = 0;
+    if (!st)
+        return 0;
+    sqlite3_bind_blob(st, 1, fpr, (int)len, SQLITE_STATIC);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        id = sqlite3_column_int64(st, 0);
+        const void *b = sqlite3_column_blob(st, 1);
+        size_t n = (size_t)sqlite3_column_bytes(st, 1);
+        if (first_seen)
+            *first_seen = sqlite3_column_int64(st, 2);
+        if (cert) {
+            struct one o = { NULL };
+            fsq_parse(b, n, take_one, &o);
+            *cert = o.cert;
+        }
+        if (data) {
+            *data = malloc(n ? n : 1);
+            if (!*data)
+                abort();
+            memcpy(*data, b, n);
+            *dlen = n;
+        }
+    }
+    sqlite3_finalize(st);
+    return id;
+}
+
+/* Bring into RING the certificates that issued the certifications of
+ * FACTS, from the store, each once. */
+static void bring_issuers(struct fk_store *s, struct fk_ring *ring, const struct fsq_facts *f)
+{
+    sqlite3_stmt *st = prep(s, "SELECT c.id, c.data FROM key k JOIN cert c ON c.id = k.cert"
+                               " WHERE k.keyid = ? AND k.is_primary = 1");
+    if (!st)
+        return;
+    sqlite3_int64 *seen = calloc(f->n_certifications + 1, sizeof *seen);
+    size_t n_seen = 0;
+    if (!seen)
+        abort();
+    for (size_t n = 0; n < f->n_certifications; n++) {
+        const struct fsq_certification *c = &f->certifications[n];
+        if (c->issuer_len != 8 && c->issuer_len != 20 && c->issuer_len != 32)
+            continue;
+        sqlite3_reset(st);
+        sqlite3_bind_blob(st, 1, c->issuer_len == 8 ? c->issuer : keyid_of(c->issuer, c->issuer_len), 8,
+                          SQLITE_STATIC);
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            sqlite3_int64 id = sqlite3_column_int64(st, 0);
+            bool dup = false;
+            for (size_t k = 0; k < n_seen; k++)
+                dup |= seen[k] == id;
+            if (dup)
+                continue;
+            seen[n_seen++] = id;
+            struct one o = { NULL };
+            fsq_parse(sqlite3_column_blob(st, 1), (size_t)sqlite3_column_bytes(st, 1), take_one, &o);
+            if (o.cert)
+                fk_ring_take(ring, o.cert);
+        }
+    }
+    free(seen);
+    sqlite3_finalize(st);
+}
+
+/* What a uid can be searched by: the address of "Name <address>" or of a
+ * bare address, in lower case; the eid; the name of FN:. */
+static void add_idents(sqlite3_stmt *st, sqlite3_int64 cert, const struct fsq_uid *u)
+{
+    char buf[1024];
+    size_t len = u->len < sizeof buf - 1 ? u->len : sizeof buf - 1;
+    memcpy(buf, u->value, len);
+    buf[len] = 0;
+    int kind = 0;
+    const char *value = NULL;
+    if (!strncmp(buf, "UID:urn:eid:", 12) && buf[12]) {
+        kind = FK_IDENT_EID, value = buf + 12;
+    } else if (!strncmp(buf, "FN:", 3) && buf[3]) {
+        kind = FK_IDENT_FN, value = buf + 3;
+    } else {
+        char *lt = strrchr(buf, '<'), *gt = lt ? strchr(lt, '>') : NULL;
+        if (lt && gt && memchr(lt, '@', (size_t)(gt - lt))) {
+            *gt = 0;
+            value = lt + 1;
+        } else if (strchr(buf, '@') && !strchr(buf, ' ')) {
+            value = buf;
+        }
+        if (value) {
+            kind = FK_IDENT_EMAIL;
+            for (char *p = (char *)value; *p; p++)
+                if (*p >= 'A' && *p <= 'Z')
+                    *p += 'a' - 'A';
+        }
+    }
+    if (!kind)
+        return;
+    sqlite3_reset(st);
+    sqlite3_bind_int(st, 1, kind);
+    sqlite3_bind_text(st, 2, value, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 3, cert);
+    sqlite3_step(st);
+}
+
+/* ----- one certificate ----- */
+
+struct verdict {
+    uint8_t id[32];
+    int keep;
+    uint8_t issuer[32];
+    size_t issuer_len;
+    int64_t created;
+};
+
+/* Judge INCOMING (NULL: the stored copy of FPR alone, again) and store the
+ * result. Takes INCOMING. */
+static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy,
+                               int64_t now, fsq_cert *incoming, const struct fk_fpr *fpr, char *why,
+                               size_t whylen)
+{
+    enum fk_outcome outcome = FK_REFUSED;
+    fsq_cert *stored = NULL;
+    uint8_t *old = NULL;
+    size_t old_len = 0;
+    int64_t first_seen = now;
+    sqlite3_int64 id = load(s, fpr->b, fpr->len, &stored, &old, &old_len, &first_seen);
+
+    fsq_cert *merged = NULL;
+    if (incoming && stored) {
+        merged = fsq_cert_merge(stored, incoming);
+        fsq_cert_free(incoming);
+        fsq_cert_free(stored);
+    } else {
+        merged = incoming ? incoming : stored;
+    }
+    if (!merged) {
+        snprintf(why, whylen, "nothing to judge");
+        free(old);
+        return FK_REFUSED;
+    }
+
+    struct fk_ring ring = { 0 };
+    fk_ring_take(&ring, merged);
+    const struct fsq_facts *f = fsq_cert_facts(merged, policy, now);
+    if (f)
+        bring_issuers(s, &ring, f);
+    fk_rules_apply_to(&ring, rules, policy, now, 0);
+    struct fk_entry *e = &ring.e[0];
+    f = e->facts;
+    if (e->refusal != FK_ACCEPTED) {
+        snprintf(why, whylen, "%s", fk_refusal_name(e->refusal));
+        goto out;
+    }
+
+    /* The verdicts, by certification id: the rebuild renumbers them. */
+    struct verdict *v = calloc(f->n_certifications + 1, sizeof *v);
+    uint8_t *keep = calloc(f->n_certifications + 1, 1);
+    if (!v || !keep)
+        abort();
+    size_t nv = 0;
+    for (size_t n = 0; n < f->n_certifications; n++) {
+        keep[n] = e->keep[n] != FK_DROP;
+        if (!keep[n])
+            continue;
+        const struct fsq_certification *c = &f->certifications[n];
+        memcpy(v[nv].id, c->id, 32);
+        v[nv].keep = e->keep[n];
+        memcpy(v[nv].issuer, c->issuer, c->issuer_len);
+        v[nv].issuer_len = c->issuer_len;
+        v[nv].created = c->created;
+        nv++;
+    }
+    bool pgpid = e->pgpid;
+    fsq_cert *rebuilt = fsq_cert_rebuild(merged, policy, now, e->keep_uid, keep);
+    free(keep);
+    uint8_t *data = NULL;
+    size_t dlen = 0;
+    const struct fsq_facts *rf = rebuilt ? fsq_cert_facts(rebuilt, policy, now) : NULL;
+    if (!rf || fsq_cert_serialize(rebuilt, 0, &data, &dlen)) {
+        snprintf(why, whylen, "cannot be rebuilt");
+        free(v);
+        fsq_cert_free(rebuilt);
+        goto out;
+    }
+
+    outcome = !id ? FK_NEW : (dlen == old_len && !memcmp(data, old, dlen)) ? FK_UNCHANGED : FK_UPDATED;
+
+    /* The certificate. */
+    sqlite3_stmt *st;
+    if (id) {
+        st = prep(s, "UPDATE cert SET version = ?, state = ?, created = ?, expires = ?, pgpid = ?,"
+                     " data = ?, updated = ? WHERE id = ?");
+        sqlite3_bind_int64(st, 8, id);
+    } else {
+        st = prep(s, "INSERT INTO cert (version, state, created, expires, pgpid, data, updated,"
+                     " fpr, first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        sqlite3_bind_blob(st, 8, rf->fpr, (int)rf->fpr_len, SQLITE_STATIC);
+        sqlite3_bind_int64(st, 9, first_seen);
+    }
+    sqlite3_bind_int(st, 1, rf->version);
+    sqlite3_bind_int(st, 2, rf->state);
+    sqlite3_bind_int64(st, 3, rf->created);
+    sqlite3_bind_int64(st, 4, rf->expires);
+    sqlite3_bind_int(st, 5, pgpid);
+    sqlite3_bind_blob(st, 6, data, (int)dlen, SQLITE_STATIC);
+    sqlite3_bind_int64(st, 7, now);
+    sqlite3_step(st);
+    sqlite3_finalize(st);
+    if (!id)
+        id = sqlite3_last_insert_rowid(s->db);
+
+    /* Its keys and idents, anew. */
+    st = prep(s, "DELETE FROM key WHERE cert = ?");
+    sqlite3_bind_int64(st, 1, id);
+    sqlite3_step(st);
+    sqlite3_finalize(st);
+    st = prep(s, "INSERT INTO key (keyid, fpr, is_primary, cert) VALUES (?, ?, ?, ?)");
+    for (size_t k = 0; k <= rf->n_subkeys; k++) {
+        const uint8_t *kf = k ? rf->subkeys[k - 1].fpr : rf->fpr;
+        size_t kl = k ? rf->subkeys[k - 1].fpr_len : rf->fpr_len;
+        sqlite3_reset(st);
+        sqlite3_bind_blob(st, 1, keyid_of(kf, kl), 8, SQLITE_STATIC);
+        sqlite3_bind_blob(st, 2, kf, (int)kl, SQLITE_STATIC);
+        sqlite3_bind_int(st, 3, k == 0);
+        sqlite3_bind_int64(st, 4, id);
+        sqlite3_step(st);
+    }
+    sqlite3_finalize(st);
+    st = prep(s, "DELETE FROM ident WHERE cert = ?");
+    sqlite3_bind_int64(st, 1, id);
+    sqlite3_step(st);
+    sqlite3_finalize(st);
+    st = prep(s, "INSERT INTO ident (kind, value, cert) VALUES (?, ?, ?)");
+    for (size_t u = 0; u < rf->n_uids; u++)
+        if (rf->uids[u].bound && !rf->uids[u].revoked)
+            add_idents(st, id, &rf->uids[u]);
+    sqlite3_finalize(st);
+
+    /* Its certifications, keeping their arrival times. */
+    st = prep(s, "CREATE TEMP TABLE IF NOT EXISTS arrived_before (sig BLOB PRIMARY KEY, arrived INTEGER)");
+    sqlite3_step(st);
+    sqlite3_finalize(st);
+    exec(s, "DELETE FROM arrived_before");
+    st = prep(s, "INSERT INTO arrived_before SELECT sig, arrived FROM certification WHERE target = ?");
+    sqlite3_bind_int64(st, 1, id);
+    sqlite3_step(st);
+    sqlite3_finalize(st);
+    st = prep(s, "DELETE FROM certification WHERE target = ?");
+    sqlite3_bind_int64(st, 1, id);
+    sqlite3_step(st);
+    sqlite3_finalize(st);
+    st = prep(s, "INSERT INTO certification (target, sig, issuer, issuer_keyid, keep, created, arrived)"
+                 " VALUES (?, ?, ?, ?, ?, ?,"
+                 " coalesce((SELECT arrived FROM arrived_before WHERE sig = ?2), ?7))");
+    for (size_t k = 0; k < nv; k++) {
+        sqlite3_reset(st);
+        sqlite3_bind_int64(st, 1, id);
+        sqlite3_bind_blob(st, 2, v[k].id, 32, SQLITE_STATIC);
+        sqlite3_bind_blob(st, 3, v[k].issuer, (int)v[k].issuer_len, SQLITE_STATIC);
+        sqlite3_bind_blob(st, 4, v[k].issuer_len == 8 ? v[k].issuer : keyid_of(v[k].issuer, v[k].issuer_len),
+                          8, SQLITE_STATIC);
+        sqlite3_bind_int(st, 5, v[k].keep);
+        sqlite3_bind_int64(st, 6, v[k].created);
+        sqlite3_bind_int64(st, 7, now);
+        sqlite3_step(st);
+    }
+    sqlite3_finalize(st);
+    free(v);
+    free(data);
+    fsq_cert_free(rebuilt);
+    snprintf(why, whylen, "%s", "");
+out:
+    fk_ring_free(&ring);
+    free(old);
+    return outcome;
+}
+
+/* ----- submission ----- */
+
+struct batch {
+    fsq_cert **certs;
+    size_t n, size;
+    fk_submit_cb cb;
+    void *ctx;
+};
+
+static void collect(void *ctx, fsq_cert *cert, const char *error)
+{
+    struct batch *b = ctx;
+    if (!cert) {
+        if (b->cb)
+            b->cb(b->ctx, NULL, FK_REFUSED, error ? error : "unreadable");
+        return;
+    }
+    if (b->n == b->size) {
+        b->size = b->size ? 2 * b->size : 64;
+        if (!(b->certs = realloc(b->certs, b->size * sizeof *b->certs)))
+            abort();
+    }
+    b->certs[b->n++] = cert;
+}
+
+/* The certificates waiting for the issuer whose key ID is KEYID. */
+static size_t waiting(struct fk_store *s, const uint8_t *keyid, struct fk_fpr *out, size_t max)
+{
+    sqlite3_stmt *st = prep(s, "SELECT DISTINCT c.fpr FROM certification x JOIN cert c ON c.id = x.target"
+                               " WHERE x.issuer_keyid = ? AND x.keep = ?");
+    size_t n = 0;
+    if (!st)
+        return 0;
+    sqlite3_bind_blob(st, 1, keyid, 8, SQLITE_STATIC);
+    sqlite3_bind_int(st, 2, FK_UNVERIFIED);
+    while (n < max && sqlite3_step(st) == SQLITE_ROW) {
+        size_t len = (size_t)sqlite3_column_bytes(st, 0);
+        if (len != 20 && len != 32)
+            continue;
+        out[n].len = (uint8_t)len;
+        memcpy(out[n].b, sqlite3_column_blob(st, 0), len);
+        n++;
+    }
+    sqlite3_finalize(st);
+    return n;
+}
+
+long fk_store_submit(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy,
+                     int64_t now, const uint8_t *data, size_t len, fk_submit_cb cb, void *ctx)
+{
+    struct batch b = { .cb = cb, .ctx = ctx };
+    if (fsq_parse(data, len, collect, &b) < 0) {
+        if (cb)
+            cb(ctx, NULL, FK_REFUSED, "unreadable");
+        return 0;
+    }
+    if (!exec(s, "BEGIN IMMEDIATE")) {
+        for (size_t i = 0; i < b.n; i++)
+            fsq_cert_free(b.certs[i]);
+        free(b.certs);
+        return -1;
+    }
+    long changed = 0;
+    struct fk_fpr *arrived = calloc(b.n + 1, sizeof *arrived);
+    size_t n_arrived = 0;
+    if (!arrived)
+        abort();
+    for (size_t i = 0; i < b.n; i++) {
+        const struct fsq_facts *f = fsq_cert_facts(b.certs[i], policy, now);
+        struct fk_fpr fpr = { 0 };
+        if (f) {
+            fpr.len = (uint8_t)f->fpr_len;
+            memcpy(fpr.b, f->fpr, f->fpr_len);
+        }
+        char why[256] = "";
+        enum fk_outcome o = f ? process(s, rules, policy, now, b.certs[i], &fpr, why, sizeof why)
+                              : (fsq_cert_free(b.certs[i]), FK_REFUSED);
+        if (o == FK_NEW || o == FK_UPDATED) {
+            changed++;
+            arrived[n_arrived++] = fpr;
+        }
+        if (cb)
+            cb(ctx, f ? &fpr : NULL, o, why);
+    }
+    free(b.certs);
+
+    /* Those who waited for one of the arrivals are judged again. */
+    struct fk_fpr wait[256];
+    for (size_t i = 0; i < n_arrived; i++) {
+        size_t nw = waiting(s, keyid_of(arrived[i].b, arrived[i].len), wait, 256);
+        for (size_t k = 0; k < nw; k++) {
+            char why[256];
+            process(s, rules, policy, now, NULL, &wait[k], why, sizeof why);
+        }
+    }
+    free(arrived);
+    bool ok = fk_store_reach(s, rules, now) && exec(s, "COMMIT");
+    if (!ok) {
+        exec(s, "ROLLBACK");
+        return -1;
+    }
+    return changed;
+}
+
+/* ----- § 5.1 ----- */
+
+static size_t find_row(const sqlite3_int64 *ids, size_t n, sqlite3_int64 id)
+{
+    size_t lo = 0, hi = n;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (ids[mid] < id)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo < n && ids[lo] == id ? lo : FK_NONE;
+}
+
+bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t now)
+{
+    size_t n = 0, size = 1024;
+    sqlite3_int64 *ids = malloc(size * sizeof *ids);
+    struct fk_node *nodes = malloc(size * sizeof *nodes);
+    if (!ids || !nodes)
+        abort();
+    sqlite3_stmt *st = prep(s, "SELECT id, fpr, state, expires FROM cert ORDER BY id");
+    if (!st)
+        return false;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        if (n == size) {
+            size *= 2;
+            if (!(ids = realloc(ids, size * sizeof *ids)) || !(nodes = realloc(nodes, size * sizeof *nodes)))
+                abort();
+        }
+        ids[n] = sqlite3_column_int64(st, 0);
+        struct fk_node *nd = &nodes[n];
+        memset(nd, 0, sizeof *nd);
+        nd->accepted = true;
+        nd->state = sqlite3_column_int(st, 2);
+        nd->expires = sqlite3_column_int64(st, 3);
+        if (nd->state == FSQ_LIVE && nd->expires > 0 && nd->expires <= now)
+            nd->state = FSQ_EXPIRED; /* time passed since it was judged */
+        nd->root = fk_is_root(rules, sqlite3_column_blob(st, 1), (size_t)sqlite3_column_bytes(st, 1));
+        n++;
+    }
+    sqlite3_finalize(st);
+
+    size_t n_edges = 0, esize = 4096;
+    struct fk_edge *edges = malloc(esize * sizeof *edges);
+    if (!edges)
+        abort();
+    st = prep(s, "SELECT k.cert, x.target, x.created FROM certification x"
+                 " JOIN key k ON k.keyid = x.issuer_keyid AND k.is_primary = 1"
+                 " WHERE x.keep = ? AND (length(x.issuer) = 8 OR k.fpr = x.issuer)");
+    sqlite3_bind_int(st, 1, FK_COUNTED);
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        size_t src = find_row(ids, n, sqlite3_column_int64(st, 0));
+        size_t dst = find_row(ids, n, sqlite3_column_int64(st, 1));
+        if (src == FK_NONE || dst == FK_NONE || src == dst)
+            continue;
+        if (n_edges == esize) {
+            esize *= 2;
+            if (!(edges = realloc(edges, esize * sizeof *edges)))
+                abort();
+        }
+        edges[n_edges++] = (struct fk_edge){ src, dst, sqlite3_column_int64(st, 2) };
+    }
+    sqlite3_finalize(st);
+
+    fk_walk(nodes, n, edges, n_edges, rules);
+
+    st = prep(s, "UPDATE cert SET depth = ?1,"
+                 " unreachable_since = CASE WHEN ?1 >= 0 THEN NULL"
+                 " ELSE coalesce(unreachable_since, ?2) END WHERE id = ?3");
+    for (size_t i = 0; i < n; i++) {
+        sqlite3_reset(st);
+        sqlite3_bind_int(st, 1, nodes[i].depth);
+        sqlite3_bind_int64(st, 2, now);
+        sqlite3_bind_int64(st, 3, ids[i]);
+        sqlite3_step(st);
+    }
+    sqlite3_finalize(st);
+    free(edges);
+    free(nodes);
+    free(ids);
+    return true;
+}
+
+/* ----- reading ----- */
+
+bool fk_store_status(struct fk_store *s, const struct fk_fpr *fpr, struct fk_status *out)
+{
+    memset(out, 0, sizeof *out);
+    out->depth = -1;
+    sqlite3_stmt *st = prep(s, "SELECT state, depth, first_seen, coalesce(unreachable_since, 0), expires"
+                               " FROM cert WHERE fpr = ?");
+    if (!st)
+        return false;
+    sqlite3_bind_blob(st, 1, fpr->b, fpr->len, SQLITE_STATIC);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        out->found = true;
+        out->state = sqlite3_column_int(st, 0);
+        out->depth = sqlite3_column_int(st, 1);
+        out->first_seen = sqlite3_column_int64(st, 2);
+        out->unreachable_since = sqlite3_column_int64(st, 3);
+    }
+    sqlite3_finalize(st);
+    return true;
+}
+
+bool fk_store_get(struct fk_store *s, const uint8_t *id, size_t len, uint8_t **out, size_t *outlen)
+{
+    sqlite3_stmt *st = prep(s, len == 8 ? "SELECT c.data FROM key k JOIN cert c ON c.id = k.cert WHERE k.keyid = ?"
+                                        : "SELECT c.data FROM key k JOIN cert c ON c.id = k.cert WHERE k.fpr = ?");
+    bool found = false;
+    if (!st)
+        return false;
+    sqlite3_bind_blob(st, 1, id, (int)len, SQLITE_STATIC);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        size_t n = (size_t)sqlite3_column_bytes(st, 0);
+        *out = malloc(n ? n : 1);
+        if (!*out)
+            abort();
+        memcpy(*out, sqlite3_column_blob(st, 0), n);
+        *outlen = n;
+        found = true;
+    }
+    sqlite3_finalize(st);
+    return found;
+}
+
+size_t fk_store_search(struct fk_store *s, enum fk_ident kind, const char *text, struct fk_fpr *out, size_t max)
+{
+    sqlite3_stmt *st = prep(s, "SELECT DISTINCT c.fpr FROM ident i JOIN cert c ON c.id = i.cert"
+                               " WHERE i.kind = ? AND i.value = ?");
+    size_t n = 0;
+    if (!st)
+        return 0;
+    char low[1024];
+    snprintf(low, sizeof low, "%s", text);
+    if (kind == FK_IDENT_EMAIL)
+        for (char *p = low; *p; p++)
+            if (*p >= 'A' && *p <= 'Z')
+                *p += 'a' - 'A';
+    sqlite3_bind_int(st, 1, kind);
+    sqlite3_bind_text(st, 2, low, -1, SQLITE_STATIC);
+    while (n < max && sqlite3_step(st) == SQLITE_ROW) {
+        size_t len = (size_t)sqlite3_column_bytes(st, 0);
+        if (len != 20 && len != 32)
+            continue;
+        out[n].len = (uint8_t)len;
+        memcpy(out[n].b, sqlite3_column_blob(st, 0), len);
+        n++;
+    }
+    sqlite3_finalize(st);
+    return n;
+}

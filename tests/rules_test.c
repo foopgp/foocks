@@ -7,87 +7,15 @@
  *
  * SPDX-License-Identifier: GPL-2.0-only
  */
-#include "foocks.h"
+#include "testlib.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
-#define MAX 128
-
-struct expect {
-    char label[32];
-    struct fk_fpr fpr;
-    char answer[2][16]; /* pgpid_only false, true */
-    bool late;
-};
-
-static struct expect ex[MAX];
+static struct tl_expect ex[TL_MAX];
 static size_t nex;
-
-static uint8_t *slurp(const char *dir, const char *name, size_t *len)
-{
-    char path[4096];
-    snprintf(path, sizeof path, "%s/%s", dir, name);
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        perror(path);
-        exit(2);
-    }
-    uint8_t *buf = NULL;
-    size_t size = 0, n;
-    *len = 0;
-    do {
-        if (*len == size && !(buf = realloc(buf, size = size ? 2 * size : 65536)))
-            abort();
-        n = fread(buf + *len, 1, size - *len, f);
-        *len += n;
-    } while (n > 0);
-    fclose(f);
-    return buf;
-}
-
-static void read_expected(const char *dir)
-{
-    size_t len;
-    char *text = (char *)slurp(dir, "expected.tsv", &len);
-    text = realloc(text, len + 1);
-    text[len] = 0;
-    for (char *line = strtok(text, "\n"); line; line = strtok(NULL, "\n")) {
-        if (*line == '#' || nex == MAX)
-            continue;
-        char *f[6] = { 0 };
-        char *p = line;
-        for (int k = 0; k < 6 && p; k++) {
-            f[k] = p;
-            p = strchr(p, '\t');
-            if (p)
-                *p++ = 0;
-        }
-        if (!f[5] || !fk_fpr_parse(f[1], &ex[nex].fpr))
-            continue;
-        snprintf(ex[nex].label, sizeof ex[nex].label, "%s", f[0]);
-        snprintf(ex[nex].answer[0], sizeof ex[nex].answer[0], "%s", f[3]);
-        snprintf(ex[nex].answer[1], sizeof ex[nex].answer[1], "%s", f[4]);
-        ex[nex].late = !strncmp(f[5], "late.pgp", 8);
-        nex++;
-    }
-    free(text);
-}
-
-static size_t read_blocklist(const char *dir, struct fk_fpr *out, size_t max)
-{
-    size_t len, n = 0;
-    char *text = (char *)slurp(dir, "blocklist.txt", &len);
-    text = realloc(text, len + 1);
-    text[len] = 0;
-    for (char *line = strtok(text, "\n"); line && n < max; line = strtok(NULL, "\n"))
-        if (*line != '#' && fk_fpr_parse(line, &out[n]))
-            n++;
-    free(text);
-    return n;
-}
 
 static void answer(const struct fk_entry *e, char *out, size_t max)
 {
@@ -103,7 +31,7 @@ static void answer(const struct fk_entry *e, char *out, size_t max)
         snprintf(out, max, "unreachable");
 }
 
-static const struct expect *by_label(const char *label)
+static const struct tl_expect *by_label(const char *label)
 {
     for (size_t i = 0; i < nex; i++)
         if (!strcmp(ex[i].label, label))
@@ -114,7 +42,7 @@ static const struct expect *by_label(const char *label)
 /* The fate of the certifications of LABEL, as one would read them. */
 static bool has_keep(const struct fk_ring *ring, const char *label, enum fk_keep want)
 {
-    const struct expect *x = by_label(label);
+    const struct tl_expect *x = by_label(label);
     size_t i = x ? fk_ring_find_fpr(ring, &x->fpr) : FK_NONE;
     if (i == FK_NONE)
         return false;
@@ -131,17 +59,14 @@ int main(int argc, char **argv)
         return 2;
     }
     const char *dir = argv[1];
-    read_expected(dir);
+    nex = tl_read_expected(dir, ex, TL_MAX);
     struct fk_fpr roots[2], blocked[16];
-    size_t nroots = 0;
-    for (size_t i = 0; i < nex; i++)
-        if (!strcmp(ex[i].label, "R1") || !strcmp(ex[i].label, "R2"))
-            roots[nroots++] = ex[i].fpr;
-    size_t nblocked = read_blocklist(dir, blocked, 16);
+    size_t nroots = tl_roots(ex, nex, roots, 2);
+    size_t nblocked = tl_read_blocklist(dir, blocked, 16);
 
     size_t klen, llen;
-    uint8_t *kdata = slurp(dir, "keyring.pgp", &klen);
-    uint8_t *ldata = slurp(dir, "late.pgp", &llen);
+    uint8_t *kdata = tl_slurp(dir, "keyring.pgp", &klen);
+    uint8_t *ldata = tl_slurp(dir, "late.pgp", &llen);
     int64_t now = time(NULL);
     fsq_policy *policy = fsq_policy_new(0);
     int bad = 0, checked = 0;
@@ -166,9 +91,7 @@ int main(int argc, char **argv)
             for (size_t x = 0; x < nex; x++) {
                 if (ex[x].late && !late)
                     continue;
-                const char *want = ex[x].answer[only];
-                if (late && !strcmp(ex[x].label, "UNK"))
-                    want = "2";
+                const char *want = tl_want(&ex[x], only, late);
                 size_t i = fk_ring_find_fpr(&ring, &ex[x].fpr);
                 char got[16] = "absent";
                 if (i != FK_NONE)

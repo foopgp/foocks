@@ -96,19 +96,13 @@ bool fk_uid_is_clean(const uint8_t *s, size_t len)
 
 /* ----- the ring ----- */
 
-static void add(void *ctx, fsq_cert *cert, const char *error)
+void fk_ring_take(struct fk_ring *r, fsq_cert *cert)
 {
-    struct fk_ring *r = ctx;
-    (void)error;
-    if (!cert)
-        return;
     if (r->n == r->size) {
         size_t size = r->size ? 2 * r->size : 64;
         struct fk_entry *e = realloc(r->e, size * sizeof *e);
-        if (!e) {
-            fsq_cert_free(cert);
-            return;
-        }
+        if (!e)
+            abort();
         r->e = e;
         r->size = size;
     }
@@ -116,6 +110,13 @@ static void add(void *ctx, fsq_cert *cert, const char *error)
     r->e[r->n].cert = cert;
     r->e[r->n].depth = -1;
     r->n++;
+}
+
+static void add(void *ctx, fsq_cert *cert, const char *error)
+{
+    (void)error;
+    if (cert)
+        fk_ring_take(ctx, cert);
 }
 
 long fk_ring_add(struct fk_ring *ring, const uint8_t *data, size_t len)
@@ -347,6 +348,12 @@ static void judge_certifications(struct fk_ring *ring, size_t i, const fsq_polic
 void fk_rules_apply(struct fk_ring *ring, const struct fk_rules *rules,
                     const fsq_policy *policy, int64_t now)
 {
+    fk_rules_apply_to(ring, rules, policy, now, FK_NONE);
+}
+
+void fk_rules_apply_to(struct fk_ring *ring, const struct fk_rules *rules,
+                       const fsq_policy *policy, int64_t now, size_t only)
+{
     for (size_t i = 0; i < ring->n; i++) {
         struct fk_entry *e = &ring->e[i];
         entry_clear(e);
@@ -362,6 +369,6 @@ void fk_rules_apply(struct fk_ring *ring, const struct fk_rules *rules,
             e->refusal = FK_INVALID; /* the library could not read it */
     }
     for (size_t i = 0; i < ring->n; i++)
-        if (ring->e[i].refusal == FK_ACCEPTED)
+        if (ring->e[i].refusal == FK_ACCEPTED && (only == FK_NONE || only == i))
             judge_certifications(ring, i, policy, now, rules);
 }

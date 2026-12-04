@@ -92,6 +92,10 @@ void fk_conf_print(const struct fk_conf *c, const char *const *keys, size_t n_ke
 void fk_conf_json(const struct fk_conf *c, const char *const *keys, size_t n_keys, bool describe,
                   FILE *out);
 
+/* The fingerprints of every blocklist file (§ 3.4), lines that are not
+ * fingerprints (comments, Evil32's notes) skipped. Free OUT->v. */
+bool fk_conf_blocklist(const struct fk_conf *c, struct fk_fprlist *out, char *err, size_t errlen);
+
 /* The rules of § 3 and § 5 as the configuration sets them. The lists point
  * into C; the block list is left to the caller (files to read). */
 void fk_conf_rules(const struct fk_conf *c, struct fk_rules *r);

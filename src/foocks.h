@@ -92,6 +92,8 @@ struct fk_keyid_ref {
 /* Add every certificate of DATA; the ring owns them. Returns how many, or
  * -1 if DATA cannot be read. */
 long fk_ring_add(struct fk_ring *ring, const uint8_t *data, size_t len);
+/* Add CERT; the ring owns it. */
+void fk_ring_take(struct fk_ring *ring, fsq_cert *cert);
 void fk_ring_free(struct fk_ring *ring);
 
 /* The entry whose primary key is ISSUER (fingerprint, or key ID), or FK_NONE. */
@@ -102,6 +104,11 @@ size_t fk_ring_find_fpr(const struct fk_ring *ring, const struct fk_fpr *fpr);
  * of every certificate in the ring, under RULES and POLICY at NOW. */
 void fk_rules_apply(struct fk_ring *ring, const struct fk_rules *rules,
                     const fsq_policy *policy, int64_t now);
+
+/* The same, but the certifications of entry ONLY alone are judged (the
+ * others are there as issuers); FK_NONE: all of them. */
+void fk_rules_apply_to(struct fk_ring *ring, const struct fk_rules *rules,
+                       const fsq_policy *policy, int64_t now, size_t only);
 
 /* § 5.1 on a plain graph: a node per certificate, an edge per
  * certification that counts. Sets every node's depth (-1: unreachable). */

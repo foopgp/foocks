@@ -704,3 +704,28 @@ void fk_conf_rules(const struct fk_conf *c, struct fk_rules *r)
     r->roots = c->root.v;
     r->n_roots = c->root.n;
 }
+
+bool fk_conf_blocklist(const struct fk_conf *c, struct fk_fprlist *out, char *err, size_t errlen)
+{
+    out->v = NULL;
+    out->n = 0;
+    for (size_t i = 0; i < c->blocklist.n; i++) {
+        FILE *f = fopen(c->blocklist.v[i], "r");
+        if (!f) {
+            snprintf(err, errlen, "%s: %s", c->blocklist.v[i], strerror(errno));
+            free(out->v);
+            out->v = NULL;
+            out->n = 0;
+            return false;
+        }
+        char line[256];
+        while (fgets(line, sizeof line, f)) {
+            char *s = trim(line);
+            struct fk_fpr fpr;
+            if (*s && *s != '#' && fk_fpr_parse(s, &fpr))
+                fprlist_add(out, &fpr);
+        }
+        fclose(f);
+    }
+    return true;
+}

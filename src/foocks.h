@@ -103,7 +103,27 @@ size_t fk_ring_find_fpr(const struct fk_ring *ring, const struct fk_fpr *fpr);
 void fk_rules_apply(struct fk_ring *ring, const struct fk_rules *rules,
                     const fsq_policy *policy, int64_t now);
 
-/* § 5.1: depth of every certificate from the roots. Needs fk_rules_apply(). */
+/* § 5.1 on a plain graph: a node per certificate, an edge per
+ * certification that counts. Sets every node's depth (-1: unreachable). */
+struct fk_node {
+    int state;       /* enum fsq_state */
+    int64_t expires; /* 0: does not expire */
+    bool accepted;
+    bool root;
+    int depth;
+};
+
+struct fk_edge {
+    size_t src, dst; /* issuer, certified: indexes of nodes */
+    int64_t created;
+};
+
+void fk_walk(struct fk_node *nodes, size_t n, const struct fk_edge *edges, size_t n_edges,
+             const struct fk_rules *rules);
+
+bool fk_is_root(const struct fk_rules *rules, const uint8_t *fpr, size_t len);
+
+/* § 5.1: depth of every certificate of the ring. Needs fk_rules_apply(). */
 void fk_reach(struct fk_ring *ring, const struct fk_rules *rules);
 
 /* A uid foocks keeps: valid UTF-8, no control character (§ 3.1). */

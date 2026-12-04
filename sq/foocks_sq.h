@@ -67,6 +67,13 @@ struct fsq_certification {
     int64_t created;
     int hash_algo; /* RFC 9580 § 9.5 */
     int pk_algo;   /* RFC 9580 § 9.1 */
+    uint8_t id[32]; /* SHA-256 of the signature: the same certification,
+                       whatever copy it arrives in */
+};
+
+struct fsq_subkey {
+    uint8_t fpr[32];
+    size_t fpr_len;
 };
 
 struct fsq_facts {
@@ -80,6 +87,8 @@ struct fsq_facts {
     const struct fsq_uid *uids;
     size_t n_certifications;
     const struct fsq_certification *certifications;
+    size_t n_subkeys;
+    const struct fsq_subkey *subkeys;
 };
 
 /* What CERT holds, judged under POLICY at NOW. Owned by CERT: valid until

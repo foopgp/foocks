@@ -39,6 +39,13 @@ pub struct FsqCertification {
     created: i64,
     hash_algo: c_int,
     pk_algo: c_int,
+    id: [u8; 32],
+}
+
+#[repr(C)]
+pub struct FsqSubkey {
+    fpr: [u8; 32],
+    fpr_len: usize,
 }
 
 #[repr(C)]
@@ -53,12 +60,15 @@ pub struct FsqFacts {
     uids: *const FsqUid,
     n_certifications: usize,
     certifications: *const FsqCertification,
+    n_subkeys: usize,
+    subkeys: *const FsqSubkey,
 }
 
 struct Facts {
     head: FsqFacts,
     _uids: Vec<FsqUid>,
     _certifications: Vec<FsqCertification>,
+    _subkeys: Vec<FsqSubkey>,
 }
 
 pub struct FsqCert {
@@ -92,6 +102,21 @@ fn time(t: i64) -> SystemTime {
 
 fn secs(t: SystemTime) -> i64 {
     t.duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// SHA-256 of a signature as serialized: its identity across copies.
+fn sig_id(s: &Signature) -> [u8; 32] {
+    let mut id = [0u8; 32];
+    let bytes = openpgp::serialize::MarshalInto::to_vec(s).unwrap_or_default();
+    if let Ok(b) = HashAlgorithm::SHA256.context() {
+        let mut ctx = b.for_digest();
+        ctx.update(&bytes);
+        if let Ok(d) = ctx.into_digest() {
+            let n = d.len().min(32);
+            id[..n].copy_from_slice(&d[..n]);
+        }
+    }
+    id
 }
 
 /// The third-party signatures on the uids, in the order of the facts:
@@ -237,7 +262,20 @@ pub unsafe extern "C" fn fsq_cert_facts(cert: *mut FsqCert, policy: *const FsqPo
                     created: s.signature_creation_time().map(secs).unwrap_or(0),
                     hash_algo: u8::from(s.hash_algo()) as c_int,
                     pk_algo: u8::from(s.pk_algo()) as c_int,
+                    id: sig_id(s),
                 }
+            })
+            .collect();
+
+        let subkeys: Vec<FsqSubkey> = c
+            .keys()
+            .subkeys()
+            .map(|k| {
+                let f = k.key().fingerprint();
+                let mut fpr = [0u8; 32];
+                let n = f.as_bytes().len().min(32);
+                fpr[..n].copy_from_slice(&f.as_bytes()[..n]);
+                FsqSubkey { fpr, fpr_len: n }
             })
             .collect();
 
@@ -257,8 +295,10 @@ pub unsafe extern "C" fn fsq_cert_facts(cert: *mut FsqCert, policy: *const FsqPo
             uids: uids.as_ptr(),
             n_certifications: certifications.len(),
             certifications: certifications.as_ptr(),
+            n_subkeys: subkeys.len(),
+            subkeys: subkeys.as_ptr(),
         };
-        let f = Box::new(Facts { head, _uids: uids, _certifications: certifications });
+        let f = Box::new(Facts { head, _uids: uids, _certifications: certifications, _subkeys: subkeys });
         let ptr: *const FsqFacts = &f.head;
         fc.facts = Some(f);
         ptr

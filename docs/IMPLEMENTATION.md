@@ -57,17 +57,24 @@ the stored copy, judged with its issuers brought from the store, rebuilt
 and written with every certification's verdict, issuer and arrival time;
 an arrival has the certifications that waited for it judged again;
 reachability is recomputed from the stored verdicts. `src/backend.c`: the certificates in the index, in a pgp.cert.d or in a
-GnuPG keybox, shared with sq and gpg (SPEC § 7.1). `foocks conf`,
-`import`, `get`, `sync`. Tests: `ctest` (rules, store, configuration, the C
+GnuPG keybox, shared with sq and gpg (SPEC § 7.1). Cleaning runs (§ 3.3,
+§ 5.2): grace periods, retentions, revoked certificates kept stripped,
+everything judged again when the rules change. `foocks conf`, `import`,
+`get`, `sync`, `clean`. Tests: `ctest` (rules, store, configuration, the C
 interface, the backends with gpg and sq), on the test keyring.
 
 On keys.foopgp.org's 131 certificates, the store and the rules in memory
 give the same answers (126 accepted, 628 certifications counted, the same
 depths); importing takes 2.3 s, importing again changes nothing.
 
-Not yet: the grace periods and retentions (cleaning, § 5.2), the
-stripping of revoked certificates, the journal (§ 10), `foocksd` (HKP),
-the mail, the holder's deletion, propagation; an issuer found by a subkey.
+Not yet: the journal (§ 10), `foocksd` (HKP), the mail, the holder's
+deletion, propagation; an issuer found by a subkey.
+
+A cleaning run judges a certificate again only when needed: all of them
+when the rules that decide what is kept change (their hash is in the
+index), otherwise those holding a certification whose issuer has not come
+within the grace period. The rest is reachability (milliseconds) and the
+deletions.
 
 ## Performance
 

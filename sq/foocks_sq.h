@@ -82,7 +82,8 @@ struct fsq_facts {
     size_t fpr_len;
     int state; /* enum fsq_state */
     int64_t created;
-    int64_t expires; /* 0: does not expire */
+    int64_t expires;    /* 0: does not expire */
+    int64_t revoked_at; /* FSQ_REVOKED: when (the latest revocation), else 0 */
     size_t n_uids;
     const struct fsq_uid *uids;
     size_t n_certifications;
@@ -118,11 +119,14 @@ int fsq_certification_verify(fsq_cert *target, size_t n, fsq_cert *issuer,
 
 /* A new certificate holding: the primary key with its latest valid
  * self-signature and its revocations; the valid subkeys and user
- * attributes, likewise; the uids where KEEP_UID[i] is non-zero, likewise;
- * the certifications where KEEP_CERTIFICATION[n] is non-zero (indexes of
- * the facts). NULL if CERT has no valid self-signature. */
+ * attributes, likewise, unless FLAGS has FSQ_REBUILD_STRIP (a revoked
+ * certificate kept stripped, SPEC § 5.2); the uids where KEEP_UID[i] is
+ * non-zero, likewise; the certifications where KEEP_CERTIFICATION[n] is
+ * non-zero (indexes of the facts). NULL if CERT has no valid
+ * self-signature. */
+#define FSQ_REBUILD_STRIP 1
 fsq_cert *fsq_cert_rebuild(fsq_cert *cert, const fsq_policy *policy, int64_t now,
-               const uint8_t *keep_uid, const uint8_t *keep_certification);
+                           const uint8_t *keep_uid, const uint8_t *keep_certification, int flags);
 
 /* Union of two copies of the same certificate; NULL if the fingerprints
  * differ. */

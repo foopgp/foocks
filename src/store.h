@@ -29,6 +29,7 @@ enum fk_outcome {
     FK_REFUSED,
     FK_REMOVED, /* by another program, from the backend (fk_store_sync) */
     FK_FAILED,  /* accepted, but the backend cannot hold it: a server error */
+    FK_DELETED, /* by the rules, at a cleaning run (fk_store_clean) */
 };
 
 const char *fk_outcome_name(enum fk_outcome o);
@@ -50,6 +51,15 @@ long fk_store_submit(struct fk_store *s, const struct fk_rules *rules, const fsq
  * index instead. Returns how many certificates changed, or -1. */
 long fk_store_sync(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy,
                    int64_t now, fk_submit_cb cb, void *ctx);
+
+/* A cleaning run (§ 3.3, § 5.2): if the rules that decide what is kept
+ * changed, every certificate is judged again; certifications whose issuer
+ * has not come within the grace period are dropped; then go the
+ * certificates unreachable (or refused under new rules) past the grace
+ * period, the revoked past revoked_retention, the expired past
+ * expired_retention. Returns how many were deleted, or -1. */
+long fk_store_clean(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy, int64_t now,
+                    fk_submit_cb cb, void *ctx);
 
 /* § 5.1 over the whole store, from the stored verdicts. */
 bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t now);

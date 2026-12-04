@@ -60,6 +60,10 @@ target_link_libraries(rules_test testlib)
 add_executable(store_test tests/store_test.c)
 target_link_libraries(store_test testlib)
 add_test(NAME store COMMAND store_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
+
+add_executable(clean_test tests/clean_test.c)
+target_link_libraries(clean_test testlib)
+add_test(NAME clean COMMAND clean_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
 foreach(kind keybox certd)
   add_test(NAME backend_${kind}
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/backend_test.sh $<TARGET_FILE:foocks>

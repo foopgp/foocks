@@ -37,6 +37,10 @@ struct fk_rules {
     size_t n_roots;
     const struct fk_fpr *blocked;  /* § 3.4 */
     size_t n_blocked;
+    /* cleaning (§ 3.3, § 5.2), in seconds */
+    int64_t grace_period;          /* default 2 months */
+    int64_t revoked_retention;     /* default 1 year */
+    int64_t expired_retention;     /* default 2 years */
 };
 
 void fk_rules_default(struct fk_rules *r);

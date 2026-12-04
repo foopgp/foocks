@@ -713,6 +713,9 @@ void fk_conf_rules(const struct fk_conf *c, struct fk_rules *r)
     r->max_certs_per_uid = c->max_certs_per_uid;
     r->roots = c->root.v;
     r->n_roots = c->root.n;
+    r->grace_period = c->grace_period;
+    r->revoked_retention = c->revoked_retention;
+    r->expired_retention = c->expired_retention;
 }
 
 bool fk_conf_blocklist(const struct fk_conf *c, struct fk_fprlist *out, char *err, size_t errlen)

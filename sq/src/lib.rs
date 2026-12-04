@@ -56,6 +56,7 @@ pub struct FsqFacts {
     state: c_int,
     created: i64,
     expires: i64,
+    revoked_at: i64,
     n_uids: usize,
     uids: *const FsqUid,
     n_certifications: usize,
@@ -253,6 +254,12 @@ pub unsafe extern "C" fn fsq_cert_facts(cert: *mut FsqCert, policy: *const FsqPo
         let t = time(now);
         let pk = c.primary_key().key();
         let vc = c.with_policy(p, t);
+        let revoked_at = match c.revocation_status(p, t) {
+            RevocationStatus::Revoked(sigs) => {
+                sigs.iter().filter_map(|s| s.signature_creation_time()).map(secs).max().unwrap_or(0)
+            }
+            _ => 0,
+        };
         let state = if matches!(c.revocation_status(p, t), RevocationStatus::Revoked(_)) {
             REVOKED
         } else if vc.is_err() {
@@ -335,6 +342,7 @@ pub unsafe extern "C" fn fsq_cert_facts(cert: *mut FsqCert, policy: *const FsqPo
             state,
             created: secs(pk.creation_time()),
             expires,
+            revoked_at,
             n_uids: uids.len(),
             uids: uids.as_ptr(),
             n_certifications: certifications.len(),
@@ -415,6 +423,7 @@ pub unsafe extern "C" fn fsq_cert_rebuild(
     now: i64,
     keep_uid: *const u8,
     keep_certification: *const u8,
+    flags: c_int,
 ) -> *mut FsqCert {
     if cert.is_null() || policy.is_null() || keep_uid.is_null() || keep_certification.is_null() {
         return std::ptr::null_mut();
@@ -447,13 +456,14 @@ pub unsafe extern "C" fn fsq_cert_rebuild(
                 }
             }
         }
-        for ua in c.user_attributes() {
+        let strip = flags & 1 != 0; /* FSQ_REBUILD_STRIP */
+        for ua in c.user_attributes().filter(|_| !strip) {
             let Ok(vua) = ua.clone().with_policy(p, t) else { continue };
             packets.push(ua.user_attribute().clone().into());
             packets.push(vua.binding_signature().clone().into());
             packets.extend(ua.self_revocations().map(|s| s.clone().into()));
         }
-        for ka in c.keys().subkeys() {
+        for ka in c.keys().subkeys().filter(|_| !strip) {
             let Ok(vka) = ka.clone().with_policy(p, t) else { continue };
             packets.push(ka.key().clone().into());
             packets.push(vka.binding_signature().clone().into());

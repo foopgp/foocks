@@ -48,7 +48,9 @@ static const char schema[] =
     "  depth INTEGER NOT NULL DEFAULT -1,"
     "  unreachable_since INTEGER,"
     "  tag BLOB," /* the backend's tag of the copy written there */
-    "  received BLOB);" /* SHA-256 of the last copy received, as received */
+    "  received BLOB," /* SHA-256 of the last copy received, as received */
+    "  revoked_at INTEGER NOT NULL DEFAULT 0,"
+    "  refusal INTEGER NOT NULL DEFAULT 0);" /* enum fk_refusal, when the rules changed */
     /* Every key of a certificate, primary and subkeys, by key ID. */
     "CREATE TABLE IF NOT EXISTS key ("
     "  keyid BLOB NOT NULL,"
@@ -88,6 +90,7 @@ const char *fk_outcome_name(enum fk_outcome o)
     case FK_REFUSED: return "refused";
     case FK_REMOVED: return "removed";
     case FK_FAILED: return "failed";
+    case FK_DELETED: return "deleted";
     }
     return "?";
 }
@@ -302,6 +305,15 @@ struct verdict {
     int64_t created;
 };
 
+static void st_mark_refusal(struct fk_store *s, sqlite3_int64 id, int refusal)
+{
+    sqlite3_stmt *st = prep(s, "UPDATE cert SET refusal = ? WHERE id = ?");
+    sqlite3_bind_int(st, 1, refusal);
+    sqlite3_bind_int64(st, 2, id);
+    sqlite3_step(st);
+    sqlite3_finalize(st);
+}
+
 /* Judge INCOMING (NULL: the stored copy of FPR alone, again) and store the
  * result. Takes INCOMING. */
 static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy,
@@ -385,12 +397,33 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
     fk_rules_apply_to(&ring, rules, policy, now, 0);
     struct fk_entry *e = &ring.e[0];
     f = e->facts;
-    if (e->refusal != FK_ACCEPTED) {
-        snprintf(why, whylen, "%s", fk_refusal_name(e->refusal));
-        if (!id && external)
-            fk_backend_del(s->be, fpr); /* refused: not left where others read */
-        goto out;
+    int refusal = e->refusal;
+    if (refusal != FK_ACCEPTED) {
+        snprintf(why, whylen, "%s", fk_refusal_name(refusal));
+        if (!id) {
+            if (external)
+                fk_backend_del(s->be, fpr); /* refused: not left where others read */
+            goto out;
+        }
+        /* Stored, and refused now (the rules changed, or it lost what made
+         * it acceptable): marked, unreachable, deleted at the end of the
+         * grace period (§ 3.2, § 5.2). Stored as it now is when it can be
+         * rebuilt (a revoked eid uid must not be forgotten). */
+        st_mark_refusal(s, id, refusal);
+        if (refusal != FK_FORMAT)
+            goto out;
     }
+
+    /* A revoked certificate is kept stripped: primary key, revocation,
+     * eid uid (§ 5.2). */
+    int strip = f->state == FSQ_REVOKED;
+    if (strip)
+        for (size_t u = 0; u < f->n_uids; u++)
+            e->keep_uid[u] = e->keep_uid[u] && !f->uids[u].revoked && f->uids[u].len > 12
+                             && !memcmp(f->uids[u].value, "UID:urn:eid:", 12);
+
+    /* Arrival times, for the grace period of unverified certifications. */
+    sqlite3_stmt *arr = id ? prep(s, "SELECT arrived FROM certification WHERE target = ? AND sig = ?") : NULL;
 
     /* The verdicts, by certification id: the rebuild renumbers them. */
     struct verdict *v = calloc(f->n_certifications + 1, sizeof *v);
@@ -399,10 +432,18 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
         abort();
     size_t nv = 0;
     for (size_t n = 0; n < f->n_certifications; n++) {
-        keep[n] = e->keep[n] != FK_DROP;
+        const struct fsq_certification *c = &f->certifications[n];
+        keep[n] = e->keep[n] != FK_DROP && !strip;
+        if (keep[n] && e->keep[n] == FK_UNVERIFIED && arr) {
+            /* Its issuer did not come within the grace period: dropped. */
+            sqlite3_reset(arr);
+            sqlite3_bind_int64(arr, 1, id);
+            sqlite3_bind_blob(arr, 2, c->id, 32, SQLITE_STATIC);
+            if (sqlite3_step(arr) == SQLITE_ROW && sqlite3_column_int64(arr, 0) + rules->grace_period <= now)
+                keep[n] = 0;
+        }
         if (!keep[n])
             continue;
-        const struct fsq_certification *c = &f->certifications[n];
         memcpy(v[nv].id, c->id, 32);
         v[nv].keep = e->keep[n];
         memcpy(v[nv].issuer, c->issuer, c->issuer_len);
@@ -410,8 +451,9 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
         v[nv].created = c->created;
         nv++;
     }
+    sqlite3_finalize(arr);
     bool pgpid = e->pgpid;
-    fsq_cert *rebuilt = fsq_cert_rebuild(merged, policy, now, e->keep_uid, keep);
+    fsq_cert *rebuilt = fsq_cert_rebuild(merged, policy, now, e->keep_uid, keep, strip);
     free(keep);
     uint8_t *data = NULL;
     size_t dlen = 0;
@@ -430,14 +472,16 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
     sqlite3_stmt *st;
     if (id) {
         st = prep(s, "UPDATE cert SET version = ?, state = ?, created = ?, expires = ?, pgpid = ?,"
-                     " data = ?, updated = ? WHERE id = ?");
-        sqlite3_bind_int64(st, 8, id);
+                     " data = ?, updated = ?, revoked_at = ?, refusal = ? WHERE id = ?");
+        sqlite3_bind_int64(st, 10, id);
     } else {
         st = prep(s, "INSERT INTO cert (version, state, created, expires, pgpid, data, updated,"
-                     " fpr, first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
-        sqlite3_bind_blob(st, 8, rf->fpr, (int)rf->fpr_len, SQLITE_STATIC);
-        sqlite3_bind_int64(st, 9, first_seen);
+                     " revoked_at, refusal, fpr, first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        sqlite3_bind_blob(st, 10, rf->fpr, (int)rf->fpr_len, SQLITE_STATIC);
+        sqlite3_bind_int64(st, 11, first_seen);
     }
+    sqlite3_bind_int64(st, 8, rf->revoked_at);
+    sqlite3_bind_int(st, 9, refusal);
     sqlite3_bind_int(st, 1, rf->version);
     sqlite3_bind_int(st, 2, rf->state);
     sqlite3_bind_int64(st, 3, rf->created);
@@ -537,7 +581,7 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
     free(v);
     free(data);
     fsq_cert_free(rebuilt);
-    snprintf(why, whylen, "%s", "");
+    snprintf(why, whylen, "%s", refusal ? fk_refusal_name(refusal) : "");
 out:
     fk_ring_free(&ring);
     free(old);
@@ -843,6 +887,136 @@ long fk_store_sync(struct fk_store *s, const struct fk_rules *rules, const fsq_p
     return end(s, ok) ? changed : -1;
 }
 
+/* ----- cleaning (§ 3.3, § 5.2) ----- */
+
+/* The rules that decide what is kept of a certificate: when they change,
+ * every certificate is judged again. */
+static void rules_hash(const struct fk_rules *r, char out[65])
+{
+    char *text = NULL;
+    size_t len = 0;
+    FILE *m = open_memstream(&text, &len);
+    if (!m)
+        abort();
+    fprintf(m, "pgpid_only=%d accept_sha1=%d max_certs_per_uid=%u blocked=", r->pgpid_only, r->accept_sha1,
+            r->max_certs_per_uid);
+    for (size_t i = 0; i < r->n_blocked; i++)
+        for (size_t k = 0; k < r->blocked[i].len; k++)
+            fprintf(m, "%02x", r->blocked[i].b[k]);
+    fclose(m);
+    uint8_t h[32];
+    unsigned int n = 0;
+    EVP_Digest(text, len, h, &n, EVP_sha256(), NULL);
+    for (int i = 0; i < 32; i++)
+        sprintf(out + 2 * i, "%02x", h[i]);
+    free(text);
+}
+
+/* Judge again, from the stored copies, the certificates SQL selects (one
+ * column: the fingerprint). */
+static void judge_again(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy,
+                        int64_t now, const char *sql, int64_t bind)
+{
+    sqlite3_stmt *st = prep(s, sql);
+    if (!st)
+        return;
+    if (bind)
+        sqlite3_bind_int64(st, 1, bind);
+    size_t n = 0, size = 0;
+    struct fk_fpr *list = NULL;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        size_t len = (size_t)sqlite3_column_bytes(st, 0);
+        if (len != 20 && len != 32)
+            continue;
+        if (n == size) {
+            size = size ? 2 * size : 256;
+            if (!(list = realloc(list, size * sizeof *list)))
+                abort();
+        }
+        list[n].len = (uint8_t)len;
+        memcpy(list[n].b, sqlite3_column_blob(st, 0), len);
+        n++;
+    }
+    sqlite3_finalize(st);
+    for (size_t i = 0; i < n; i++) {
+        char why[256];
+        process(s, rules, policy, now, NULL, NULL, 0, &list[i], why, sizeof why);
+    }
+    free(list);
+}
+
+long fk_store_clean(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy, int64_t now,
+                    fk_submit_cb cb, void *ctx)
+{
+    if (!begin(s))
+        return -1;
+    long deleted = 0;
+
+    /* Rules changed: every certificate judged again. Otherwise only those
+     * holding a certification whose issuer has not come in time. */
+    char hash[65];
+    rules_hash(rules, hash);
+    sqlite3_stmt *st = prep(s, "SELECT value FROM meta WHERE key = 'rules'");
+    bool same = sqlite3_step(st) == SQLITE_ROW && !strcmp((const char *)sqlite3_column_text(st, 0), hash);
+    sqlite3_finalize(st);
+    if (!same) {
+        judge_again(s, rules, policy, now, "SELECT fpr FROM cert ORDER BY id", 0);
+        st = prep(s, "INSERT OR REPLACE INTO meta VALUES ('rules', ?)");
+        sqlite3_bind_text(st, 1, hash, -1, SQLITE_STATIC);
+        sqlite3_step(st);
+        sqlite3_finalize(st);
+    } else {
+        char sql[256];
+        snprintf(sql, sizeof sql,
+                 "SELECT DISTINCT c.fpr FROM certification x JOIN cert c ON c.id = x.target"
+                 " WHERE x.keep = %d AND x.arrived <= ?",
+                 FK_UNVERIFIED);
+        judge_again(s, rules, policy, now, sql, now - rules->grace_period);
+    }
+
+    /* What has had its time goes; then what it carried may become
+     * unreachable, and starts its own grace period. */
+    bool ok = fk_store_reach(s, rules, now);
+    st = prep(s, "SELECT id, fpr, state, expires, revoked_at, depth, coalesce(unreachable_since, 0), refusal"
+                 " FROM cert");
+    sqlite3_stmt *del = prep(s, "DELETE FROM cert WHERE id = ?");
+    while (ok && sqlite3_step(st) == SQLITE_ROW) {
+        int state = sqlite3_column_int(st, 2);
+        int64_t expires = sqlite3_column_int64(st, 3), revoked_at = sqlite3_column_int64(st, 4);
+        int depth = sqlite3_column_int(st, 5), refusal = sqlite3_column_int(st, 7);
+        int64_t since = sqlite3_column_int64(st, 6);
+        bool expired = state == FSQ_EXPIRED || (state == FSQ_LIVE && expires > 0 && expires <= now);
+        char why[128] = "";
+        if (state == FSQ_REVOKED) {
+            if (revoked_at + rules->revoked_retention <= now)
+                snprintf(why, sizeof why, "revoked, its retention over");
+        } else if (expired && !refusal) {
+            if (expires + rules->expired_retention <= now)
+                snprintf(why, sizeof why, "expired, its retention over");
+        } else if (depth < 0 && since && since + rules->grace_period <= now) {
+            snprintf(why, sizeof why, "%s, its grace period over",
+                     refusal ? fk_refusal_name(refusal) : "unreachable");
+        }
+        if (!*why)
+            continue;
+        struct fk_fpr f = { 0 };
+        f.len = (uint8_t)sqlite3_column_bytes(st, 1);
+        memcpy(f.b, sqlite3_column_blob(st, 1), f.len);
+        sqlite3_reset(del);
+        sqlite3_bind_int64(del, 1, sqlite3_column_int64(st, 0));
+        sqlite3_step(del);
+        fk_backend_del(s->be, &f);
+        deleted++;
+        if (cb)
+            cb(ctx, &f, FK_DELETED, why);
+    }
+    sqlite3_finalize(st);
+    sqlite3_finalize(del);
+    if (ok && deleted)
+        ok = fk_store_reach(s, rules, now);
+    return end(s, ok) ? deleted : -1;
+}
+
 /* ----- § 5.1 ----- */
 
 static size_t find_row(const sqlite3_int64 *ids, size_t n, sqlite3_int64 id)
@@ -865,7 +1039,7 @@ bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t no
     struct fk_node *nodes = malloc(size * sizeof *nodes);
     if (!ids || !nodes)
         abort();
-    sqlite3_stmt *st = prep(s, "SELECT id, fpr, state, expires FROM cert ORDER BY id");
+    sqlite3_stmt *st = prep(s, "SELECT id, fpr, state, expires, refusal FROM cert ORDER BY id");
     if (!st)
         return false;
     while (sqlite3_step(st) == SQLITE_ROW) {
@@ -877,7 +1051,7 @@ bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t no
         ids[n] = sqlite3_column_int64(st, 0);
         struct fk_node *nd = &nodes[n];
         memset(nd, 0, sizeof *nd);
-        nd->accepted = true;
+        nd->accepted = sqlite3_column_int(st, 4) == FK_ACCEPTED;
         nd->state = sqlite3_column_int(st, 2);
         nd->expires = sqlite3_column_int64(st, 3);
         if (nd->state == FSQ_LIVE && nd->expires > 0 && nd->expires <= now)

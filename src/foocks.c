@@ -168,7 +168,7 @@ static uint8_t *read_all(FILE *f, size_t *len)
 /* ----- import ----- */
 
 struct tally {
-    long n[6];
+    long n[7];
     bool verbose;
 };
 
@@ -275,6 +275,46 @@ static int act_sync(int argc, char **argv)
            t.n[FK_UPDATED], t.n[FK_UNCHANGED], t.n[FK_REFUSED], t.n[FK_FAILED], t.n[FK_REMOVED]);
     close_all(&x);
     return n < 0;
+}
+
+/* ----- clean ----- */
+
+static void clean_help(void)
+{
+    printf("Usage: foocks clean [OPTIONS]\n"
+           "A cleaning run (SPEC § 5.2): read back what other programs changed in the\n"
+           "backend, judge everything again if the rules changed, drop the\n"
+           "certifications whose issuer did not come within the grace period, then\n"
+           "delete the certificates unreachable past the grace period, the revoked past\n"
+           "revoked_retention, the expired past expired_retention.\n"
+           "\n"
+           "OPTIONS:\n"
+           "  -v, --verbose     One line per certificate deleted: fingerprint, why\n"
+           "  -h, --help        Print this help\n");
+}
+
+static int act_clean(int argc, char **argv)
+{
+    struct tally t = { 0 };
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "-v") || !strcmp(a, "--verbose"))
+            t.verbose = true;
+        else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
+            clean_help();
+            return 0;
+        } else
+            return usage_error("clean", "Unrecognized option '%s'.", a);
+    }
+    struct ctx x;
+    if (!open_all(&x))
+        return 1;
+    int64_t now = time(NULL);
+    long synced = fk_store_sync(x.store, &x.rules, x.policy, now, t.verbose ? report : NULL, &t);
+    long deleted = synced < 0 ? -1 : fk_store_clean(x.store, &x.rules, x.policy, now, report, &t);
+    printf("deleted %ld\n", t.n[FK_DELETED]);
+    close_all(&x);
+    return deleted < 0;
 }
 
 /* ----- get ----- */
@@ -394,6 +434,7 @@ static const struct {
     { "import", act_import, "Submit certificates from files to the store" },
     { "get", act_get, "Print certificates from the store, armored" },
     { "sync", act_sync, "Read back what other programs changed in the backend" },
+    { "clean", act_clean, "Delete what the rules no longer keep (a cleaning run)" },
 };
 
 static void help(void)

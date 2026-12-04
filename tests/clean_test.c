@@ -1,0 +1,192 @@
+/* clean_test KEYRING_DIR - cleaning runs (SPEC.md § 3.3, § 5.2) on the
+ * test keyring, at chosen dates: nothing goes within the grace period; past
+ * it, the unreachable go; the revoked go past revoked_retention, the
+ * expired past expired_retention; an issuer arriving in time saves what it
+ * certified; new rules refuse, then delete after the grace period; a
+ * revoked certificate is kept stripped.
+ *
+ * Copyright 2026 Jean-Jacques Brucker (u4sRyUhEbNU5OwyLEjfSwaXAe_42.17-002.76) <jjbrucker@foopgp.org>
+ * Copyright 2026 Mnêmê (u5001777236237.945e_43.30_005.38 claude-opus-5-5) <mneme@foopgp.org>
+ *
+ * SPDX-License-Identifier: GPL-2.0-only
+ */
+#include "store.h"
+#include "testlib.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#define DAY 86400
+
+static struct tl_expect ex[TL_MAX];
+static size_t nex;
+static int bad, checked;
+static struct fk_fpr roots[2], blocked[16];
+static size_t nroots, nblocked;
+static uint8_t *kdata, *ldata;
+static size_t klen, llen;
+static fsq_policy *policy;
+
+#define CHECK(cond, what)                                   \
+    do {                                                    \
+        checked++;                                          \
+        if (!(cond)) {                                      \
+            bad++;                                          \
+            printf("FAIL line %d: %s\n", __LINE__, what);   \
+        }                                                   \
+    } while (0)
+
+static const struct tl_expect *by(const char *label)
+{
+    for (size_t i = 0; i < nex; i++)
+        if (!strcmp(ex[i].label, label))
+            return &ex[i];
+    abort();
+}
+
+static bool present(struct fk_store *s, const char *label)
+{
+    struct fk_status st;
+    fk_store_status(s, &by(label)->fpr, &st);
+    return st.found;
+}
+
+static int depth(struct fk_store *s, const char *label)
+{
+    struct fk_status st;
+    fk_store_status(s, &by(label)->fpr, &st);
+    return st.found ? st.depth : -99;
+}
+
+static char path[64];
+
+static struct fk_store *fresh(void)
+{
+    char location[96], err[512];
+    snprintf(path, sizeof path, "/tmp/foocks-clean-test.XXXXXX");
+    int fd = mkstemp(path);
+    if (fd < 0)
+        exit(2);
+    close(fd);
+    snprintf(location, sizeof location, "sqlite:%s", path);
+    struct fk_store *s = fk_store_open(location, err, sizeof err);
+    if (!s) {
+        fprintf(stderr, "%s\n", err);
+        exit(2);
+    }
+    return s;
+}
+
+static void done(struct fk_store *s)
+{
+    fk_store_close(s);
+    char aux[96];
+    unlink(path);
+    snprintf(aux, sizeof aux, "%s-wal", path);
+    unlink(aux);
+    snprintf(aux, sizeof aux, "%s-shm", path);
+    unlink(aux);
+}
+
+static void rules_of(struct fk_rules *r, bool pgpid_only)
+{
+    fk_rules_default(r);
+    r->pgpid_only = pgpid_only;
+    r->roots = roots;
+    r->n_roots = nroots;
+    r->blocked = blocked;
+    r->n_blocked = nblocked;
+}
+
+static const char *unreachable_ones[] = { "H9", "P", "ISO", "X", "Y", "Z", "UNK", "EIDREV", "BADSIG", "SHA1", "PQV4" };
+#define N_UNREACHABLE (sizeof unreachable_ones / sizeof *unreachable_ones)
+
+int main(int argc, char **argv)
+{
+    if (argc != 2) {
+        fprintf(stderr, "Usage: clean_test KEYRING_DIR\n");
+        return 2;
+    }
+    const char *dir = argv[1];
+    nex = tl_read_expected(dir, ex, TL_MAX);
+    nroots = tl_roots(ex, nex, roots, 2);
+    nblocked = tl_read_blocklist(dir, blocked, 16);
+    kdata = tl_slurp(dir, "keyring.pgp", &klen);
+    ldata = tl_slurp(dir, "late.pgp", &llen);
+    policy = fsq_policy_new(0);
+    int64_t t0 = time(NULL);
+    struct fk_rules rules;
+    rules_of(&rules, false);
+
+    /* The timeline. */
+    struct fk_store *s = fresh();
+    fk_store_submit(s, &rules, policy, t0, kdata, klen, NULL, NULL);
+    CHECK(fk_store_clean(s, &rules, policy, t0, NULL, NULL) == 0, "nothing goes at once");
+    CHECK(fk_store_clean(s, &rules, policy, t0 + 59 * DAY, NULL, NULL) == 0, "nothing goes within the grace period");
+    long n = fk_store_clean(s, &rules, policy, t0 + 61 * DAY, NULL, NULL);
+    CHECK(n == (long)N_UNREACHABLE, "past the grace period, the unreachable go");
+    for (size_t i = 0; i < N_UNREACHABLE; i++)
+        CHECK(!present(s, unreachable_ones[i]), unreachable_ones[i]);
+    CHECK(present(s, "REVCER") && present(s, "EXPC") && depth(s, "H8") == 8 && depth(s, "B") == 2,
+          "the revoked, the expired and the reachable stay");
+
+    /* The revoked certificate, stripped: one uid (its eid), no subkey. */
+    uint8_t *data = NULL;
+    size_t dlen = 0;
+    CHECK(fk_store_get(s, by("REVCER")->fpr.b, by("REVCER")->fpr.len, &data, &dlen), "REVCER stored");
+    struct fk_ring ring = { 0 };
+    fk_ring_add(&ring, data, dlen);
+    const struct fsq_facts *f = ring.n ? fsq_cert_facts(ring.e[0].cert, policy, t0) : NULL;
+    CHECK(f && f->n_uids == 1 && f->n_subkeys == 0 && f->n_certifications == 0
+              && !memcmp(f->uids[0].value, "UID:urn:eid:", 12),
+          "REVCER kept stripped: eid uid, no subkey, no certification");
+    fk_ring_free(&ring);
+    free(data);
+
+    /* REVCER: revoked on 2026-02-10, a year of retention. EXPC: expired on
+     * 2026-01-31, two years. */
+    int64_t revoked = 1767225600 + 40 * DAY, expired = 1767225600 + 30 * DAY;
+    CHECK(fk_store_clean(s, &rules, policy, revoked + 364 * DAY, NULL, NULL) == 0, "the revoked within a year");
+    CHECK(fk_store_clean(s, &rules, policy, revoked + 366 * DAY, NULL, NULL) == 1 && !present(s, "REVCER"),
+          "the revoked past a year");
+    CHECK(fk_store_clean(s, &rules, policy, expired + 729 * DAY, NULL, NULL) == 0 && present(s, "EXPC"),
+          "the expired within two years");
+    CHECK(fk_store_clean(s, &rules, policy, expired + 731 * DAY, NULL, NULL) == 1 && !present(s, "EXPC"),
+          "the expired past two years");
+    CHECK(depth(s, "H8") == 8 && depth(s, "COLL2") == 1, "the reachable stay, years later");
+    done(s);
+
+    /* An issuer that comes within the grace period saves what it certified. */
+    s = fresh();
+    fk_store_submit(s, &rules, policy, t0, kdata, klen, NULL, NULL);
+    fk_store_submit(s, &rules, policy, t0 + 30 * DAY, ldata, llen, NULL, NULL);
+    fk_store_clean(s, &rules, policy, t0 + 61 * DAY, NULL, NULL);
+    CHECK(depth(s, "UNK") == 2 && depth(s, "GHOST") == 1, "GHOST in time: UNK stays");
+    done(s);
+
+    /* New rules: pgpid_only. The certificates it refuses are marked, out of
+     * reach, and go after the grace period. */
+    s = fresh();
+    fk_store_submit(s, &rules, policy, t0, kdata, klen, NULL, NULL);
+    CHECK(depth(s, "LEG") == 1 && depth(s, "LEGB") == 2, "legacy certificates reachable before");
+    struct fk_rules strict;
+    rules_of(&strict, true);
+    CHECK(fk_store_clean(s, &strict, policy, t0 + DAY, NULL, NULL) == 0, "new rules: nothing goes at once");
+    CHECK(present(s, "LEG") && depth(s, "LEG") == -1 && depth(s, "TWOEID") == -1 && depth(s, "NOFN") == -1,
+          "new rules: refused, out of reach");
+    CHECK(depth(s, "A") == 1 && depth(s, "H8") == 8, "new rules: the others stay reachable");
+    fk_store_clean(s, &strict, policy, t0 + 62 * DAY, NULL, NULL);
+    CHECK(!present(s, "LEG") && !present(s, "LEGB") && !present(s, "TWOEID") && !present(s, "NOFN"),
+          "new rules: refused ones gone after the grace period");
+    CHECK(depth(s, "A") == 1 && depth(s, "COLL1") == 1, "new rules: the others stay");
+    done(s);
+
+    printf("%d checks, %d differences\n", checked, bad);
+    fsq_policy_free(policy);
+    free(kdata);
+    free(ldata);
+    return bad != 0;
+}

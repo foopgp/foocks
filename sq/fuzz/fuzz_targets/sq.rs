@@ -30,7 +30,7 @@ fuzz_target!(|data: &[u8]| unsafe {
         }
         let ku: Vec<u8> = (0..nu).map(|i| (i % 2) as u8).collect();
         let kc: Vec<u8> = (0..nc).map(|i| (i % 2) as u8).collect();
-        let r = fsq_cert_rebuild(c, p, now, ku.as_ptr(), kc.as_ptr());
+        let r = fsq_cert_rebuild(c, p, now, ku.as_ptr(), kc.as_ptr(), (nu % 2) as i32);
         if !r.is_null() {
             let m = fsq_cert_merge(c, r);
             for x in [r, m] {

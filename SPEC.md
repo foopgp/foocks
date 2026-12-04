@@ -157,8 +157,9 @@ matter, plus what PGP ID decides for its own certificates.
 binary data, or a message (`BEGIN PGP MESSAGE`: compressed, literal data,
 signed): every block is read, and a message gives the certificates its
 literal data holds (the message's own signature is not needed: each
-certificate is judged for itself). A secret key gives its public part
-only; nothing secret is ever stored. At most 64 MB once unwrapped (a
+certificate is judged for itself). A submission holding secret key
+material is refused whole (400), with a message saying why: sending a
+secret key to a public server is an error its sender must learn of. At most 64 MB once unwrapped (a
 decompression bomb is refused). For each certificate in the request:
 
 1. parse; refuse what is malformed;

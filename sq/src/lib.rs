@@ -265,7 +265,7 @@ fn dearmor_all(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
 /// (compressed, literal data, signed) gives the content of its literal
 /// data, itself unwrapped; certificates compressed without literal data
 /// come out re-serialized.
-fn unwrap(bytes: &[u8], depth: usize, budget: &mut usize, out: &mut Vec<u8>) -> Option<()> {
+fn unwrap(bytes: &[u8], depth: usize, budget: &mut usize, out: &mut Vec<u8>, secret: &mut bool) -> Option<()> {
     use openpgp::parse::{PacketParser, PacketParserResult};
     use openpgp::serialize::Serialize;
     use std::io::Read;
@@ -274,6 +274,9 @@ fn unwrap(bytes: &[u8], depth: usize, budget: &mut usize, out: &mut Vec<u8>) -> 
         let mut plain = true;
         let mut ppr = PacketParser::from_bytes(&blob).ok()?;
         while let PacketParserResult::Some(pp) = ppr {
+            if matches!(pp.packet, Packet::SecretKey(_) | Packet::SecretSubkey(_)) {
+                *secret = true;
+            }
             if matches!(pp.packet, Packet::CompressedData(_) | Packet::Literal(_) | Packet::OnePassSig(_)) {
                 plain = false;
                 break;
@@ -300,10 +303,11 @@ fn unwrap(bytes: &[u8], depth: usize, budget: &mut usize, out: &mut Vec<u8>) -> 
                     if body.len() > *budget {
                         return None;
                     }
-                    unwrap(&body, depth + 1, budget, &mut literal)?;
+                    unwrap(&body, depth + 1, budget, &mut literal, secret)?;
                 }
-                Packet::PublicKey(_) | Packet::PublicSubkey(_) | Packet::SecretKey(_) | Packet::SecretSubkey(_)
-                | Packet::UserID(_) | Packet::UserAttribute(_) | Packet::Signature(_) => {
+                Packet::SecretKey(_) | Packet::SecretSubkey(_) => *secret = true,
+                Packet::PublicKey(_) | Packet::PublicSubkey(_) | Packet::UserID(_) | Packet::UserAttribute(_)
+                | Packet::Signature(_) => {
                     let mut v = Vec::new();
                     pp.packet.serialize(&mut v).ok()?;
                     if v.len() > *budget {
@@ -327,11 +331,15 @@ pub unsafe extern "C" fn fsq_unwrap(data: *const u8, len: usize, out: *mut *mut 
         return -1;
     }
     let bytes = std::slice::from_raw_parts(data, len);
+    let mut secret = false;
     let r = guard(None, || {
         let mut v = Vec::new();
         let mut budget = UNWRAP_MAX;
-        unwrap(bytes, 0, &mut budget, &mut v).map(|_| v)
+        unwrap(bytes, 0, &mut budget, &mut v, &mut secret).map(|_| v)
     });
+    if secret {
+        return -2;
+    }
     match r {
         Some(v) => {
             let b = v.into_boxed_slice();

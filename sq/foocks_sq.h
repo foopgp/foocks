@@ -104,7 +104,8 @@ int fsq_armor(const uint8_t *data, size_t len, uint8_t **out, size_t *out_len);
  * unwrapped in turn (armored or not), the message's own signature
  * ignored; certificates compressed without literal data. A plain sequence
  * of certificates comes out byte for byte. At most 64 MB out, 4 levels of
- * literal data. Free with fsq_bytes_free(). 0, or -1. */
+ * literal data. Free with fsq_bytes_free(). 0; -1 if DATA cannot be read;
+ * -2 if it holds secret key material (nothing out). */
 int fsq_unwrap(const uint8_t *data, size_t len, uint8_t **out, size_t *out_len);
 
 /* DATA without its ASCII armor, if it has one (else a copy). Free with

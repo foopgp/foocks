@@ -37,13 +37,11 @@ check "two armored blocks" "$(import "$keyring/forms/2-twoblocks.asc")" "$both"
 check "labelled PGP MESSAGE" "$(import "$keyring/forms/3-messagelabel.asc")" "$both"
 check "compressed message" "$(import "$keyring/forms/4-compressed.asc")" "$both"
 check "signed message" "$(import "$keyring/forms/5-signed.asc")" "$both"
-check "a secret key: its public part" "$(import "$keyring/forms/6-secret.asc")" \
-    "new 1, updated 0, unchanged 0, refused 0, failed 0"
-if command -v sqlite3 >/dev/null ; then
-    # The first packet: public key (new format C6, old 98 to 9B), not secret.
-    check "no secret key stored" \
-        "$(sqlite3 "$work/6-secret.asc.db" "SELECT hex(substr(data, 1, 1)) FROM cert")" C6
-fi
+check "a secret key: the whole submission refused" "$(import "$keyring/forms/6-secret.asc")" \
+    "new 0, updated 0, unchanged 0, refused 1, failed 0"
+check "a secret key: nothing stored" \
+    "$("$foocks" --conf "$work/conf.d" get "0x$(grep --perl-regexp '^R1\t' "$keyring/expected.tsv" | cut --fields=2)" \
+       2>/dev/null | wc --bytes)" 0
 
 # A compressed literal of 100 MB of zeros, a few hundred kilobytes: refused
 # (64 MB at most), quickly.

@@ -32,7 +32,7 @@ static void answer(const struct fk_status *st, char *out, size_t max)
     else if (st->depth >= 0)
         snprintf(out, max, "%d", st->depth);
     else
-        snprintf(out, max, "unreachable");
+        snprintf(out, max, "unlinked");
 }
 
 static void check_all(struct fk_store *s, int only, bool late)

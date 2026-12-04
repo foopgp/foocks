@@ -78,7 +78,7 @@ def run(K, U, S, roots, blocked, pgpid_only):
             if b not in depth:
                 depth[b] = depth[a] + 1
                 q.append(b)
-    return {fp: status.get(fp) or (str(depth[fp]) if fp in depth else 'unreachable') for fp in K}
+    return {fp: status.get(fp) or (str(depth[fp]) if fp in depth else 'unlinked') for fp in K}
 
 
 def main():

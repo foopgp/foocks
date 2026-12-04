@@ -28,7 +28,7 @@ static void answer(const struct fk_entry *e, char *out, size_t max)
     else if (e->depth >= 0)
         snprintf(out, max, "%d", e->depth);
     else
-        snprintf(out, max, "unreachable");
+        snprintf(out, max, "unlinked");
 }
 
 static const struct tl_expect *by_label(const char *label)

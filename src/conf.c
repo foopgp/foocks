@@ -56,7 +56,7 @@ static const struct directive table[] = {
       "the room (docs/IMPLEMENTATION.md, Performance)." },
     { "root", FPRS, AT(root), "", 0,
       "The trust roots, by fingerprint; 'root += FPR' adds one (SPEC § 5.1).\n"
-      "Without any, nothing is reachable." },
+      "Without any, nothing is linked." },
     { "pgpid_only", BOOL, AT(pgpid_only), "false", 0,
       "Accept only certificates in PGP ID format (SPEC § 3.2)." },
     { "accept_sha1", BOOL, AT(accept_sha1), "false", 0,
@@ -69,12 +69,15 @@ static const struct directive table[] = {
     { "max_certs_per_uid", UINT, AT(max_certs_per_uid), "512", 0,
       "Certifications kept per uid; past it, the oldest go (SPEC § 3.3)." },
     { "grace_period", DURATION, AT(grace_period), "2 months", 0,
-      "How long an unreachable certificate, or a certification whose issuer\n"
+      "How long an unlinked certificate, or a certification whose issuer\n"
       "is absent, is kept (SPEC § 3.3, § 5.2)." },
     { "revoked_retention", DURATION, AT(revoked_retention), "1 year", 0,
       "How long a revoked certificate is kept, stripped (SPEC § 5.2)." },
     { "expired_retention", DURATION, AT(expired_retention), "2 years", 0,
       "How long an expired certificate is kept, as it is (SPEC § 5.2)." },
+    { "broken_retention", DURATION, AT(broken_retention), "", 0,
+      "How long a Broken certificate (no longer in PGP ID format, under\n"
+      "pgpid_only) is kept, as it is (SPEC § 5.2). Empty: as expired_retention." },
     { "blocklist", PATHS, AT(blocklist), "", LOCAL,
       "Files of fingerprints refused whatever they carry, one per line;\n"
       "'blocklist += FILE' adds one (SPEC § 3.4)." },
@@ -321,6 +324,10 @@ bool fk_conf_set(struct fk_conf *c, const char *key, const char *value, bool app
             goto bad;
         return true;
     case DURATION:
+        if (!*value && !*d->def) {
+            *(int64_t *)f = -1; /* empty: its default, said in its description */
+            return true;
+        }
         if (!parse_duration(value, f))
             goto bad;
         return true;
@@ -378,7 +385,7 @@ void fk_conf_init(struct fk_conf *c)
     char err[256];
     memset(c, 0, sizeof *c);
     for (size_t i = 0; i < N_TABLE; i++)
-        if (*table[i].def || table[i].type == STRING)
+        if (*table[i].def || table[i].type == STRING || table[i].type == DURATION)
             if (!fk_conf_set(c, table[i].name, table[i].def, false, err, sizeof err))
                 abort(); /* a default that does not parse is a bug */
     default_name(c);
@@ -533,8 +540,11 @@ void fk_conf_print(const struct fk_conf *c, const char *const *keys, size_t n_ke
             fprintf(out, "%s = %u\n", d->name, *(const unsigned *)f);
             break;
         case DURATION:
-            fprintf(out, "%s = ", d->name);
-            print_duration(out, *(const int64_t *)f);
+            fprintf(out, "%s =", d->name);
+            if (*(const int64_t *)f >= 0) {
+                fputc(' ', out);
+                print_duration(out, *(const int64_t *)f);
+            }
             fputc('\n', out);
             break;
         case STRING:
@@ -661,9 +671,13 @@ void fk_conf_json(const struct fk_conf *c, const char *const *keys, size_t n_key
         case UINT:
             fprintf(out, "%u", *(const unsigned *)f);
             break;
-        case DURATION:
-            fprintf(out, "%lld", (long long)*(const int64_t *)f);
+        case DURATION: {
+            int64_t v = *(const int64_t *)f;
+            if (v < 0 && d->offset == offsetof(struct fk_conf, broken_retention))
+                v = c->expired_retention;
+            fprintf(out, "%lld", (long long)v);
             break;
+        }
         case STRING:
             json_string(out, *(char *const *)f ? *(char *const *)f : "");
             break;
@@ -716,6 +730,7 @@ void fk_conf_rules(const struct fk_conf *c, struct fk_rules *r)
     r->grace_period = c->grace_period;
     r->revoked_retention = c->revoked_retention;
     r->expired_retention = c->expired_retention;
+    r->broken_retention = c->broken_retention >= 0 ? c->broken_retention : c->expired_retention;
     r->log_retention = c->log_retention;
 }
 

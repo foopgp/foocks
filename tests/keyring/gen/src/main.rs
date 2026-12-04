@@ -179,7 +179,7 @@ fn main() -> Result<()> {
     let pq6 = certify(&r1, pq6, &eid_uid("PQ6"), 31, None)?;
     let pqv4 = certify(&pq6, pgpid("PQV4")?, &eid_uid("PQV4"), 32, None)?;
 
-    // Block-listed (blocklist.txt), otherwise reachable.
+    // Block-listed (blocklist.txt), otherwise linked.
     let block = certify(&r1, pgpid("BLOCK")?, &eid_uid("BLOCK"), 31, None)?;
 
     // Weak keys (SPEC § 3.1), made with GnuPG since Sequoia does not make
@@ -203,31 +203,31 @@ fn main() -> Result<()> {
     case!(cases, "A", a, "1", "1", "certified by R1 on its eid uid");
     case!(cases, "B", b, "2", "2", "certified by A");
     for (i, (l, h)) in hs.into_iter().enumerate() {
-        let d: &'static str = ["1", "2", "3", "4", "5", "6", "7", "8", "unreachable"][i];
+        let d: &'static str = ["1", "2", "3", "4", "5", "6", "7", "8", "unlinked"][i];
         let w: &'static str = if i == 8 { "depth 9 > max_depth 8" } else { "chain from R2" };
         case!(cases, Box::leak(l.into_boxed_str()), h, d, d, w);
     }
     case!(cases, "LEG", leg, "1", "refused", "legacy uid (u4= in the comment), no eid uid, certified by R1");
     case!(cases, "LEGB", legb, "2", "refused", "legacy, certified by LEG");
-    case!(cases, "P", p, "unreachable", "unreachable", "PGP ID; R1 certified its email uid only: dropped");
-    case!(cases, "ISO", iso, "unreachable", "unreachable", "PGP ID, no certification");
+    case!(cases, "P", p, "unlinked", "unlinked", "PGP ID; R1 certified its email uid only: dropped");
+    case!(cases, "ISO", iso, "unlinked", "unlinked", "PGP ID, no certification");
     case!(cases, "REVCER", revcer, "revoked", "revoked", "certified by R1, then revoked by its holder");
-    case!(cases, "X", x, "unreachable", "unreachable", "certified only by REVCER (revoked)");
+    case!(cases, "X", x, "unlinked", "unlinked", "certified only by REVCER (revoked)");
     case!(cases, "EXPC", expc, "expired", "expired", "certified by R1, expired: kept as it is for expired_retention (§ 5.2)");
-    case!(cases, "Y", y, "unreachable", "unreachable", "certified only by EXPC, while it was valid; EXPC is expired now");
-    case!(cases, "Z", z, "unreachable", "unreachable", "R1's certification revoked by R1");
-    case!(cases, "UNK", unk, "unreachable", "unreachable", "certified by GHOST, absent: kept unverified; 2 once late.pgp is added");
+    case!(cases, "Y", y, "unlinked", "unlinked", "certified only by EXPC, while it was valid; EXPC is expired now");
+    case!(cases, "Z", z, "unlinked", "unlinked", "R1's certification revoked by R1");
+    case!(cases, "UNK", unk, "unlinked", "unlinked", "certified by GHOST, absent: kept unverified; 2 once late.pgp is added");
     case!(cases, "TWOEID", twoeid, "1", "refused", "two live eid uids");
-    case!(cases, "EIDREV", eidrev, "unreachable", "refused", "eid uid revoked; R1 had certified it");
+    case!(cases, "EIDREV", eidrev, "unlinked", "refused", "eid uid revoked; R1 had certified it");
     case!(cases, "NOFN", nofn, "1", "refused", "no FN: uid");
     case!(cases, "COLL1", coll1, "1", "1", "same email as COLL2, another eid: collision mail");
     case!(cases, "COLL2", coll2, "1", "1", "same email as COLL1, another eid: collision mail");
     case!(cases, "U6", u6, "1", "1", "eid of a future form (u6...): not checked");
     case!(cases, "NUL", nul, "1", "1", "an extra uid holds a NUL byte: that uid is dropped (§ 3.1)");
-    case!(cases, "BADSIG", badsig, "unreachable", "unreachable", "R1's certification does not verify");
-    case!(cases, "SHA1", sha1, "unreachable", "unreachable", "R1's certification uses SHA-1, refused (accept_sha1 = false, § 3.1)");
+    case!(cases, "BADSIG", badsig, "unlinked", "unlinked", "R1's certification does not verify");
+    case!(cases, "SHA1", sha1, "unlinked", "unlinked", "R1's certification uses SHA-1, refused (accept_sha1 = false, § 3.1)");
     case!(cases, "PQ6", pq6, "refused", "refused", "version 6, ML-DSA-65+Ed25519: not accepted yet (§ 3.5)");
-    case!(cases, "PQV4", pqv4, "unreachable", "unreachable", "certified only by PQ6: kept unverified (§ 3.5)");
+    case!(cases, "PQV4", pqv4, "unlinked", "unlinked", "certified only by PQ6: kept unverified (§ 3.5)");
     case!(cases, "BLOCK", block.clone(), "refused", "refused", "fingerprint in blocklist.txt");
     case!(cases, "WEAKDSA", weakdsa, "refused", "refused", "DSA primary key, ElGamal subkey (§ 3.1)");
     case!(cases, "WEAK1024", weak1024, "refused", "refused", "RSA 1024 primary key (§ 3.1)");

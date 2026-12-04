@@ -78,7 +78,7 @@ int main(int argc, char **argv)
     fk_reach(&ring, &rules);
     double t_reach = since(&t0);
 
-    size_t refused[5] = { 0 }, pgpid = 0, depth[64] = { 0 }, unreachable = 0, certs = 0, counted = 0;
+    size_t refused[5] = { 0 }, pgpid = 0, depth[64] = { 0 }, unlinked = 0, certs = 0, counted = 0;
     for (size_t i = 0; i < ring.n; i++) {
         const struct fk_entry *e = &ring.e[i];
         refused[e->refusal]++;
@@ -88,7 +88,7 @@ int main(int argc, char **argv)
         if (e->depth >= 0 && e->depth < 64)
             depth[e->depth]++;
         else
-            unreachable++;
+            unlinked++;
         certs += e->facts->n_certifications;
         for (size_t k = 0; k < e->facts->n_certifications; k++)
             counted += e->keep[k] == FK_COUNTED;
@@ -99,11 +99,11 @@ int main(int argc, char **argv)
             printf("  %-24s %zu\n", fk_refusal_name(r), refused[r]);
     printf("  in PGP ID format         %zu\n", pgpid);
     printf("  certifications           %zu, counted %zu\n", certs, counted);
-    printf("  reachable by depth      ");
+    printf("  linked by depth         ");
     for (int d = 0; d < 64; d++)
         if (depth[d])
             printf(" %d:%zu", d, depth[d]);
-    printf("\n  not reachable            %zu\n", unreachable);
+    printf("\n  not linked               %zu\n", unlinked);
     printf("time: parse %.3f s, rules %.3f s, reach %.3f s\n", t_parse, t_rules, t_reach);
 
     fk_ring_free(&ring);

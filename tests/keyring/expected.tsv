@@ -11,28 +11,28 @@ H5	8B33CA6F686296DF6D1019043432FF6B8B2E047E	4	5	5	chain from R2
 H6	79FEEDA7FB3EE9EE31DFE744A2FEC0CBFE8C926F	4	6	6	chain from R2
 H7	1DD7459967B93C1FDBE6CC49E91EAE5757865D72	4	7	7	chain from R2
 H8	A0621ED0A3501D82042F381822129292FF8DDB9C	4	8	8	chain from R2
-H9	D3583898D540C9AA2E7DCEB0D2041523E9E2D2D1	4	unreachable	unreachable	depth 9 > max_depth 8
+H9	D3583898D540C9AA2E7DCEB0D2041523E9E2D2D1	4	unlinked	unlinked	depth 9 > max_depth 8
 LEG	AD527B81DF784DBECF956FA9A6B38745A9DAD3D3	4	1	refused	legacy uid (u4= in the comment), no eid uid, certified by R1
 LEGB	945BC694D895F31720B896D9148AC98373923C47	4	2	refused	legacy, certified by LEG
-P	C649E7CB3B3366E010601F8DE5E9379D96609CFD	4	unreachable	unreachable	PGP ID; R1 certified its email uid only: dropped
-ISO	051A752EB13F2D6F45D370029881894CE163F70A	4	unreachable	unreachable	PGP ID, no certification
+P	C649E7CB3B3366E010601F8DE5E9379D96609CFD	4	unlinked	unlinked	PGP ID; R1 certified its email uid only: dropped
+ISO	051A752EB13F2D6F45D370029881894CE163F70A	4	unlinked	unlinked	PGP ID, no certification
 REVCER	751FC373E265E92CE9B080052139B34AC82EF63F	4	revoked	revoked	certified by R1, then revoked by its holder
-X	64100C7C21E092E847C28C2F163632B0F1FE7BFF	4	unreachable	unreachable	certified only by REVCER (revoked)
+X	64100C7C21E092E847C28C2F163632B0F1FE7BFF	4	unlinked	unlinked	certified only by REVCER (revoked)
 EXPC	C5CD11639EF073FC430E20289144C6EB4A709ACF	4	expired	expired	certified by R1, expired: kept as it is for expired_retention (§ 5.2)
-Y	DB63B6D5A9309EF0608931EEE5AA5AED33B230B5	4	unreachable	unreachable	certified only by EXPC, while it was valid; EXPC is expired now
-Z	A909680FE75567DEB875EBA9CED6EA577E05C9E8	4	unreachable	unreachable	R1's certification revoked by R1
-UNK	CC7B1E74F90BF5C3F72F668B7126119D73D748D0	4	unreachable	unreachable	certified by GHOST, absent: kept unverified; 2 once late.pgp is added
+Y	DB63B6D5A9309EF0608931EEE5AA5AED33B230B5	4	unlinked	unlinked	certified only by EXPC, while it was valid; EXPC is expired now
+Z	A909680FE75567DEB875EBA9CED6EA577E05C9E8	4	unlinked	unlinked	R1's certification revoked by R1
+UNK	CC7B1E74F90BF5C3F72F668B7126119D73D748D0	4	unlinked	unlinked	certified by GHOST, absent: kept unverified; 2 once late.pgp is added
 TWOEID	7138FAAA55A08276AD9A37FF8B390EFB5174B7AB	4	1	refused	two live eid uids
-EIDREV	E52DBBC5A66D66130648C7842D4B4FC74CEAD9A3	4	unreachable	refused	eid uid revoked; R1 had certified it
+EIDREV	E52DBBC5A66D66130648C7842D4B4FC74CEAD9A3	4	unlinked	refused	eid uid revoked; R1 had certified it
 NOFN	2F5F3100F0B2A7469C0F7C684F0E9E04275BBDDB	4	1	refused	no FN: uid
 COLL1	986EEC037C98132198CBBEE57106152C88042AA9	4	1	1	same email as COLL2, another eid: collision mail
 COLL2	2BA9B4717BCEE4E1F216F7497E00A6EC2F7F8534	4	1	1	same email as COLL1, another eid: collision mail
 U6	708B83A8DD75B04BDF854BDBC16BC7426FF93926	4	1	1	eid of a future form (u6...): not checked
 NUL	9F95632EA979B9DA7D2CAA96F5DA53467FC20CA2	4	1	1	an extra uid holds a NUL byte: that uid is dropped (§ 3.1)
-BADSIG	FD62AD428DADDEF854607B0CF4F2B6E16BF08873	4	unreachable	unreachable	R1's certification does not verify
-SHA1	812B0F1C57E067C1A176BEA206653058F3DC3640	4	unreachable	unreachable	R1's certification uses SHA-1, refused (accept_sha1 = false, § 3.1)
+BADSIG	FD62AD428DADDEF854607B0CF4F2B6E16BF08873	4	unlinked	unlinked	R1's certification does not verify
+SHA1	812B0F1C57E067C1A176BEA206653058F3DC3640	4	unlinked	unlinked	R1's certification uses SHA-1, refused (accept_sha1 = false, § 3.1)
 PQ6	382CA8E1D4195BD307603D5600E4366743B1045FCE09BBE288EBCD0C6E73ADC5	6	refused	refused	version 6, ML-DSA-65+Ed25519: not accepted yet (§ 3.5)
-PQV4	C32AD8503F8A5FE4E472A5A75EEB3141C7EA80F8	4	unreachable	unreachable	certified only by PQ6: kept unverified (§ 3.5)
+PQV4	C32AD8503F8A5FE4E472A5A75EEB3141C7EA80F8	4	unlinked	unlinked	certified only by PQ6: kept unverified (§ 3.5)
 BLOCK	FEDFC2B2D064B8BF134B354D77AD6CB9BAD1BB52	4	refused	refused	fingerprint in blocklist.txt
 WEAKDSA	2C35743E5B26B2D7FFEBCFD2E285097AE8CCA709	4	refused	refused	DSA primary key, ElGamal subkey (§ 3.1)
 WEAK1024	CC5869711E317FDD38E8301C601184957423CEA5	4	refused	refused	RSA 1024 primary key (§ 3.1)

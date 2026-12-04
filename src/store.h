@@ -55,7 +55,7 @@ long fk_store_sync(struct fk_store *s, const struct fk_rules *rules, const fsq_p
 /* A cleaning run (§ 3.3, § 5.2): if the rules that decide what is kept
  * changed, every certificate is judged again; certifications whose issuer
  * has not come within the grace period are dropped; then go the
- * certificates unreachable (or refused under new rules) past the grace
+ * certificates unlinked (or refused under new rules) past the grace
  * period, the revoked past revoked_retention, the expired past
  * expired_retention. Returns how many were deleted, or -1. */
 long fk_store_clean(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy, int64_t now,
@@ -67,8 +67,9 @@ bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t no
 /* The journal (§ 10), newest first: the entries from FROM back to TO
  * (seconds since the epoch), at most LIMIT. Events: the outcomes of
  * submissions (new, updated, unchanged, refused, failed), deleted,
- * removed, reachable, unreachable, collision; DETAIL says why, never with
- * a user ID or an address. Returns how many, or -1. */
+ * removed, linked, unlinked, broken, mended, collision ("email: U, with
+ * <FPR>: L", the LUERB statuses of both); DETAIL says why, never with a
+ * user ID or an address. Returns how many, or -1. */
 typedef void (*fk_log_cb)(void *ctx, int64_t seq, int64_t time, const char *event, const struct fk_fpr *fpr,
                           const char *detail);
 long fk_store_log(struct fk_store *s, int64_t from, int64_t to, long limit, fk_log_cb cb, void *ctx);
@@ -77,9 +78,11 @@ long fk_store_log(struct fk_store *s, int64_t from, int64_t to, long limit, fk_l
 struct fk_status {
     bool found;
     int state; /* enum fsq_state */
-    int depth; /* -1: unreachable */
+    int depth; /* -1: unlinked */
     int64_t first_seen;
-    int64_t unreachable_since; /* 0: reachable */
+    int64_t unreachable_since; /* 0: linked */
+    int refusal;               /* enum fk_refusal: Broken when not 0 */
+    char status;               /* LUERB (SPEC § 2) */
 };
 
 bool fk_store_status(struct fk_store *s, const struct fk_fpr *fpr, struct fk_status *out);

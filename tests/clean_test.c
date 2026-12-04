@@ -1,6 +1,6 @@
 /* clean_test KEYRING_DIR - cleaning runs (SPEC.md § 3.3, § 5.2) on the
  * test keyring, at chosen dates: nothing goes within the grace period; past
- * it, the unreachable go; the revoked go past revoked_retention, the
+ * it, the unlinked go; the revoked go past revoked_retention, the
  * expired past expired_retention; an issuer arriving in time saves what it
  * certified; new rules refuse, then delete after the grace period; a
  * revoked certificate is kept stripped.
@@ -79,11 +79,26 @@ static void counting(void *ctx, int64_t seq, int64_t t, const char *event, const
         c->oldest = t;
 }
 
+static void collision_detail(void *ctx, int64_t seq, int64_t t, const char *event, const struct fk_fpr *fpr,
+                             const char *detail)
+{
+    (void)seq, (void)t, (void)fpr;
+    if (!strcmp(event, "collision"))
+        snprintf(ctx, 160, "%s", detail);
+}
+
 static long events(struct fk_store *s, const char *event, int64_t now)
 {
     struct count c = { event, 0, 0 };
     fk_store_log(s, now, 0, 1000000, counting, &c);
     return c.n;
+}
+
+static char status(struct fk_store *s, const char *label)
+{
+    struct fk_status st;
+    fk_store_status(s, &by(label)->fpr, &st);
+    return st.found ? st.status : '-';
 }
 
 static char path[64];
@@ -152,13 +167,21 @@ int main(int argc, char **argv)
     CHECK(fk_store_clean(s, &rules, policy, t0, NULL, NULL) == 0, "nothing goes at once");
     CHECK(fk_store_clean(s, &rules, policy, t0 + 59 * DAY, NULL, NULL) == 0, "nothing goes within the grace period");
     long n = fk_store_clean(s, &rules, policy, t0 + 61 * DAY, NULL, NULL);
-    CHECK(n == (long)N_UNREACHABLE, "past the grace period, the unreachable go");
+    CHECK(n == (long)N_UNREACHABLE, "past the grace period, the unlinked go");
     for (size_t i = 0; i < N_UNREACHABLE; i++)
         CHECK(!present(s, unreachable_ones[i]), unreachable_ones[i]);
     CHECK(present(s, "REVCER") && present(s, "EXPC") && depth(s, "H8") == 8 && depth(s, "B") == 2,
-          "the revoked, the expired and the reachable stay");
+          "the revoked, the expired and the linked stay");
     CHECK(events(s, "deleted", t0 + 61 * DAY) == (long)N_UNREACHABLE, "journal: one entry per deletion");
     CHECK(events(s, "collision", t0) == 1, "journal: the collision of COLL1 and COLL2, once");
+    char detail[160] = "";
+    fk_store_log(s, t0, 0, 1000000, collision_detail, detail);
+    char want[160];
+    int k = snprintf(want, sizeof want, "email: L, with ");
+    for (size_t i = 0; i < by("COLL1")->fpr.len; i++)
+        k += snprintf(want + k, sizeof want - k, "%02X", by("COLL1")->fpr.b[i]);
+    snprintf(want + k, sizeof want - k, ": L");
+    CHECK(!strcmp(detail, want), "journal: an email collision, both Linked");
     CHECK(events(s, "new", t0) > 0 && events(s, "refused", t0) == 4, "journal: the submission");
 
     /* The revoked certificate, stripped: one uid (its eid), no subkey. */
@@ -184,7 +207,7 @@ int main(int argc, char **argv)
           "the expired within two years");
     CHECK(fk_store_clean(s, &rules, policy, expired + 731 * DAY, NULL, NULL) == 1 && !present(s, "EXPC"),
           "the expired past two years");
-    CHECK(depth(s, "H8") == 8 && depth(s, "COLL2") == 1, "the reachable stay, years later");
+    CHECK(depth(s, "H8") == 8 && depth(s, "COLL2") == 1, "the linked stay, years later");
     /* Three years of journal: the submission's entries are gone. */
     fk_store_clean(s, &rules, policy, t0 + 3 * 365 * DAY + DAY, NULL, NULL);
     struct count all = { NULL, 0, 0 };
@@ -200,20 +223,26 @@ int main(int argc, char **argv)
     CHECK(depth(s, "UNK") == 2 && depth(s, "GHOST") == 1, "GHOST in time: UNK stays");
     done(s);
 
-    /* New rules: pgpid_only. The certificates it refuses are marked, out of
-     * reach, and go after the grace period. */
+    /* New rules: pgpid_only. The certificates no longer in PGP ID format
+     * are Broken: out of the web, kept broken_retention (as expired
+     * certificates: 2 years), then gone. */
     s = fresh();
     fk_store_submit(s, &rules, policy, t0, kdata, klen, NULL, NULL);
-    CHECK(depth(s, "LEG") == 1 && depth(s, "LEGB") == 2, "legacy certificates reachable before");
+    CHECK(depth(s, "LEG") == 1 && depth(s, "LEGB") == 2, "legacy certificates linked before");
     struct fk_rules strict;
     rules_of(&strict, true);
     CHECK(fk_store_clean(s, &strict, policy, t0 + DAY, NULL, NULL) == 0, "new rules: nothing goes at once");
-    CHECK(present(s, "LEG") && depth(s, "LEG") == -1 && depth(s, "TWOEID") == -1 && depth(s, "NOFN") == -1,
-          "new rules: refused, out of reach");
-    CHECK(depth(s, "A") == 1 && depth(s, "H8") == 8, "new rules: the others stay reachable");
+    CHECK(status(s, "LEG") == 'B' && status(s, "LEGB") == 'B' && status(s, "TWOEID") == 'B'
+              && status(s, "NOFN") == 'B' && depth(s, "LEG") == -1,
+          "new rules: Broken, out of the web");
+    CHECK(depth(s, "A") == 1 && depth(s, "H8") == 8, "new rules: the others stay linked");
+    CHECK(status(s, "A") == 'L' && status(s, "EXPC") == 'E' && status(s, "REVCER") == 'R',
+          "statuses L, E, R");
     fk_store_clean(s, &strict, policy, t0 + 62 * DAY, NULL, NULL);
+    CHECK(present(s, "LEG") && present(s, "NOFN"), "new rules: Broken ones kept past the grace period");
+    fk_store_clean(s, &strict, policy, t0 + 2 * 365 * DAY + 2 * DAY, NULL, NULL);
     CHECK(!present(s, "LEG") && !present(s, "LEGB") && !present(s, "TWOEID") && !present(s, "NOFN"),
-          "new rules: refused ones gone after the grace period");
+          "new rules: Broken ones gone after broken_retention");
     CHECK(depth(s, "A") == 1 && depth(s, "COLL1") == 1, "new rules: the others stay");
     done(s);
 

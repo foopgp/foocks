@@ -17,7 +17,7 @@ address is made up (`example.org`); the eids start with `u4TEST`.
 Trust roots: R1 and R2. `max_depth`: 8. The other options at their default
 (`accept_sha1 = false`, `expired_certifiers_count = false`).
 
-An answer is a depth (`0` for a root), `unreachable`, `revoked` (kept
+An answer is a depth (`0` for a root), `unlinked`, `revoked` (kept
 stripped, § 5.2), `expired` (kept as it is, § 5.2), or `refused` (not stored).
 
 ## Cases
@@ -26,26 +26,26 @@ stripped, § 5.2), `expired` (kept as it is, § 5.2), or `refused` (not stored).
 |---|---|---|---|
 | R1, R2 | trust roots | 0 | 0 |
 | A, B | chain from R1, on the eid uid | 1, 2 | 1, 2 |
-| H1…H9 | chain from R2 | 1…8, H9 unreachable | same |
+| H1…H9 | chain from R2 | 1…8, H9 unlinked | same |
 | LEG, LEGB | legacy uid `Name (u4=…) <address>`, no eid uid | 1, 2 | refused |
-| P | PGP ID; R1 certified its email uid only | unreachable | unreachable |
-| ISO | PGP ID, no certification | unreachable | unreachable |
+| P | PGP ID; R1 certified its email uid only | unlinked | unlinked |
+| ISO | PGP ID, no certification | unlinked | unlinked |
 | REVCER | revoked by its holder | revoked | revoked |
-| X | certified only by REVCER | unreachable | unreachable |
+| X | certified only by REVCER | unlinked | unlinked |
 | EXPC | expired | expired | expired |
-| Y | certified by EXPC while it was valid | unreachable | unreachable |
-| Z | R1's certification, revoked by R1 | unreachable | unreachable |
-| UNK | issuer absent (GHOST) | unreachable, 2 after `late.pgp` | same |
+| Y | certified by EXPC while it was valid | unlinked | unlinked |
+| Z | R1's certification, revoked by R1 | unlinked | unlinked |
+| UNK | issuer absent (GHOST) | unlinked, 2 after `late.pgp` | same |
 | TWOEID | two live eid uids | 1 | refused |
-| EIDREV | eid uid revoked | unreachable | refused |
+| EIDREV | eid uid revoked | unlinked | refused |
 | NOFN | no `FN:` uid | 1 | refused |
 | COLL1, COLL2 | same email address, two eids: collision mail (§ 8) | 1 | 1 |
 | U6 | eid of a future form (`u6…`) | 1 | 1 |
 | NUL | an extra uid holding a NUL byte, dropped | 1 | 1 |
-| BADSIG | R1's certification does not verify | unreachable | unreachable |
-| SHA1 | R1's certification uses SHA-1, made in 2026 | unreachable | unreachable |
+| BADSIG | R1's certification does not verify | unlinked | unlinked |
+| SHA1 | R1's certification uses SHA-1, made in 2026 | unlinked | unlinked |
 | PQ6 | version 6, ML-DSA-65+Ed25519 | refused | refused |
-| PQV4 | certified only by PQ6 | unreachable | unreachable |
+| PQV4 | certified only by PQ6 | unlinked | unlinked |
 | BLOCK | block-listed | refused | refused |
 | WEAKDSA | DSA primary key, ElGamal subkey | refused | refused |
 | WEAK1024 | RSA 1024 primary key | refused | refused |

@@ -41,11 +41,16 @@ foocks:
 - **Certification**: a third-party signature (types 0x10–0x13) on a uid.
 - **Trust root**: a certificate named in the configuration; the web starts
   there. There may be several.
-- **Reachable**: linked to a trust root by a chain of at most `max_depth`
-  valid certifications (§ 5).
-- **Rules**: the configuration items that decide what a server keeps (§ 9.2).
-- **Cluster**: servers that synchronise with one another because their rules
-  are compatible.
+- **Status** of a stored certificate, one letter, **LUERB**, the first that
+  applies from the right:
+  - **R**evoked by its holder (§ 5.2);
+  - **B**roken: no longer in PGP ID format under `pgpid_only` (§ 3.2), e.g.
+    its email uids all revoked;
+  - **E**xpired;
+  - **L**inked to a trust root by a chain of at most `max_depth` valid
+    certifications (§ 5.1);
+  - **U**nlinked otherwise.
+- **Rules**: the configuration items that decide what a server keeps.
 
 ## 3. Certificates accepted
 
@@ -88,9 +93,10 @@ present for the collision checks. A certificate in PGP ID format has, live:
 The eid itself is **not checked** beyond being a non-empty value after
 `UID:urn:eid:`: today's eids start with `u4` or `u5`, and foocks must accept
 the `u6`, `u7`… of tomorrow without a new version. A certificate that loses
-one of the three (its eid uid revoked, say) is no longer in PGP ID format;
-under `pgpid_only = true` it is no longer accepted, and the stored copy is
-handled as unreachable (§ 5.2).
+one of the three (its email uids all revoked, say) is no longer in PGP ID
+format; under `pgpid_only = true` a new one is refused, and a stored one
+becomes **Broken** (§ 2): kept as it is, out of the web (it links nobody,
+nobody links it), for `broken_retention`, then deleted (§ 5.2).
 
 ### 3.3 Where certifications are kept
 
@@ -157,15 +163,15 @@ matter, plus what PGP ID decides for its own certificates.
 5. store, and write one journal line (§ 10).
 
 The response says, per certificate, new / updated / unchanged / refused and
-why. A certificate that is not reachable is accepted: it enters its grace
+why. A certificate that is not linked is accepted: it enters its grace
 period (§ 5.2).
 
 ## 5. Reachability and cleaning
 
-### 5.1 Reachable
+### 5.1 Linked
 
-A certificate is reachable when it is a trust root, or when it carries a
-kept certification (§ 3.3) issued by a live, reachable certificate at depth
+A certificate is linked when it is a trust root, or when it carries a
+kept certification (§ 3.3) issued by a live, linked certificate at depth
 at most `max_depth - 1` (default `max_depth = 8`). Computed as a breadth-first
 walk from the roots, after each change that can alter it, and in full at each
 cleaning run.
@@ -178,11 +184,11 @@ others. To be designed with the beedjis weights, not before.
 
 ### 5.2 Grace period and deletion
 
-- A certificate first seen unreachable has a grace period (`grace_period`,
-  default 2 months) from its first submission. Unreachable at the end of it,
+- A certificate first seen unlinked has a grace period (`grace_period`,
+  default 2 months) from its first submission. Unlinked at the end of it,
   it is deleted. Nobody is told: nothing shows that the addresses it carries
   belong to whoever sent it.
-- A certificate that was reachable and stops being so (its certifier revoked,
+- A certificate that was linked and stops being so (its certifier revoked,
   a root removed) gets the same grace period from that moment; its holder is
   told, by encrypted mail (§ 8), at the start and before deletion.
 - **Revoked certificates** stay served long enough for clients to learn the
@@ -190,12 +196,16 @@ others. To be designed with the beedjis weights, not before.
   kept, stripped to primary key + revocation + eid uid, for
   `revoked_retention` (default 1 year) after the revocation.
 - **Expired certificates** are kept as they are, and served like any other,
-  for `expired_retention` (default 2 years) after their expiry, reachable or
+  for `expired_retention` (default 2 years) after their expiry, linked or
   not; then deleted. A new self-signature that extends the expiry makes the
   certificate live again. While expired, its certifications do not count for
   reachability (§ 5.1 asks a live issuer), unless
   `expired_certifiers_count` (default `false`) is set: then the
   certifications it made before its expiry still count.
+- **Broken certificates** (§ 3.2) are kept as they are for
+  `broken_retention` (default: as `expired_retention`, 2 years) after they
+  broke, then deleted; mending one (a new email uid, say) makes it Linked
+  or Unlinked again.
 - A deleted certificate is **forgotten**: no list of deleted fingerprints is
   kept. It may come back legitimately (a test entity put to use later, a
   holder who gets certified at last), and comes back as a new certificate,
@@ -239,7 +249,7 @@ Three paths outside the HKP ones ([draft-ietf-openpgp-hkp-01] § 4.1 leaves
   mail signing key, file paths). `?keys=accept_sha1,max_depth` returns only
   those items.
 - `GET /pks/stats`: the statistics (certificates by state, by version,
-  reachable by depth, submissions and deletions per day, peers and their
+  linked by depth, submissions and deletions per day, peers and their
   last exchange). The path is the one [draft-ietf-openpgp-hkp-01] § 6.1.6
   recommends in place of the deprecated `op=stats`, which foocks keeps as an
   alias. `?keys=` filters as above.
@@ -310,8 +320,8 @@ Nothing is sent where the holder is in doubt.
 
 | Event | To |
 |---|---|
-| Email collision: one address on certificates with different eids | admins; holders of the **reachable** certificates involved |
-| A reachable certificate becomes unreachable; and before its deletion | its holder |
+| Collision: one email address on PGP ID certificates with different eids, or one eid on different certificates | admins; holders of the **linked** certificates involved |
+| A linked certificate becomes unlinked; and before its deletion | its holder |
 | Deletion at the holder's request | its holder (confirmation) |
 | Periodic summary (§ 10) | admins |
 
@@ -389,11 +399,13 @@ on.
 foocks keeps its own journal, in the store, not through syslog: it serves it
 (`/pks/log`, § 6.1) and deletes its entries after `log_retention` (default 3
 years). One entry per event: submission (new / updated / unchanged / refused
-+ reason / failed + the backend's message), collision (the other
-certificate's fingerprint), reachability change (reachable at depth N,
-unreachable), deletion by the rules (+ reason), removal from the backend
-by another program, mail sent (kind, recipient fingerprint), submission
-passed on to a peer, catching up with a peer. Certificates are named by their fingerprints (v4 or v6) only:
++ reason / failed + the backend's message); collision, `email` or `eid`,
+with the other certificate's fingerprint and the LUERB status (§ 2) of
+both (`email: U, with <fingerprint>: L`), so that the mail it calls for
+can be sent to all of them (§ 8); linked at depth N, unlinked; broken
+(+ reason), mended; deletion by the rules (+ reason); removal from the
+backend by another program; mail sent (kind, recipient fingerprint);
+submission passed on to a peer; catching up with a peer. Certificates are named by their fingerprints (v4 or v6) only:
 no user ID, no email address, no client IP address. A forgotten certificate
 (§ 5.2) loses its packets, not the trace of its fingerprint in the journal.
 

@@ -285,7 +285,7 @@ static void clean_help(void)
            "A cleaning run (SPEC § 5.2): read back what other programs changed in the\n"
            "backend, judge everything again if the rules changed, drop the\n"
            "certifications whose issuer did not come within the grace period, then\n"
-           "delete the certificates unreachable past the grace period, the revoked past\n"
+           "delete the certificates unlinked past the grace period, the revoked past\n"
            "revoked_retention, the expired past expired_retention.\n"
            "\n"
            "OPTIONS:\n"

@@ -41,6 +41,7 @@ struct fk_rules {
     int64_t grace_period;          /* default 2 months */
     int64_t revoked_retention;     /* default 1 year */
     int64_t expired_retention;     /* default 2 years */
+    int64_t broken_retention;      /* default: as expired_retention */
     int64_t log_retention;         /* the journal, § 10: default 3 years */
 };
 
@@ -75,7 +76,7 @@ struct fk_entry {
     uint8_t *keep_uid;     /* per uid of the facts */
     uint8_t *keep;         /* per certification of the facts: enum fk_keep */
     size_t *issuer;        /* per certification: index in the ring, or FK_NONE */
-    int depth;             /* § 5.1: -1 unreachable */
+    int depth;             /* § 5.1: -1 unlinked */
 };
 
 #define FK_NONE ((size_t)-1)
@@ -116,7 +117,7 @@ void fk_rules_apply_to(struct fk_ring *ring, const struct fk_rules *rules,
                        const fsq_policy *policy, int64_t now, size_t only);
 
 /* § 5.1 on a plain graph: a node per certificate, an edge per
- * certification that counts. Sets every node's depth (-1: unreachable). */
+ * certification that counts. Sets every node's depth (-1: unlinked). */
 struct fk_node {
     int state;       /* enum fsq_state */
     int64_t expires; /* 0: does not expire */

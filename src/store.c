@@ -21,15 +21,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-struct collision {
-    struct fk_fpr self, other;
-    const char *kind; /* "email" or "eid" */
-};
 
 struct fk_store {
     sqlite3 *db;
     int64_t now; /* the time of the run in progress, for statuses */
-    struct collision *pending; /* found by process(), journaled after § 5.1 */
+    sqlite3_int64 *pending;    /* changed in this run: collisions looked for after § 5.1 */
     int prev_refusal;          /* load(): the stored certificate's refusal */
     size_t n_pending, size_pending;
     uint8_t received[32]; /* load(): the stored certificate's "received" */
@@ -343,6 +339,73 @@ struct verdict {
     int64_t created;
 };
 
+static void pending_add(struct fk_store *s, sqlite3_int64 id)
+{
+    if (s->n_pending == s->size_pending) {
+        s->size_pending = s->size_pending ? 2 * s->size_pending : 64;
+        if (!(s->pending = realloc(s->pending, s->size_pending * sizeof *s->pending)))
+            abort();
+    }
+    s->pending[s->n_pending++] = id;
+}
+
+static int by_id(const void *a, const void *b)
+{
+    sqlite3_int64 x = *(const sqlite3_int64 *)a, y = *(const sqlite3_int64 *)b;
+    return (x > y) - (x < y);
+}
+
+/* Collisions (§ 8) of the certificates changed or newly linked in this
+ * run: an email address, or an eid, on two different certificates both
+ * Linked. One entry per pair. */
+static void collisions(struct fk_store *s, int64_t now)
+{
+    qsort(s->pending, s->n_pending, sizeof *s->pending, by_id);
+    static const struct {
+        const char *kind;
+        int ident;
+    } kinds[] = { { "email", FK_IDENT_EMAIL }, { "eid", FK_IDENT_EID } };
+    /* Linked: live, not broken, not expired, depth >= 0. */
+    sqlite3_stmt *st = prep(s, "SELECT DISTINCT me.cert, mc.fpr, c.id, c.fpr FROM ident me"
+                               " JOIN cert mc ON mc.id = me.cert"
+                               " JOIN ident o ON o.kind = me.kind AND o.value = me.value AND o.cert != me.cert"
+                               " JOIN cert c ON c.id = o.cert"
+                               " WHERE me.cert = ?1 AND me.kind = ?2"
+                               " AND mc.depth >= 0 AND mc.refusal = 0 AND mc.state = 0"
+                               " AND (mc.expires = 0 OR mc.expires > ?3)"
+                               " AND c.depth >= 0 AND c.refusal = 0 AND c.state = 0"
+                               " AND (c.expires = 0 OR c.expires > ?3)");
+    for (size_t i = 0; i < s->n_pending; i++) {
+        if (i && s->pending[i] == s->pending[i - 1])
+            continue;
+        for (size_t k = 0; k < sizeof kinds / sizeof *kinds; k++) {
+            sqlite3_reset(st);
+            sqlite3_bind_int64(st, 1, s->pending[i]);
+            sqlite3_bind_int(st, 2, kinds[k].ident);
+            sqlite3_bind_int64(st, 3, now);
+            while (sqlite3_step(st) == SQLITE_ROW) {
+                sqlite3_int64 other = sqlite3_column_int64(st, 2);
+                /* Both changed in this run: written once, by the first. */
+                if (other < s->pending[i]
+                    && bsearch(&other, s->pending, s->n_pending, sizeof *s->pending, by_id))
+                    continue;
+                struct fk_fpr me = { 0 };
+                me.len = (uint8_t)sqlite3_column_bytes(st, 1);
+                memcpy(me.b, sqlite3_column_blob(st, 1), me.len);
+                const uint8_t *o = sqlite3_column_blob(st, 3);
+                int ol = sqlite3_column_bytes(st, 3);
+                char detail[120];
+                int n = snprintf(detail, sizeof detail, "%s, with ", kinds[k].kind);
+                for (int x = 0; x < ol && n < (int)sizeof detail - 3; x++)
+                    n += snprintf(detail + n, sizeof detail - n, "%02X", o[x]);
+                journal(s, now, "collision", &me, detail);
+            }
+        }
+    }
+    sqlite3_finalize(st);
+    s->n_pending = 0;
+}
+
 static void st_mark_refusal(struct fk_store *s, sqlite3_int64 id, int refusal, int64_t now)
 {
     sqlite3_stmt *st = prep(s, "UPDATE cert SET refusal = ?1, refused_since = coalesce(refused_since, ?3)"
@@ -572,49 +635,9 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
             add_idents(st, id, &rf->uids[u]);
     sqlite3_finalize(st);
 
-    /* Collisions (§ 8): an address of this PGP ID certificate on another
-     * PGP ID certificate with another eid; this eid on another
-     * certificate. Journaled after § 5.1, with both statuses; the address
-     * never. */
-    if (outcome == FK_NEW || outcome == FK_UPDATED) {
-        static const struct {
-            const char *kind, *sql;
-            bool pgpid_only;
-        } q[] = {
-            { "email",
-              "SELECT DISTINCT c.fpr FROM ident me"
-              " JOIN ident o ON o.kind = 1 AND o.value = me.value AND o.cert != me.cert"
-              " JOIN cert c ON c.id = o.cert"
-              " WHERE me.cert = ?1 AND me.kind = 1 AND c.pgpid = 1"
-              " AND NOT EXISTS (SELECT 1 FROM ident a JOIN ident b ON a.kind = 2 AND b.kind = 2"
-              "   AND a.value = b.value WHERE a.cert = ?1 AND b.cert = c.id)",
-              true },
-            { "eid",
-              "SELECT DISTINCT c.fpr FROM ident me"
-              " JOIN ident o ON o.kind = 2 AND o.value = me.value AND o.cert != me.cert"
-              " JOIN cert c ON c.id = o.cert WHERE me.cert = ?1 AND me.kind = 2",
-              false },
-        };
-        for (size_t k = 0; k < sizeof q / sizeof *q; k++) {
-            if (q[k].pgpid_only && !pgpid)
-                continue;
-            st = prep(s, q[k].sql);
-            sqlite3_bind_int64(st, 1, id);
-            while (sqlite3_step(st) == SQLITE_ROW) {
-                if (s->n_pending == s->size_pending) {
-                    s->size_pending = s->size_pending ? 2 * s->size_pending : 16;
-                    if (!(s->pending = realloc(s->pending, s->size_pending * sizeof *s->pending)))
-                        abort();
-                }
-                struct collision *c = &s->pending[s->n_pending++];
-                c->self = *fpr;
-                c->other.len = (uint8_t)sqlite3_column_bytes(st, 0);
-                memcpy(c->other.b, sqlite3_column_blob(st, 0), c->other.len);
-                c->kind = q[k].kind;
-            }
-            sqlite3_finalize(st);
-        }
-    }
+    /* Collisions are looked for after § 5.1, when statuses are known. */
+    if (outcome == FK_NEW || outcome == FK_UPDATED)
+        pending_add(s, id);
 
     /* Its certifications, keeping their arrival times. */
     st = prep(s, "CREATE TEMP TABLE IF NOT EXISTS arrived_before (sig BLOB PRIMARY KEY, arrived INTEGER)");
@@ -1209,43 +1232,29 @@ bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t no
                  " unreachable_since = CASE WHEN ?1 >= 0 THEN NULL"
                  " ELSE coalesce(unreachable_since, ?2) END WHERE id = ?3 RETURNING fpr");
     for (size_t i = 0; i < n; i++) {
-        bool now_reachable = nodes[i].depth >= 0, was_reachable = before[i] >= 0;
-        if (nodes[i].depth == before[i] && (now_reachable || !unset[i]))
+        bool now_linked = nodes[i].depth >= 0, was_linked = before[i] >= 0;
+        if (nodes[i].depth == before[i] && (now_linked || !unset[i]))
             continue; /* nothing to write */
         sqlite3_reset(st);
         sqlite3_bind_int(st, 1, nodes[i].depth);
         sqlite3_bind_int64(st, 2, now);
         sqlite3_bind_int64(st, 3, ids[i]);
-        if (sqlite3_step(st) == SQLITE_ROW && now_reachable != was_reachable) {
+        if (sqlite3_step(st) == SQLITE_ROW && now_linked != was_linked) {
             struct fk_fpr f = { 0 };
             f.len = (uint8_t)sqlite3_column_bytes(st, 0);
             memcpy(f.b, sqlite3_column_blob(st, 0), f.len);
             char depth[32] = "";
-            if (now_reachable)
+            if (now_linked)
                 snprintf(depth, sizeof depth, "depth %d", nodes[i].depth);
             sqlite3_reset(st); /* finish the statement before the next one */
-            journal(s, now, now_reachable ? "linked" : "unlinked", &f, depth);
+            journal(s, now, now_linked ? "linked" : "unlinked", &f, depth);
+            if (now_linked)
+                pending_add(s, ids[i]);
         }
     }
     sqlite3_finalize(st);
 
-    /* The collisions found meanwhile, with the statuses just computed:
-     * "email: U, with <FPR>: L". */
-    for (size_t i = 0; i < s->n_pending; i++) {
-        const struct collision *c = &s->pending[i];
-        struct fk_status a, b;
-        fk_store_status(s, &c->self, &a);
-        fk_store_status(s, &c->other, &b);
-        if (!a.found || !b.found)
-            continue;
-        char detail[160];
-        int k = snprintf(detail, sizeof detail, "%s: %c, with ", c->kind, a.status);
-        for (size_t x = 0; x < c->other.len && k < (int)sizeof detail - 8; x++)
-            k += snprintf(detail + k, sizeof detail - k, "%02X", c->other.b[x]);
-        snprintf(detail + k, sizeof detail - k, ": %c", b.status);
-        journal(s, now, "collision", &c->self, detail);
-    }
-    s->n_pending = 0;
+    collisions(s, now);
     free(before);
     free(unset);
     free(edges);

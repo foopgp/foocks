@@ -177,11 +177,10 @@ int main(int argc, char **argv)
     char detail[160] = "";
     fk_store_log(s, t0, 0, 1000000, collision_detail, detail);
     char want[160];
-    int k = snprintf(want, sizeof want, "email: L, with ");
-    for (size_t i = 0; i < by("COLL1")->fpr.len; i++)
-        k += snprintf(want + k, sizeof want - k, "%02X", by("COLL1")->fpr.b[i]);
-    snprintf(want + k, sizeof want - k, ": L");
-    CHECK(!strcmp(detail, want), "journal: an email collision, both Linked");
+    int k = snprintf(want, sizeof want, "email, with ");
+    for (size_t i = 0; i < by("COLL2")->fpr.len; i++)
+        k += snprintf(want + k, sizeof want - k, "%02X", by("COLL2")->fpr.b[i]);
+    CHECK(!strcmp(detail, want), "journal: an email collision of two Linked certificates, once");
     CHECK(events(s, "new", t0) > 0 && events(s, "refused", t0) == 4, "journal: the submission");
 
     /* The revoked certificate, stripped: one uid (its eid), no subkey. */
@@ -224,8 +223,8 @@ int main(int argc, char **argv)
     done(s);
 
     /* New rules: pgpid_only. The certificates no longer in PGP ID format
-     * are Broken: out of the web, kept broken_retention (as expired
-     * certificates: 2 years), then gone. */
+     * are Broken: out of the web, kept broken_retention (3 months), then
+     * gone. */
     s = fresh();
     fk_store_submit(s, &rules, policy, t0, kdata, klen, NULL, NULL);
     CHECK(depth(s, "LEG") == 1 && depth(s, "LEGB") == 2, "legacy certificates linked before");
@@ -240,7 +239,7 @@ int main(int argc, char **argv)
           "statuses L, E, R");
     fk_store_clean(s, &strict, policy, t0 + 62 * DAY, NULL, NULL);
     CHECK(present(s, "LEG") && present(s, "NOFN"), "new rules: Broken ones kept past the grace period");
-    fk_store_clean(s, &strict, policy, t0 + 2 * 365 * DAY + 2 * DAY, NULL, NULL);
+    fk_store_clean(s, &strict, policy, t0 + 92 * DAY, NULL, NULL);
     CHECK(!present(s, "LEG") && !present(s, "LEGB") && !present(s, "TWOEID") && !present(s, "NOFN"),
           "new rules: Broken ones gone after broken_retention");
     CHECK(depth(s, "A") == 1 && depth(s, "COLL1") == 1, "new rules: the others stay");

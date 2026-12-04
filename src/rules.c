@@ -24,7 +24,7 @@ void fk_rules_default(struct fk_rules *r)
     r->grace_period = 60 * 86400;
     r->revoked_retention = 365 * 86400;
     r->expired_retention = 2 * 365 * 86400;
-    r->broken_retention = 2 * 365 * 86400;
+    r->broken_retention = 90 * 86400;
     r->log_retention = 3 * 365 * 86400;
 }
 

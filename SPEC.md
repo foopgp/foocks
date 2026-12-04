@@ -203,8 +203,7 @@ others. To be designed with the beedjis weights, not before.
   `expired_certifiers_count` (default `false`) is set: then the
   certifications it made before its expiry still count.
 - **Broken certificates** (§ 3.2) are kept as they are for
-  `broken_retention` (default: as `expired_retention`, 2 years) after they
-  broke, then deleted; mending one (a new email uid, say) makes it Linked
+  `broken_retention` (default 3 months) after they broke, then deleted; mending one (a new email uid, say) makes it Linked
   or Unlinked again.
 - A deleted certificate is **forgotten**: no list of deleted fingerprints is
   kept. It may come back legitimately (a test entity put to use later, a
@@ -320,7 +319,7 @@ Nothing is sent where the holder is in doubt.
 
 | Event | To |
 |---|---|
-| Collision: one email address on PGP ID certificates with different eids, or one eid on different certificates | admins; holders of the **linked** certificates involved |
+| Collision: one email address, or one eid, on two different certificates both Linked (§ 2) | admins; holders of the certificates involved |
 | A linked certificate becomes unlinked; and before its deletion | its holder |
 | Deletion at the holder's request | its holder (confirmation) |
 | Periodic summary (§ 10) | admins |
@@ -399,10 +398,10 @@ on.
 foocks keeps its own journal, in the store, not through syslog: it serves it
 (`/pks/log`, § 6.1) and deletes its entries after `log_retention` (default 3
 years). One entry per event: submission (new / updated / unchanged / refused
-+ reason / failed + the backend's message); collision, `email` or `eid`,
-with the other certificate's fingerprint and the LUERB status (§ 2) of
-both (`email: U, with <fingerprint>: L`), so that the mail it calls for
-can be sent to all of them (§ 8); linked at depth N, unlinked; broken
++ reason / failed + the backend's message); collision (§ 8), `email` or `eid`,
+with the other certificate's fingerprint (`email, with <fingerprint>`),
+looked for when a certificate changes or becomes Linked, one entry per
+pair, so that the mail it calls for can be sent to all of them; linked at depth N, unlinked; broken
 (+ reason), mended; deletion by the rules (+ reason); removal from the
 backend by another program; mail sent (kind, recipient fingerprint);
 submission passed on to a peer; catching up with a peer. Certificates are named by their fingerprints (v4 or v6) only:

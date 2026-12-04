@@ -40,7 +40,7 @@ struct fk_conf {
     int64_t grace_period;
     int64_t revoked_retention;
     int64_t expired_retention;
-    int64_t broken_retention; /* -1: as expired_retention */
+    int64_t broken_retention;
     struct fk_strlist blocklist;
     /* deletion by the holder (§ 5.3) */
     int64_t delete_window;

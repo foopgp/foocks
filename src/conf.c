@@ -43,12 +43,12 @@ static const struct directive table[] = {
       "name several machines answer for (SPEC § 9.2). Default: the host name." },
     { "listen", STRING, AT(listen), "127.0.0.1:11371", LOCAL,
       "Address and port foocksd listens on, behind a TLS reverse proxy." },
-    { "store", STRING, AT(store), "sqlite:/var/lib/foocks/foocks.db", LOCAL,
+    { "store", STRING, AT(store), "certd:/var/lib/foocks/pgp.cert.d", LOCAL,
       "Where the certificates are kept: BACKEND:LOCATION (SPEC § 7).\n"
-      "  sqlite:PATH   the fastest, the default.\n"
-      "  certd:DIR     Sequoia's pgp.cert.d, shared with sq: a bulk import\n"
-      "                takes twice as long (one file per certificate); adding\n"
-      "                one certificate, as long as with sqlite.\n"
+      "  certd:DIR     Sequoia's pgp.cert.d, shared with sq, the default: a\n"
+      "                bulk import takes twice as long as with sqlite (one file\n"
+      "                per certificate); adding one certificate, as long.\n"
+      "  sqlite:PATH   the fastest, the certificates in the index itself.\n"
       "  keybox:FILE   GnuPG's pubring.kbx, shared with gpg: the whole file is\n"
       "                rewritten at each submission (0.2 s with 5 000\n"
       "                certificates, 0.7 s with 20 000), and what GnuPG cannot\n"

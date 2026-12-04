@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 cmake_minimum_required(VERSION 3.25)
 project(foocks VERSION 0.0.1 LANGUAGES C)
+include(GNUInstallDirs)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -97,7 +98,7 @@ find_package(CURL REQUIRED)
 add_executable(foocksd src/foocksd.c src/peers.c)
 target_include_directories(foocksd PRIVATE ${MHD_INCLUDE_DIR})
 target_link_libraries(foocksd foocks_core ${MHD_LIBRARY} CURL::libcurl Threads::Threads)
-install(TARGETS foocksd DESTINATION ${CMAKE_INSTALL_PREFIX}/sbin)
+install(TARGETS foocksd DESTINATION ${CMAKE_INSTALL_SBINDIR})
 
 add_executable(foocks src/foocks.c)
 target_link_libraries(foocks foocks_core)
@@ -109,8 +110,8 @@ add_custom_command(
   DEPENDS foocks
   VERBATIM)
 add_custom_target(default_conf ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/000-default.conf)
-install(TARGETS foocks DESTINATION ${CMAKE_INSTALL_PREFIX}/bin)
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/000-default.conf DESTINATION /etc/foocks/conf.d)
+install(TARGETS foocks DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/000-default.conf DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/foocks/conf.d)
 
 add_executable(conf_test tests/conf_test.c)
 target_link_libraries(conf_test foocks_core)

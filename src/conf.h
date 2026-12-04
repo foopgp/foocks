@@ -59,6 +59,7 @@ struct fk_conf {
     char *mail_sign_key;
     char *mta;
     int64_t report_period;
+    int64_t clean_period;
 };
 
 /* The defaults of every directive. */

@@ -7,12 +7,14 @@ the server's trust roots.
 Being written: [SPEC.md](SPEC.md) says what foocks does,
 [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) how the code is cut. So far,
 `sq/`: the layer over Sequoia, with its C interface `sq/foocks_sq.h`;
-`src/`: the rules of SPEC.md § 3 and § 5.1.
+`src/`: the rules, the store and its backends, the configuration, the
+journal, the `foocks` command and the `foocksd` server.
 
 ## Building and testing
 
-Needs CMake, a C17 compiler, cargo, OpenSSL and zlib, and the Rust crates
-of Sequoia as Debian packages them (`librust-sequoia-openpgp-dev`). cargo
+Needs CMake, a C17 compiler, cargo, OpenSSL, zlib, SQLite
+(`libsqlite3-dev`), libmicrohttpd (`libmicrohttpd-dev`), and the Rust
+crates of Sequoia as Debian packages them (`librust-sequoia-openpgp-dev`). cargo
 runs offline; point `CARGO_HOME` at a configuration that replaces crates.io
 with `/usr/share/cargo/registry`.
 

@@ -84,6 +84,8 @@ struct fsq_facts {
     int64_t created;
     int64_t expires;    /* 0: does not expire */
     int64_t revoked_at; /* FSQ_REVOKED: when (the latest revocation), else 0 */
+    int pk_algo;        /* the primary key's, RFC 9580 § 9.1 */
+    int bits;           /* the primary key's size, 0 if unknown */
     size_t n_uids;
     const struct fsq_uid *uids;
     size_t n_certifications;
@@ -91,6 +93,10 @@ struct fsq_facts {
     size_t n_subkeys;
     const struct fsq_subkey *subkeys;
 };
+
+/* DATA (binary certificates) in one ASCII-armored public key block. Free
+ * with fsq_bytes_free(). 0, or -1. */
+int fsq_armor(const uint8_t *data, size_t len, uint8_t **out, size_t *out_len);
 
 /* DATA without its ASCII armor, if it has one (else a copy). Free with
  * fsq_bytes_free(). 0, or -1 if the armor cannot be read. */

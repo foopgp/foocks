@@ -74,6 +74,21 @@ typedef void (*fk_log_cb)(void *ctx, int64_t seq, int64_t time, const char *even
                           const char *detail);
 long fk_store_log(struct fk_store *s, int64_t from, int64_t to, long limit, fk_log_cb cb, void *ctx);
 
+/* Statistics (/pks/stats, SPEC § 6.1). */
+struct fk_stats {
+    long certificates;
+    long status[5];       /* L, U, E, R, B */
+    long version[8];      /* by key version */
+    long depth[16];       /* Linked, by depth (the last: 15 and more) */
+    long certifications;  /* kept, counted for links */
+    long events_day;      /* journal entries in the last 24 hours */
+    long submitted_day;   /* of which submissions */
+    long deleted_day;     /* of which deletions by the rules */
+};
+
+#define FK_STATUSES "LUERB"
+bool fk_store_stats(struct fk_store *s, int64_t now, struct fk_stats *out);
+
 /* What the store knows of the certificate FPR. */
 struct fk_status {
     bool found;
@@ -91,9 +106,13 @@ bool fk_store_status(struct fk_store *s, const struct fk_fpr *fpr, struct fk_sta
  * ID (8, 20 or 32 bytes), as stored, binary. Free with free(). */
 bool fk_store_get(struct fk_store *s, const uint8_t *id, size_t len, uint8_t **out, size_t *outlen);
 
+/* The fingerprints of the certificates whose primary key or a subkey has
+ * this fingerprint or key ID (8, 20 or 32 bytes), at most MAX. */
+size_t fk_store_find_id(struct fk_store *s, const uint8_t *id, size_t len, struct fk_fpr *out, size_t max);
+
 /* The fingerprints of the certificates carrying the email address, eid or
  * name TEXT (exact; the address case-insensitive), at most MAX. */
-enum fk_ident { FK_IDENT_EMAIL = 1, FK_IDENT_EID = 2, FK_IDENT_FN = 3 };
+enum fk_ident { FK_IDENT_EMAIL = 1, FK_IDENT_EID = 2, FK_IDENT_FN = 3, FK_IDENT_UID = 4 /* whole */ };
 size_t fk_store_search(struct fk_store *s, enum fk_ident kind, const char *text,
                        struct fk_fpr *out, size_t max);
 

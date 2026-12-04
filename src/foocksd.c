@@ -1,0 +1,479 @@
+/* foocksd - the key server (SPEC.md § 6, § 11, § 12.2).
+ *
+ * Copyright 2026 Jean-Jacques Brucker (u4sRyUhEbNU5OwyLEjfSwaXAe_42.17-002.76) <jjbrucker@foopgp.org>
+ * Copyright 2026 Mnêmê (u5001777236237.945e_43.30_005.38 claude-opus-5-5) <mneme@foopgp.org>
+ *
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * The network around hkp.c: libmicrohttpd, one thread for the requests,
+ * the main thread for the cleaning runs and the signals; a mutex keeps
+ * them apart on the store. Request rates limited per client address (IPv6
+ * by /64), the peers exempt; X-Forwarded-For believed from the trusted
+ * proxies only. Meant to run behind a TLS reverse proxy, under systemd.
+ */
+#include "conf.h"
+#include "hkp.h"
+#include "util.h"
+
+#include <arpa/inet.h>
+#include <errno.h>
+#include <microhttpd.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#define MAX_BODY (16 << 20) /* a submission larger than this: 413 */
+
+static const char *conf_dir = FK_CONF_DIR;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static volatile sig_atomic_t stop, reload;
+
+static struct fk_conf conf;
+static struct fk_rules rules;
+static struct fk_fprlist blocked;
+static fsq_policy *policy;
+static struct fk_server server;
+
+/* ----- addresses ----- */
+
+/* A client, as rate limits see it: an IPv4 address, or an IPv6 /64. */
+struct who {
+    uint8_t b[8];
+    uint8_t v6;
+};
+
+static bool who_of(const char *text, struct who *w)
+{
+    struct in_addr a4;
+    struct in6_addr a6;
+    memset(w, 0, sizeof *w);
+    if (inet_pton(AF_INET, text, &a4) == 1) {
+        memcpy(w->b, &a4, 4);
+        return true;
+    }
+    if (inet_pton(AF_INET6, text, &a6) == 1) {
+        memcpy(w->b, &a6, 8);
+        w->v6 = 1;
+        return true;
+    }
+    return false;
+}
+
+static void who_of_sockaddr(const struct sockaddr *sa, struct who *w)
+{
+    memset(w, 0, sizeof *w);
+    if (sa->sa_family == AF_INET) {
+        memcpy(w->b, &((const struct sockaddr_in *)sa)->sin_addr, 4);
+    } else if (sa->sa_family == AF_INET6) {
+        const struct in6_addr *a = &((const struct sockaddr_in6 *)sa)->sin6_addr;
+        if (IN6_IS_ADDR_V4MAPPED(a)) {
+            memcpy(w->b, a->s6_addr + 12, 4);
+        } else {
+            memcpy(w->b, a->s6_addr, 8);
+            w->v6 = 1;
+        }
+    }
+}
+
+static bool same(const struct who *a, const struct who *b)
+{
+    return a->v6 == b->v6 && !memcmp(a->b, b->b, sizeof a->b);
+}
+
+/* The peers' addresses: their names resolved at start and at each cleaning
+ * run (a machine of a pool may move). */
+static struct who *peers;
+static size_t n_peers;
+
+static void resolve_peers(void)
+{
+    struct who *list = NULL;
+    size_t n = 0;
+    for (size_t i = 0; i < conf.peer.n; i++) {
+        const char *url = conf.peer.v[i];
+        const char *host = strstr(url, "://") + 3;
+        char name[256];
+        size_t len = strcspn(host, ":");
+        if (*host == '[') {
+            host++;
+            len = strcspn(host, "]");
+        }
+        snprintf(name, sizeof name, "%.*s", (int)len, host);
+        struct addrinfo *res = NULL, hints = { .ai_socktype = SOCK_STREAM };
+        if (getaddrinfo(name, NULL, &hints, &res))
+            continue;
+        for (struct addrinfo *r = res; r; r = r->ai_next) {
+            if (!(list = realloc(list, (n + 1) * sizeof *list)))
+                abort();
+            who_of_sockaddr(r->ai_addr, &list[n++]);
+        }
+        freeaddrinfo(res);
+    }
+    free(peers);
+    peers = list;
+    n_peers = n;
+}
+
+static bool is_peer(const struct who *w)
+{
+    for (size_t i = 0; i < n_peers; i++)
+        if (same(&peers[i], w))
+            return true;
+    return false;
+}
+
+static bool is_trusted_proxy(const struct who *w)
+{
+    for (size_t i = 0; i < conf.trusted_proxy.n; i++) {
+        struct who p;
+        if (who_of(conf.trusted_proxy.v[i], &p) && same(&p, w))
+            return true;
+    }
+    return false;
+}
+
+/* ----- rate limits (§ 12.2) ----- */
+
+#define SLOTS 8192
+
+struct slot {
+    struct who who;
+    int64_t window; /* start of the window counted */
+    unsigned get, post;
+    bool used;
+};
+
+static struct slot slots[SLOTS];
+
+/* Count a request of WHO; false when over the limit. A fixed window per
+ * client: small, and enough against floods. */
+static bool allowed(const struct who *w, bool post, int64_t now, int64_t *retry)
+{
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < sizeof w->b; i++)
+        h = (h ^ w->b[i]) * 16777619u;
+    h = (h ^ w->v6) * 16777619u;
+    struct slot *s = NULL;
+    for (size_t k = 0; k < 16; k++) {
+        struct slot *c = &slots[(h + k) % SLOTS];
+        if (c->used && same(&c->who, w)) {
+            s = c;
+            break;
+        }
+        if (!s && (!c->used || now - c->window >= conf.rate_window))
+            s = c; /* a free or stale slot, unless the client is further on */
+    }
+    if (!s)
+        return true; /* table full there: let it through rather than refuse */
+    if (!s->used || !same(&s->who, w) || now - s->window >= conf.rate_window) {
+        *s = (struct slot){ *w, now, 0, 0, true };
+    }
+    unsigned *n = post ? &s->post : &s->get;
+    unsigned limit = post ? conf.rate_post : conf.rate_get;
+    if (*n >= limit) {
+        *retry = s->window + conf.rate_window - now;
+        return false;
+    }
+    (*n)++;
+    return true;
+}
+
+/* ----- requests ----- */
+
+struct body {
+    char *data;
+    size_t len;
+    bool too_large;
+};
+
+struct args {
+    struct fk_arg *v;
+    size_t n;
+};
+
+static enum MHD_Result collect_arg(void *cls, enum MHD_ValueKind kind, const char *key, const char *value)
+{
+    struct args *a = cls;
+    (void)kind;
+    if (!(a->v = realloc(a->v, (a->n + 1) * sizeof *a->v)))
+        abort();
+    a->v[a->n++] = (struct fk_arg){ key, value ? value : "" };
+    return MHD_YES;
+}
+
+/* The client: the connection's address, or what a trusted proxy says. */
+static void client(struct MHD_Connection *c, struct who *w)
+{
+    const union MHD_ConnectionInfo *ci = MHD_get_connection_info(c, MHD_CONNECTION_INFO_CLIENT_ADDRESS);
+    memset(w, 0, sizeof *w);
+    if (ci && ci->client_addr)
+        who_of_sockaddr(ci->client_addr, w);
+    const char *xff = MHD_lookup_connection_value(c, MHD_HEADER_KIND, "X-Forwarded-For");
+    if (xff && is_trusted_proxy(w)) {
+        /* The last address is the one our proxy added. */
+        const char *last = strrchr(xff, ',');
+        char addr[64];
+        snprintf(addr, sizeof addr, "%s", last ? last + 1 : xff);
+        char *a = addr;
+        while (*a == ' ')
+            a++;
+        a[strcspn(a, " ")] = 0;
+        struct who fw;
+        if (who_of(a, &fw))
+            *w = fw;
+    }
+}
+
+static enum MHD_Result reply(struct MHD_Connection *c, struct fk_response *rs, int64_t retry)
+{
+    struct MHD_Response *r =
+        MHD_create_response_from_buffer_with_free_callback(rs->len, rs->body, &free);
+    rs->body = NULL;
+    MHD_add_response_header(r, "Content-Type", rs->content_type ? rs->content_type : "text/plain");
+    MHD_add_response_header(r, "Access-Control-Allow-Origin", "*");
+    MHD_add_response_header(r, "Server", "foocks");
+    if (rs->multi_search)
+        MHD_add_response_header(r, "X-HKP-Multi-Search", "100");
+    if (retry > 0) {
+        char s[32];
+        snprintf(s, sizeof s, "%lld", (long long)retry);
+        MHD_add_response_header(r, "Retry-After", s);
+    }
+    enum MHD_Result ret = MHD_queue_response(c, (unsigned)rs->status, r);
+    MHD_destroy_response(r);
+    return ret;
+}
+
+static enum MHD_Result handle(void *cls, struct MHD_Connection *c, const char *url, const char *method,
+                              const char *version, const char *upload, size_t *upload_size, void **state)
+{
+    (void)cls, (void)version;
+    struct body *b = *state;
+    if (!b) { /* the headers: nothing yet */
+        if (!(b = calloc(1, sizeof *b)))
+            abort();
+        *state = b;
+        return MHD_YES;
+    }
+    if (*upload_size) { /* a piece of the body */
+        if (b->len + *upload_size > MAX_BODY) {
+            b->too_large = true;
+        } else {
+            if (!(b->data = realloc(b->data, b->len + *upload_size + 1)))
+                abort();
+            memcpy(b->data + b->len, upload, *upload_size);
+            b->len += *upload_size;
+        }
+        *upload_size = 0;
+        return MHD_YES;
+    }
+
+    int64_t now = time(NULL), retry = 0;
+    struct fk_response rs = { 0 };
+    struct who w;
+    bool post = !strcmp(method, "POST");
+    enum MHD_Result ret;
+    pthread_mutex_lock(&lock);
+    client(c, &w); /* reads the trusted proxies, which a reload replaces */
+    if (b->too_large) {
+        rs.status = 413;
+        rs.body = strdup("Submission too large\n");
+        rs.len = strlen(rs.body);
+        rs.content_type = "text/plain";
+    } else if (!is_peer(&w) && !allowed(&w, post, now, &retry)) {
+        rs.status = 429;
+        rs.body = strdup("Too many requests\n");
+        rs.len = strlen(rs.body);
+        rs.content_type = "text/plain";
+    } else {
+        struct args a = { NULL, 0 };
+        MHD_get_connection_values(c, MHD_GET_ARGUMENT_KIND, collect_arg, &a);
+        struct fk_request rq = { method, url, a.v, a.n, b->data ? b->data : "", b->len };
+        fk_hkp_handle(&server, &rq, now, &rs);
+        free(a.v);
+    }
+    pthread_mutex_unlock(&lock);
+    ret = reply(c, &rs, retry);
+    fk_response_free(&rs);
+    return ret;
+}
+
+static void done(void *cls, struct MHD_Connection *c, void **state, enum MHD_RequestTerminationCode code)
+{
+    (void)cls, (void)c, (void)code;
+    struct body *b = *state;
+    if (b) {
+        free(b->data);
+        free(b);
+    }
+    *state = NULL;
+}
+
+/* ----- configuration ----- */
+
+static bool load(void)
+{
+    char err[1024];
+    struct fk_conf c;
+    struct fk_fprlist bl;
+    fk_conf_init(&c);
+    if (!fk_conf_load_dir(&c, conf_dir, err, sizeof err) || !fk_conf_blocklist(&c, &bl, err, sizeof err)) {
+        fprintf(stderr, "foocksd: Error: %s\n", err);
+        fk_conf_free(&c);
+        return false;
+    }
+    if (conf.store && strcmp(conf.store, c.store))
+        fprintf(stderr, "foocksd: Warning: store changed: restart to use it\n");
+    fk_conf_free(&conf);
+    free(blocked.v);
+    conf = c;
+    blocked = bl;
+    fk_conf_rules(&conf, &rules);
+    rules.blocked = blocked.v;
+    rules.n_blocked = blocked.n;
+    fsq_policy_free(policy);
+    policy = fsq_policy_new(conf.accept_sha1);
+    server.conf = &conf;
+    server.rules = &rules;
+    server.policy = policy;
+    resolve_peers();
+    return true;
+}
+
+static void on_signal(int sig)
+{
+    if (sig == SIGHUP)
+        reload = 1;
+    else
+        stop = 1;
+}
+
+/* LISTEN, ADDRESS:PORT or [ADDRESS]:PORT, into SS. */
+static bool listen_addr(const char *listen, struct sockaddr_storage *ss, socklen_t *len)
+{
+    char host[128];
+    const char *port;
+    if (*listen == '[') {
+        const char *close = strchr(listen, ']');
+        if (!close || close[1] != ':')
+            return false;
+        snprintf(host, sizeof host, "%.*s", (int)(close - listen - 1), listen + 1);
+        port = close + 2;
+    } else {
+        const char *colon = strrchr(listen, ':');
+        if (!colon)
+            return false;
+        snprintf(host, sizeof host, "%.*s", (int)(colon - listen), listen);
+        port = colon + 1;
+    }
+    struct addrinfo *res = NULL, hints = { .ai_socktype = SOCK_STREAM, .ai_flags = AI_NUMERICHOST };
+    if (getaddrinfo(host, port, &hints, &res))
+        return false;
+    memcpy(ss, res->ai_addr, res->ai_addrlen);
+    *len = res->ai_addrlen;
+    freeaddrinfo(res);
+    return true;
+}
+
+static void cleaning_run(void)
+{
+    pthread_mutex_lock(&lock);
+    int64_t now = time(NULL);
+    long synced = fk_store_sync(server.store, &rules, policy, now, NULL, NULL);
+    long deleted = synced < 0 ? -1 : fk_store_clean(server.store, &rules, policy, now, NULL, NULL);
+    resolve_peers();
+    pthread_mutex_unlock(&lock);
+    if (synced < 0 || deleted < 0)
+        fprintf(stderr, "foocksd: Error: the cleaning run failed\n");
+}
+
+static void help(void)
+{
+    printf("Usage: foocksd [OPTIONS]\n"
+           "The foocks key server: HKP and /pks/conf, /pks/stats, /pks/log, on the\n"
+           "address of the listen directive, behind a TLS reverse proxy. SIGHUP\n"
+           "reloads the configuration, SIGTERM stops.\n"
+           "\n"
+           "OPTIONS:\n"
+           "  -c, --conf DIR    Configuration directory - Default: %s\n"
+           "  -h, --help        Print this help\n",
+           FK_CONF_DIR);
+}
+
+int main(int argc, char **argv)
+{
+    for (int i = 1; i < argc; i++) {
+        if ((!strcmp(argv[i], "-c") || !strcmp(argv[i], "--conf")) && i + 1 < argc) {
+            conf_dir = argv[++i];
+        } else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
+            help();
+            return 0;
+        } else {
+            fprintf(stderr, "foocksd: Error: Unrecognized option '%s'.\nTry 'foocksd --help'.\n", argv[i]);
+            return 2;
+        }
+    }
+    if (!load())
+        return 1;
+    char err[1024];
+    if (!(server.store = fk_store_open(conf.store, err, sizeof err))) {
+        fprintf(stderr, "foocksd: Error: %s\n", err);
+        return 1;
+    }
+    struct sockaddr_storage ss;
+    socklen_t sslen;
+    if (!listen_addr(conf.listen, &ss, &sslen)) {
+        fprintf(stderr, "foocksd: Error: listen '%s': expected ADDRESS:PORT\n", conf.listen);
+        return 1;
+    }
+    cleaning_run(); /* sync with the backend, and clean, before serving */
+
+    struct sigaction sa = { .sa_handler = on_signal };
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
+    signal(SIGPIPE, SIG_IGN);
+
+    unsigned flags = MHD_USE_INTERNAL_POLLING_THREAD | MHD_USE_ERROR_LOG
+                     | (ss.ss_family == AF_INET6 ? MHD_USE_IPv6 : 0);
+    struct MHD_Daemon *d = MHD_start_daemon(flags, 0, NULL, NULL, handle, NULL, MHD_OPTION_SOCK_ADDR,
+                                            (struct sockaddr *)&ss, MHD_OPTION_NOTIFY_COMPLETED, done, NULL,
+                                            MHD_OPTION_CONNECTION_TIMEOUT, 30u, MHD_OPTION_END);
+    if (!d) {
+        fprintf(stderr, "foocksd: Error: cannot listen on %s\n", conf.listen);
+        return 1;
+    }
+    fprintf(stderr, "foocksd: listening on %s\n", conf.listen);
+
+    int64_t next = time(NULL) + conf.clean_period;
+    while (!stop) {
+        sleep(1);
+        if (reload) {
+            reload = 0;
+            pthread_mutex_lock(&lock);
+            bool ok = load();
+            pthread_mutex_unlock(&lock);
+            fprintf(stderr, "foocksd: configuration %s\n", ok ? "reloaded" : "kept: the new one has an error");
+            next = time(NULL);
+        }
+        if (time(NULL) >= next) {
+            cleaning_run();
+            next = time(NULL) + conf.clean_period;
+        }
+    }
+    MHD_stop_daemon(d);
+    fk_store_close(server.store);
+    fsq_policy_free(policy);
+    free(blocked.v);
+    free(peers);
+    fk_conf_free(&conf);
+    fprintf(stderr, "foocksd: stopped\n");
+    return 0;
+}

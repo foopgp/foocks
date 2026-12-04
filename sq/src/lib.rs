@@ -57,6 +57,8 @@ pub struct FsqFacts {
     created: i64,
     expires: i64,
     revoked_at: i64,
+    pk_algo: c_int,
+    bits: c_int,
     n_uids: usize,
     uids: *const FsqUid,
     n_certifications: usize,
@@ -196,6 +198,31 @@ pub unsafe extern "C" fn fsq_parse(data: *const u8, len: usize, cb: Option<FsqCe
 pub unsafe extern "C" fn fsq_cert_free(cert: *mut FsqCert) {
     if !cert.is_null() {
         drop(Box::from_raw(cert));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fsq_armor(data: *const u8, len: usize, out: *mut *mut u8, out_len: *mut usize) -> c_int {
+    if data.is_null() || out.is_null() || out_len.is_null() {
+        return -1;
+    }
+    let bytes = std::slice::from_raw_parts(data, len);
+    let r = guard(None, || {
+        use std::io::Write;
+        let mut v = Vec::new();
+        let mut w = openpgp::armor::Writer::new(&mut v, openpgp::armor::Kind::PublicKey).ok()?;
+        w.write_all(bytes).ok()?;
+        w.finalize().ok()?;
+        Some(v)
+    });
+    match r {
+        Some(v) => {
+            let b = v.into_boxed_slice();
+            *out_len = b.len();
+            *out = Box::into_raw(b) as *mut u8;
+            0
+        }
+        None => -1,
     }
 }
 
@@ -343,6 +370,8 @@ pub unsafe extern "C" fn fsq_cert_facts(cert: *mut FsqCert, policy: *const FsqPo
             created: secs(pk.creation_time()),
             expires,
             revoked_at,
+            pk_algo: u8::from(pk.pk_algo()) as c_int,
+            bits: pk.mpis().bits().unwrap_or(0) as c_int,
             n_uids: uids.len(),
             uids: uids.as_ptr(),
             n_certifications: certifications.len(),

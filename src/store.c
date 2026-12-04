@@ -320,6 +320,17 @@ static void add_idents(sqlite3_stmt *st, sqlite3_int64 cert, const struct fsq_ui
                     *p += 'a' - 'A';
         }
     }
+    /* The whole uid, in lower case, for HKP's text searches. */
+    char whole[1024];
+    size_t wl = u->len < sizeof whole - 1 ? u->len : sizeof whole - 1;
+    for (size_t i = 0; i < wl; i++)
+        whole[i] = (u->value[i] >= 'A' && u->value[i] <= 'Z') ? (char)(u->value[i] + 'a' - 'A') : (char)u->value[i];
+    whole[wl] = 0;
+    sqlite3_reset(st);
+    sqlite3_bind_int(st, 1, FK_IDENT_UID);
+    sqlite3_bind_text(st, 2, whole, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 3, cert);
+    sqlite3_step(st);
     if (!kind)
         return;
     sqlite3_reset(st);
@@ -360,6 +371,8 @@ static int by_id(const void *a, const void *b)
  * Linked. One entry per pair. */
 static void collisions(struct fk_store *s, int64_t now)
 {
+    if (!s->n_pending)
+        return;
     qsort(s->pending, s->n_pending, sizeof *s->pending, by_id);
     static const struct {
         const char *kind;
@@ -1275,6 +1288,41 @@ bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t no
 
 /* ----- reading ----- */
 
+bool fk_store_stats(struct fk_store *s, int64_t now, struct fk_stats *out)
+{
+    memset(out, 0, sizeof *out);
+    sqlite3_stmt *st = prep(s, "SELECT state, refusal, expires, depth, version FROM cert");
+    if (!st)
+        return false;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        int depth = sqlite3_column_int(st, 3), version = sqlite3_column_int(st, 4);
+        char l = letter(sqlite3_column_int(st, 0), sqlite3_column_int(st, 1), sqlite3_column_int64(st, 2), depth,
+                        now);
+        out->certificates++;
+        out->status[strchr(FK_STATUSES, l) - FK_STATUSES]++;
+        if (version >= 0 && version < 8)
+            out->version[version]++;
+        if (l == 'L')
+            out->depth[depth < 15 ? depth : 15]++;
+    }
+    sqlite3_finalize(st);
+    st = prep(s, "SELECT count(*) FROM certification WHERE keep = ?");
+    sqlite3_bind_int(st, 1, FK_COUNTED);
+    if (sqlite3_step(st) == SQLITE_ROW)
+        out->certifications = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    st = prep(s, "SELECT count(*), sum(event IN ('new', 'updated', 'unchanged', 'refused', 'failed')),"
+                 " sum(event = 'deleted') FROM journal WHERE time > ?");
+    sqlite3_bind_int64(st, 1, now - 86400);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        out->events_day = sqlite3_column_int64(st, 0);
+        out->submitted_day = sqlite3_column_int64(st, 1);
+        out->deleted_day = sqlite3_column_int64(st, 2);
+    }
+    sqlite3_finalize(st);
+    return true;
+}
+
 long fk_store_log(struct fk_store *s, int64_t from, int64_t to, long limit, fk_log_cb cb, void *ctx)
 {
     sqlite3_stmt *st = prep(s, "SELECT seq, time, event, fpr, detail FROM journal"
@@ -1358,6 +1406,26 @@ bool fk_store_get(struct fk_store *s, const uint8_t *id, size_t len, uint8_t **o
     return found;
 }
 
+size_t fk_store_find_id(struct fk_store *s, const uint8_t *id, size_t len, struct fk_fpr *out, size_t max)
+{
+    sqlite3_stmt *st = prep(s, len == 8 ? "SELECT DISTINCT c.fpr FROM key k JOIN cert c ON c.id = k.cert WHERE k.keyid = ?"
+                                        : "SELECT DISTINCT c.fpr FROM key k JOIN cert c ON c.id = k.cert WHERE k.fpr = ?");
+    size_t n = 0;
+    if (!st)
+        return 0;
+    sqlite3_bind_blob(st, 1, id, (int)len, SQLITE_STATIC);
+    while (n < max && sqlite3_step(st) == SQLITE_ROW) {
+        size_t l = (size_t)sqlite3_column_bytes(st, 0);
+        if (l != 20 && l != 32)
+            continue;
+        out[n].len = (uint8_t)l;
+        memcpy(out[n].b, sqlite3_column_blob(st, 0), l);
+        n++;
+    }
+    sqlite3_finalize(st);
+    return n;
+}
+
 size_t fk_store_search(struct fk_store *s, enum fk_ident kind, const char *text, struct fk_fpr *out, size_t max)
 {
     sqlite3_stmt *st = prep(s, "SELECT DISTINCT c.fpr FROM ident i JOIN cert c ON c.id = i.cert"
@@ -1367,7 +1435,7 @@ size_t fk_store_search(struct fk_store *s, enum fk_ident kind, const char *text,
         return 0;
     char low[1024];
     snprintf(low, sizeof low, "%s", text);
-    if (kind == FK_IDENT_EMAIL)
+    if (kind == FK_IDENT_EMAIL || kind == FK_IDENT_UID)
         for (char *p = low; *p; p++)
             if (*p >= 'A' && *p <= 'Z')
                 *p += 'a' - 'A';

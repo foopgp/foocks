@@ -11,6 +11,7 @@
  */
 #include "conf.h"
 #include "store.h"
+#include "util.h"
 
 #include <ctype.h>
 #include <time.h>
@@ -319,55 +320,13 @@ static int act_clean(int argc, char **argv)
 
 /* ----- log ----- */
 
-/* Days from 1970-01-01 to Y-M-D (proleptic Gregorian). */
-static int64_t days_from_civil(int64_t y, int m, int d)
-{
-    y -= m <= 2;
-    int64_t era = (y >= 0 ? y : y - 399) / 400;
-    int64_t yoe = y - era * 400;
-    int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + doe - 719468;
-}
-
-/* "now", YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ (UTC). */
-static bool parse_date(const char *s, int64_t *out)
-{
-    int y, mo, d, h = 0, mi = 0, se = 0, n = 0;
-    if (!strcmp(s, "now")) {
-        *out = time(NULL);
-        return true;
-    }
-    if (sscanf(s, "%4d-%2d-%2d%n", &y, &mo, &d, &n) != 3)
-        return false;
-    if (s[n] == 'T') {
-        int k = 0;
-        if (sscanf(s + n, "T%2d:%2d:%2dZ%n", &h, &mi, &se, &k) != 3 || !k || s[n + k])
-            return false;
-    } else if (s[n]) {
-        return false;
-    }
-    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 60)
-        return false;
-    *out = days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se;
-    return true;
-}
-
-static void iso_time(int64_t t, char out[32])
-{
-    time_t tt = (time_t)t;
-    struct tm tm;
-    gmtime_r(&tt, &tm);
-    strftime(out, 32, "%Y-%m-%dT%H:%M:%SZ", &tm);
-}
-
 static void print_entry(void *ctx, int64_t seq, int64_t t, const char *event, const struct fk_fpr *fpr,
                         const char *detail)
 {
     (void)ctx;
     (void)seq;
     char when[32];
-    iso_time(t, when);
+    fk_iso_time(t, when);
     printf("%s\t%s\t", when, event);
     if (fpr)
         print_fpr(stdout, fpr);
@@ -403,10 +362,8 @@ static int act_log(int argc, char **argv)
             char *end;
             if (n && ((limit = strtol(argv[i], &end, 10)) <= 0 || *end))
                 return usage_error("log", "'%s' is not a number of entries.", argv[i]);
-            if ((f || t) && !parse_date(argv[i], f ? &from : &to))
+            if ((f || t) && !fk_parse_date(argv[i], f, f ? &from : &to))
                 return usage_error("log", "'%s' is not a date.", argv[i]);
-            if (f && strchr(argv[i], 'T') == NULL && strcmp(argv[i], "now"))
-                from += 86399; /* a day given: up to its end */
         } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
             log_help();
             return 0;

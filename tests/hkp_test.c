@@ -1,0 +1,243 @@
+/* hkp_test KEYRING_DIR - the HTTP interface without the network: the test
+ * keyring submitted by POST /pks/add, then lookups (get, multi-search,
+ * index, text searches), /pks/stats, /pks/conf, /pks/log, and the errors.
+ *
+ * Copyright 2026 Jean-Jacques Brucker (u4sRyUhEbNU5OwyLEjfSwaXAe_42.17-002.76) <jjbrucker@foopgp.org>
+ * Copyright 2026 Mnêmê (u5001777236237.945e_43.30_005.38 claude-opus-5-5) <mneme@foopgp.org>
+ *
+ * SPDX-License-Identifier: GPL-2.0-only
+ */
+#include "hkp.h"
+#include "testlib.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+static int bad, checked;
+
+#define CHECK(cond, what)                                   \
+    do {                                                    \
+        checked++;                                          \
+        if (!(cond)) {                                      \
+            bad++;                                          \
+            printf("FAIL line %d: %s\n", __LINE__, what);   \
+        }                                                   \
+    } while (0)
+
+static struct fk_server srv;
+static int64_t now;
+
+/* GET PATH?QUERY, the query given as key, value pairs. */
+static struct fk_response get(const char *path, const struct fk_arg *args, size_t n)
+{
+    struct fk_request rq = { "GET", path, args, n, NULL, 0 };
+    struct fk_response rs;
+    fk_hkp_handle(&srv, &rq, now, &rs);
+    return rs;
+}
+
+static bool has(const struct fk_response *rs, const char *s)
+{
+    size_t n = strlen(s);
+    for (size_t i = 0; rs->body && i + n <= rs->len; i++)
+        if (!memcmp(rs->body + i, s, n))
+            return true;
+    return false;
+}
+
+static void hex(const struct fk_fpr *f, char *out)
+{
+    out[0] = '0', out[1] = 'x';
+    for (size_t i = 0; i < f->len; i++)
+        sprintf(out + 2 + 2 * i, "%02X", f->b[i]);
+}
+
+static size_t count_certs(const struct fk_response *rs)
+{
+    struct fk_ring ring = { 0 };
+    long n = fk_ring_add(&ring, (const uint8_t *)rs->body, rs->len);
+    fk_ring_free(&ring);
+    return n < 0 ? 0 : (size_t)n;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 2)
+        return 2;
+    struct tl_expect ex[TL_MAX];
+    size_t nex = tl_read_expected(argv[1], ex, TL_MAX);
+    struct fk_fpr roots[2], blocked[16];
+    size_t len;
+    uint8_t *keyring = tl_slurp(argv[1], "keyring.pgp", &len);
+
+    char path[] = "/tmp/foocks-hkp-test.XXXXXX", location[64], err[512];
+    int fd = mkstemp(path);
+    close(fd);
+    snprintf(location, sizeof location, "sqlite:%s", path);
+    struct fk_conf conf;
+    fk_conf_init(&conf);
+    struct fk_rules rules;
+    fk_rules_default(&rules);
+    rules.roots = roots;
+    rules.n_roots = tl_roots(ex, nex, roots, 2);
+    rules.blocked = blocked;
+    rules.n_blocked = tl_read_blocklist(argv[1], blocked, 16);
+    fsq_policy *policy = fsq_policy_new(0);
+    srv = (struct fk_server){ fk_store_open(location, err, sizeof err), &conf, &rules, policy };
+    now = time(NULL);
+    const struct tl_expect *r1 = NULL, *r2 = NULL;
+    for (size_t i = 0; i < nex; i++) {
+        if (!strcmp(ex[i].label, "R1"))
+            r1 = &ex[i];
+        if (!strcmp(ex[i].label, "R2"))
+            r2 = &ex[i];
+    }
+
+    /* POST /pks/add, the keyring armored then form-encoded. */
+    uint8_t *armored;
+    size_t alen;
+    fsq_armor(keyring, len, &armored, &alen);
+    char *form = malloc(8 + 3 * alen + 1), *p = form;
+    p += sprintf(p, "keytext=");
+    for (size_t i = 0; i < alen; i++) {
+        unsigned char c = armored[i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.')
+            *p++ = (char)c;
+        else if (c == ' ')
+            *p++ = '+';
+        else
+            p += sprintf(p, "%%%02X", c);
+    }
+    *p = 0;
+    struct fk_request add = { "POST", "/pks/add", NULL, 0, form, strlen(form) };
+    struct fk_response rs;
+    fk_hkp_handle(&srv, &add, now, &rs);
+    CHECK(rs.status == 200 && rs.changed == 34, "POST /pks/add: 34 new");
+    CHECK(has(&rs, " refused: block list"), "POST /pks/add: says why BLOCK is refused");
+    fk_response_free(&rs);
+    fk_hkp_handle(&srv, &add, now, &rs);
+    CHECK(rs.status == 200 && rs.changed == 0 && has(&rs, " unchanged"), "POST /pks/add again: unchanged");
+    fk_response_free(&rs);
+    fsq_bytes_free(armored, alen);
+    free(form);
+
+    char h1[70], h2[70];
+    hex(&r1->fpr, h1);
+    hex(&r2->fpr, h2);
+
+    /* op=get by fingerprint, by long key ID; the multi-search header. */
+    struct fk_arg a1[] = { { "op", "get" }, { "search", h1 } };
+    rs = get("/pks/lookup", a1, 2);
+    CHECK(rs.status == 200 && !strcmp(rs.content_type, "application/pgp-keys") && rs.multi_search
+              && has(&rs, "-----BEGIN PGP PUBLIC KEY BLOCK-----") && count_certs(&rs) == 1,
+          "op=get by fingerprint");
+    fk_response_free(&rs);
+    char kid[19] = "0x";
+    memcpy(kid + 2, h1 + 2 + 24, 16);
+    kid[18] = 0;
+    struct fk_arg a2[] = { { "op", "get" }, { "search", kid } };
+    rs = get("/pks/lookup", a2, 2);
+    CHECK(rs.status == 200 && count_certs(&rs) == 1, "op=get by long key ID");
+    fk_response_free(&rs);
+
+    /* Multi-search: two fingerprints and an address (R1 again), one block. */
+    struct fk_arg a3[] = { { "op", "get" }, { "search", h1 }, { "search", h2 }, { "search", "R1@example.org" } };
+    rs = get("/pks/lookup", a3, 4);
+    CHECK(rs.status == 200 && count_certs(&rs) == 2, "multi-search: 3 searches, 2 certificates, one block");
+    fk_response_free(&rs);
+
+    /* Text searches: whole uid (any case), eid, name; nothing; 0x8 refused. */
+    struct fk_arg a4[] = { { "op", "get" }, { "search", "test r1 <R1@EXAMPLE.ORG>" } };
+    rs = get("/pks/lookup", a4, 2);
+    CHECK(rs.status == 200 && count_certs(&rs) == 1, "a whole uid, any case");
+    fk_response_free(&rs);
+    struct fk_arg a5[] = { { "op", "get" }, { "search", "u4TESTR2" }, { "search", "Test A" } };
+    rs = get("/pks/lookup", a5, 3);
+    CHECK(rs.status == 200 && count_certs(&rs) == 2, "an eid and a name");
+    fk_response_free(&rs);
+    struct fk_arg a6[] = { { "op", "get" }, { "search", "nobody@example.org" } };
+    rs = get("/pks/lookup", a6, 2);
+    CHECK(rs.status == 404 && rs.multi_search, "nothing found: 404");
+    fk_response_free(&rs);
+    struct fk_arg a7[] = { { "op", "get" }, { "search", "0x12345678" } };
+    rs = get("/pks/lookup", a7, 2);
+    CHECK(rs.status == 400 && has(&rs, "short key IDs"), "short key ID: 400");
+    fk_response_free(&rs);
+    struct fk_arg many[FK_MULTI_SEARCH + 2];
+    many[0] = (struct fk_arg){ "op", "get" };
+    for (int i = 1; i <= FK_MULTI_SEARCH + 1; i++)
+        many[i] = (struct fk_arg){ "search", h1 };
+    rs = get("/pks/lookup", many, FK_MULTI_SEARCH + 2);
+    CHECK(rs.status == 413, "101 searches: 413");
+    fk_response_free(&rs);
+
+    /* op=index, machine-readable: the two certificates of one address. */
+    struct fk_arg a8[] = { { "op", "index" }, { "options", "mr" }, { "search", "coll@example.org" } };
+    rs = get("/pks/lookup", a8, 3);
+    CHECK(rs.status == 200 && has(&rs, "info:1:2\n") && has(&rs, "uid:UID%3Aurn%3Aeid%3Au4TESTCOLL1:::"),
+          "op=index&options=mr");
+    fk_response_free(&rs);
+    struct fk_arg a9[] = { { "op", "vindex" }, { "search", h1 } };
+    rs = get("/pks/lookup", a9, 2);
+    CHECK(rs.status == 200 && has(&rs, "uid  UID:urn:eid:u4TESTR1"), "op=vindex, readable");
+    fk_response_free(&rs);
+
+    /* The server, read-only. */
+    struct fk_arg s1[] = { { "keys", "certificates,status" } };
+    rs = get("/pks/stats", s1, 1);
+    CHECK(rs.status == 200 && has(&rs, "\"certificates\": 34") && has(&rs, "\"L\": ") && !has(&rs, "peers"),
+          "/pks/stats?keys=");
+    fk_response_free(&rs);
+    struct fk_arg s2[] = { { "op", "stats" } };
+    rs = get("/pks/lookup", s2, 1);
+    CHECK(rs.status == 200 && has(&rs, "\"software\": \"foocks"), "op=stats, the deprecated alias");
+    fk_response_free(&rs);
+    struct fk_arg c1[] = { { "keys", "max_depth,store" } };
+    rs = get("/pks/conf", c1, 1);
+    CHECK(rs.status == 200 && has(&rs, "\"max_depth\": 8") && !has(&rs, "store"), "/pks/conf: nothing local");
+    fk_response_free(&rs);
+    struct fk_arg l1[] = { { "limit", "3" } };
+    rs = get("/pks/log", l1, 1);
+    CHECK(rs.status == 200 && has(&rs, "\"seq\"") && has(&rs, "\"event\": \"unchanged\""), "/pks/log?limit=3");
+    fk_response_free(&rs);
+    struct fk_arg l2[] = { { "from", "yesterday" } };
+    rs = get("/pks/log", l2, 1);
+    CHECK(rs.status == 400, "/pks/log: a bad date, 400");
+    fk_response_free(&rs);
+
+    /* Errors. */
+    struct fk_request junk = { "POST", "/pks/add", NULL, 0, "keytext=x", 9 };
+    fk_hkp_handle(&srv, &junk, now, &rs);
+    CHECK(rs.status == 400, "POST /pks/add, nothing readable: 400");
+    fk_response_free(&rs);
+    struct fk_request none = { "POST", "/pks/add", NULL, 0, "other=1", 7 };
+    fk_hkp_handle(&srv, &none, now, &rs);
+    CHECK(rs.status == 400, "POST /pks/add without keytext: 400");
+    fk_response_free(&rs);
+    rs = get("/pks/add", NULL, 0);
+    CHECK(rs.status == 405, "GET /pks/add: 405");
+    fk_response_free(&rs);
+    rs = get("/nothing", NULL, 0);
+    CHECK(rs.status == 404, "unknown path: 404");
+    fk_response_free(&rs);
+    struct fk_arg o1[] = { { "op", "hget" }, { "search", "abc" } };
+    rs = get("/pks/lookup", o1, 2);
+    CHECK(rs.status == 501, "op=hget: 501");
+    fk_response_free(&rs);
+
+    printf("%d checks, %d differences\n", checked, bad);
+    fk_store_close(srv.store);
+    unlink(path);
+    char aux[64];
+    snprintf(aux, sizeof aux, "%s-wal", path);
+    unlink(aux);
+    snprintf(aux, sizeof aux, "%s-shm", path);
+    unlink(aux);
+    fk_conf_free(&conf);
+    fsq_policy_free(policy);
+    free(keyring);
+    return bad != 0;
+}

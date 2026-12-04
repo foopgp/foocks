@@ -426,7 +426,9 @@ A summary to the admins every `report_period` (default 7 days).
 
 ## 11. Interfaces
 
-- `foocksd`: the HTTP server (behind a TLS reverse proxy).
+- `foocksd`: the HTTP server (behind a TLS reverse proxy): HKP (§ 6), the
+  read-only paths (§ 6.1), a cleaning run every `clean_period` (default 1
+  hour) and at start; SIGHUP reloads the configuration.
 - `foocks`: the command line — add, get, delete, clean, check (reachability
   of one certificate and why), import (from onak db4, from a keyring), export,
   conf (print the configuration, or the reference of every directive), peers.

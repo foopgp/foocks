@@ -11,6 +11,7 @@
  * directive is described in one place only.
  */
 #include "conf.h"
+#include "util.h"
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -111,6 +112,8 @@ static const struct directive table[] = {
       "with (SPEC § 8)." },
     { "mta", STRING, AT(mta), "/usr/sbin/sendmail -t -oi", LOCAL,
       "The command mails are handed to (SPEC § 8)." },
+    { "clean_period", DURATION, AT(clean_period), "1 hour", 0,
+      "Time between two cleaning runs of foocksd (SPEC § 5.2)." },
     { "report_period", DURATION, AT(report_period), "7 days", 0,
       "Time between two summaries mailed to the admins (SPEC § 10)." },
 };
@@ -607,22 +610,6 @@ void fk_conf_reference(FILE *out)
     }
 }
 
-static void json_string(FILE *out, const char *s)
-{
-    fputc('"', out);
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        if (*p == '"' || *p == '\\')
-            fprintf(out, "\\%c", *p);
-        else if (*p == '\n')
-            fputs("\\n", out);
-        else if (*p < 0x20)
-            fprintf(out, "\\u%04x", *p);
-        else
-            fputc(*p, out);
-    }
-    fputc('"', out);
-}
-
 static void json_fpr(FILE *out, const struct fk_fpr *f)
 {
     fputc('"', out);
@@ -652,7 +639,7 @@ void fk_conf_json(const struct fk_conf *c, const char *const *keys, size_t n_key
             continue;
         fprintf(out, "%s\n  ", first ? "" : ",");
         first = false;
-        json_string(out, d->name);
+        fk_json_string(out, d->name);
         fputs(": ", out);
         if (describe) {
             fputs("{\"value\": ", out);
@@ -669,7 +656,7 @@ void fk_conf_json(const struct fk_conf *c, const char *const *keys, size_t n_key
             fprintf(out, "%lld", (long long)*(const int64_t *)f);
             break;
         case STRING:
-            json_string(out, *(char *const *)f ? *(char *const *)f : "");
+            fk_json_string(out, *(char *const *)f ? *(char *const *)f : "");
             break;
         case FPRS: {
             const struct fk_fprlist *l = f;
@@ -690,7 +677,7 @@ void fk_conf_json(const struct fk_conf *c, const char *const *keys, size_t n_key
             for (size_t k = 0; k < l->n; k++) {
                 if (k)
                     fputs(", ", out);
-                json_string(out, l->v[k]);
+                fk_json_string(out, l->v[k]);
             }
             fputc(']', out);
             break;
@@ -698,9 +685,9 @@ void fk_conf_json(const struct fk_conf *c, const char *const *keys, size_t n_key
         }
         if (describe) {
             fputs(", \"unit\": ", out);
-            json_string(out, d->type == DURATION ? "seconds" : "");
+            fk_json_string(out, d->type == DURATION ? "seconds" : "");
             fputs(", \"description\": ", out);
-            json_string(out, d->help);
+            fk_json_string(out, d->help);
             fputc('}', out);
         }
     }

@@ -63,16 +63,22 @@ everything judged again when the rules change. The journal (§ 10), in
 the index: submissions and their outcomes, deletions, removals by other
 programs, reachability changes, collisions; certificates by fingerprint
 only; kept `log_retention`. `foocks conf`, `import`, `get`, `sync`,
-`clean`, `log`. Tests: `ctest` (rules, store, configuration, the C
+`clean`, `log`. `foocksd` (`src/hkp.c`, the requests without the network;
+`src/foocksd.c`, libmicrohttpd around them): HKP lookups (get with
+multi-search, index, vindex, stats), `/pks/add`, `/pks/conf`,
+`/pks/stats`, `/pks/log`; rate limits per client (IPv6 by /64), the peers
+exempt (their names resolved at start and at each cleaning run),
+`X-Forwarded-For` from the trusted proxies only; a cleaning run every
+`clean_period`; SIGHUP reloads the configuration. Tried with gpg
+(`--recv-keys`). Tests: `ctest` (rules, store, configuration, the C
 interface, the backends with gpg and sq), on the test keyring.
 
 On keys.foopgp.org's 131 certificates, the store and the rules in memory
 give the same answers (126 accepted, 628 certifications counted, the same
 depths); importing takes 2.3 s, importing again changes nothing.
 
-Not yet: `foocksd` (HKP, `/pks/conf`, `/pks/stats`, `/pks/log`), the mail
-and the summaries, the holder's deletion, propagation; an issuer found by
-a subkey.
+Not yet: the mail and the summaries, the holder's deletion (`/pks/delete`),
+propagation to the peers; an issuer found by a subkey; Debian packaging.
 
 A cleaning run judges a certificate again only when needed: all of them
 when the rules that decide what is kept change (their hash is in the

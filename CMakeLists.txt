@@ -45,7 +45,7 @@ set_target_properties(foocks_sq PROPERTIES
 add_dependencies(foocks_sq sq_build)
 
 # The rules of SPEC.md, in C.
-add_library(foocks_core STATIC src/rules.c src/reach.c src/conf.c src/store.c src/backend.c)
+add_library(foocks_core STATIC src/rules.c src/reach.c src/conf.c src/store.c src/backend.c src/util.c src/hkp.c)
 target_include_directories(foocks_core PUBLIC src)
 target_link_libraries(foocks_core PUBLIC foocks_sq SQLite::SQLite3 OpenSSL::Crypto)
 
@@ -61,9 +61,18 @@ add_executable(store_test tests/store_test.c)
 target_link_libraries(store_test testlib)
 add_test(NAME store COMMAND store_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
 
+add_executable(hkp_test tests/hkp_test.c)
+target_link_libraries(hkp_test testlib)
+add_test(NAME hkp COMMAND hkp_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
+
 add_executable(clean_test tests/clean_test.c)
 target_link_libraries(clean_test testlib)
 add_test(NAME clean COMMAND clean_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
+add_test(NAME foocksd
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/foocksd_test.sh $<TARGET_FILE:foocksd>
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
+set_tests_properties(foocksd PROPERTIES SKIP_RETURN_CODE 77)
+
 foreach(kind keybox certd)
   add_test(NAME backend_${kind}
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/backend_test.sh $<TARGET_FILE:foocks>
@@ -71,6 +80,14 @@ foreach(kind keybox certd)
   set_tests_properties(backend_${kind} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
 add_test(NAME rules COMMAND rules_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
+
+# foocksd: libmicrohttpd (libmicrohttpd-dev).
+find_path(MHD_INCLUDE_DIR microhttpd.h REQUIRED)
+find_library(MHD_LIBRARY NAMES microhttpd REQUIRED PATH_SUFFIXES lib/x86_64-linux-gnu)
+add_executable(foocksd src/foocksd.c)
+target_include_directories(foocksd PRIVATE ${MHD_INCLUDE_DIR})
+target_link_libraries(foocksd foocks_core ${MHD_LIBRARY} Threads::Threads)
+install(TARGETS foocksd DESTINATION ${CMAKE_INSTALL_PREFIX}/sbin)
 
 add_executable(foocks src/foocks.c)
 target_link_libraries(foocks foocks_core)
@@ -100,4 +117,12 @@ if(Python3_FOUND)
   add_test(NAME keyring
     COMMAND ${CMAKE_COMMAND} -DREPORT=$<TARGET_FILE:sq_report> -DPYTHON=${Python3_EXECUTABLE}
             -DKEYRING=${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring.cmake)
+endif()
+
+# Under the sanitizers, the first error fails the test instead of a
+# message lost in its output.
+if(FOOCKS_SANITIZE)
+  get_property(all_tests DIRECTORY PROPERTY TESTS)
+  set_tests_properties(${all_tests} PROPERTIES
+    ENVIRONMENT "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1;ASAN_OPTIONS=detect_leaks=1")
 endif()

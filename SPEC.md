@@ -4,7 +4,7 @@
 of trust. It replaces onak-foopgp, which runs keys.foopgp.org; it is tried on
 keydev.foopgp.org first.
 
-Status: **draft 0.5, 2026-12-04.** Nothing here is implemented. Sections
+Status: **draft 0.6, 2026-12-04.** Implementation started (docs/IMPLEMENTATION.md). Sections
 marked *Open* wait for a decision; the list is gathered in § 15.
 
 Key words MUST, SHOULD and MAY are used as in RFC 2119.
@@ -28,7 +28,8 @@ foocks:
 - writes a journal of what it receives and what becomes of it, and mails the
   people concerned when something needs their attention, always signed and
   always encrypted;
-- runs as a cluster of servers sharing the same rules (§ 9).
+- passes the submissions it receives on to its peers, each applying its
+  own rules (§ 9).
 
 ## 2. Terms
 
@@ -204,12 +205,15 @@ others. To be designed with the beedjis weights, not before.
 
 The holder of a certificate may ask for its deletion with a request signed
 by that certificate. HKP has no delete, so foocks adds `POST /pks/delete`,
-carrying a signed statement naming the fingerprint and a date; it is refused
-when older than a few minutes. *Open:* the exact statement format.
+carrying a signed statement naming the fingerprint and a date. It is refused
+when older than `delete_window` (default 24 hours): long enough for peers
+that receive it late (§ 9). During that window the server keeps the hash of
+every statement it applied, so that none can be replayed (on a certificate
+sent again since); then it forgets them. *Open:* the exact statement format.
 
-This is not a propagated deletion (§ 9.1): the authority is the holder's
-signature, which every server of the cluster can check for itself. The
-request is passed to the peers like a certificate, and each applies it.
+This is not a deletion decided by a server (§ 9.1): the authority is the
+holder's signature, which every server checks for itself. The request is
+passed to the peers like a submission (§ 9.2), and each applies it.
 
 ## 6. Lookup
 
@@ -225,6 +229,23 @@ Text search: by email address (exact, case-insensitive), by eid, by name
 (`FN:`). Short key IDs (32 bits) are refused.
 
 Not now: VKS (keys.openpgp.org's API), WKD.
+
+### 6.1 The server, read-only
+
+Three paths outside the HKP ones ([draft-ietf-openpgp-hkp-01] § 4.1 leaves
+`/pks/*` to implementations), JSON, with CORS:
+
+- `GET /pks/conf`: the configuration, except what is secret or local (the
+  mail signing key, file paths). `?keys=accept_sha1,max_depth` returns only
+  those items.
+- `GET /pks/stats`: the statistics (certificates by state, by version,
+  reachable by depth, submissions and deletions per day, peers and their
+  last exchange). The path is the one [draft-ietf-openpgp-hkp-01] § 6.1.6
+  recommends in place of the deprecated `op=stats`, which foocks keeps as an
+  alias. `?keys=` filters as above.
+- `GET /pks/log`: the journal (§ 10), newest first. `?from=` (default:
+  now) and `?to=` (default: none), ISO 8601 dates, going back in time;
+  `?limit=` (default 500, also the maximum).
 
 ## 7. Storage
 
@@ -278,74 +299,79 @@ Only that collision triggers mail for now. This is the part of foocks that
 will change most, with what we meet in practice; new cases come as new rows
 here.
 
-A certificate in such a situation is **not propagated** to the peers (§ 9.3)
-until the situation is resolved: a server does not spread what it is warning
-about.
+Whether a submission carrying such a certificate is passed on to the peers
+is open (§ 9.2).
 
 Admins are a list of certificates in the configuration (encryption needs
 certificates, not addresses). Rate limit per recipient. Mail goes through
 the local MTA; SPF, DKIM and DMARC as in onak-foopgp's `doc/MAIL`.
 
-## 9. Cluster
+## 9. Propagation
 
 ### 9.1 No authority over deletion
 
 In a web of trust, no server has the standing to order the others to delete
-a certificate. So deletions are **not** propagated. Each server applies its
-rules; servers that apply the same rules reach the same result; a server only
-synchronises with servers whose rules are compatible.
+a certificate. So deletions decided by a server's rules are **not**
+propagated; only the holder's own request is (§ 5.3), because every server
+can check it.
 
-### 9.2 Rules
+### 9.2 Passing submissions on
 
-*Pending:* § 9 is to be revised with the propagation mechanism to come
-(§ 15, 14), which should make this section unnecessary.
+The configuration lists the peers, by hand, one URL each:
+`hkps?://<host>(:<port>)?`. A peer is its host name: the scheme and port
+only say how to reach it (default ports 11371 for hkp, 443 for hkps,
+[draft-ietf-openpgp-hkp-01] § 3). The server's own name, as its peers know
+it, is `name`.
 
-The rules are the configuration items that decide what is kept: trust roots,
-`max_depth`, `grace_period`, `max_certs_per_uid`,
-`revoked_retention`, `expired_retention`, `expired_certifiers_count`,
-`accept_sha1`, the block list. Their canonical form is hashed; the hash
-is published (`/pks/rules`, with the rules themselves) and compared when two
-servers pair.
+When a `POST /pks/add` or `POST /pks/delete` **changes the store**, the
+server passes it on **as received** (before its own cleaning: the peers'
+rules may differ) to every peer not already listed in the request, with the
+list `?peers=<host>,<host>,…` in the query string: the union of the list it
+received, of its own peers, and of itself. A server that does not know the
+mechanism ignores the parameter and simply applies the submission.
 
-**Compatible** is not identical: there is a tolerance, decided rule by rule.
-Each rule is marked as *binding* (it must be equal on both servers) or not.
-A different grace period, for instance, does not break compatibility: one
-server deletes sooner, the other keeps a little longer, and neither sends
-the other what its own rules would refuse. First proposal, to be revised as
-cases arise:
+- **Loops end by themselves**: merging is idempotent, so a submission that
+  was already applied changes nothing and is not passed on. The list only
+  saves useless requests.
+- **Each server applies its own rules** to what it receives. No rule
+  compatibility between peers is needed. A server that refuses a submission
+  does not pass it on: the admins build their mesh accordingly.
+- **Machines, not services**: several machines answering for
+  keys.foopgp.org each have their own name, and that is the name in their
+  peers' lists; a name shared by several machines is in no list.
+- Each peer has a **queue** in the store: a submission that cannot be
+  delivered is retried, with growing delays, for `peer_retry` (default 7
+  days).
+- **Catching up**: at start or reload, the server reads its peers'
+  `/pks/log` (§ 6.1) since the last entry it had from each, and fetches the
+  certificates named there by fingerprint; a new server reads the whole of
+  their logs. `prefixlog` ([draft-ietf-openpgp-hkp-01] § 5.1.6) cannot do
+  this: it gives fingerprint prefixes, and a certificate cannot be fetched
+  by prefix.
+- Rate limits per client address apply before anything is passed on: one
+  submission makes as many requests as there are peers.
 
-| Rule | Binding |
-|---|---|
-| trust roots | yes |
-| `pgpid_only` | yes |
-| `max_depth` | yes |
-| block list | yes |
-| `max_certs_per_uid` | no |
-| `grace_period` | no |
-| `expired_certifiers_count` | yes |
-| `accept_sha1` | yes |
-| `revoked_retention` | no |
-| `expired_retention` | no |
-
-The hash covers the binding rules only.
-
-### 9.3 Synchronisation
-
-Merging is commutative, so servers only exchange certificates: each sends
-what changed since the peer's last visit, the receiver submits it to itself
-(§ 4). Certificates under a collision warning (§ 8) are held back. A certificate deleted by a server's own rules and sent back by a peer
-is a new certificate (§ 5.2); peers only send what changed, so an unchanged
-certificate does not bounce between servers. *Open:* the transport — a "changes since"
-feed over HTTPS between peers, or git fetch between flat git backends, or
-both.
+*Open:* a submission carrying a certificate under a collision warning
+(§ 8): pass it on as received, or hold it back whole?
 
 ## 10. Journal and reports
 
-One line per event, as in onak-foopgp's journal (`doc/JOURNAL`), extended to:
-submission (new / updated / unchanged / refused + reason), collision,
-reachability change, deletion (+ reason), mail sent (kind, recipient
-fingerprint), synchronisation with a peer. No email address and no client IP
-address in the journal.
+foocks keeps its own journal, in the store, not through syslog: it serves it
+(`/pks/log`, § 6.1) and deletes its entries after `log_retention` (default 3
+years). One entry per event: submission (new / updated / unchanged / refused
++ reason), collision, reachability change, deletion (+ reason), mail sent
+(kind, recipient fingerprint), submission passed on to a peer, catching up
+with a peer. Certificates are named by their fingerprints (v4 or v6) only:
+no user ID, no email address, no client IP address. A forgotten certificate
+(§ 5.2) loses its packets, not the trace of its fingerprint in the journal.
+
+A fingerprint names a person's certificate: the journal is personal data
+under the GDPR. The CNIL recommends keeping logs 6 months to 1 year, and up
+to 3 years where it is justified and documented (deliberation 2021-122 of
+2021-10-14). The 3 years are justified here: the journal is how peers catch
+up, a new server included (§ 9.2), and a web of trust is audited over years
+(who certified whom, when a collision arose, when a certificate went out);
+it holds fingerprints and events only, nothing else of the person.
 
 A summary to the admins every `report_period` (default 7 days).
 
@@ -426,7 +452,7 @@ the block list, multi-search.
 1. When to accept version 6 and post-quantum certificates (§ 3.5).
 2. Credibility notes (§ 5.1), with beedjis.
 3. Deletion by the holder: statement format (§ 5.3).
-4. Synchronisation transport (§ 9.3).
+4. ~~Synchronisation transport~~: § 9.2.
 5. ~~Libraries~~: Sequoia from Debian (§ 12.1).
 6. Send the multi-search proposal and the HKP patch to the draft's editor
    (waiting since 2026-10-02).
@@ -443,9 +469,10 @@ the block list, multi-search.
 12. ~~Expired certificates~~: kept as they are for `expired_retention`,
     2 years (§ 5.2).
 13. ~~User IDs holding control characters~~: dropped (§ 3.1).
-14. Propagation between servers: a mechanism to come (JJB), meant to make
-    the rules compatibility of § 9.2 unnecessary and to work with other HKP
-    servers that implement it. § 9 waits for it.
+14. ~~Propagation~~: submissions passed on to peers (§ 9.2). To test against
+    the servers most in use (Hockeypuck…): the `peers` parameter ignored, the
+    submission applied.
+15. Collision warnings and propagation (§ 9.2).
 
 ## References
 

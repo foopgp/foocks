@@ -83,8 +83,6 @@ static const struct directive table[] = {
     { "blocklist", PATHS, AT(blocklist), "", LOCAL,
       "Files of fingerprints refused whatever they carry, one per line;\n"
       "'blocklist += FILE' adds one (SPEC § 3.4)." },
-    { "delete_window", DURATION, AT(delete_window), "24 hours", 0,
-      "How old a deletion request by the holder may be (SPEC § 5.3)." },
     { "peer", PEERS, AT(peer), "", 0,
       "The peers, hkp://HOST[:PORT] or hkps://HOST[:PORT]; 'peer += URL' adds\n"
       "one. The submissions that change the store are passed on to them\n"

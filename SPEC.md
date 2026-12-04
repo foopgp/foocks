@@ -217,17 +217,13 @@ next cleaning run.
 
 ### 5.3 Deletion by the holder
 
-The holder of a certificate may ask for its deletion with a request signed
-by that certificate. HKP has no delete, so foocks adds `POST /pks/delete`,
-carrying a signed statement naming the fingerprint and a date. It is refused
-when older than `delete_window` (default 24 hours): long enough for peers
-that receive it late (§ 9). During that window the server keeps the hash of
-every statement it applied, so that none can be replayed (on a certificate
-sent again since); then it forgets them. *Open:* the exact statement format.
-
-This is not a deletion decided by a server (§ 9.1): the authority is the
-holder's signature, which every server checks for itself. The request is
-passed to the peers like a submission (§ 9.2), and each applies it.
+There is no request to delete a certificate (HKP has none, and foocks
+adds none). A holder who wants theirs forgotten revokes it, or breaks it
+(revokes its email uids), or both, and publishes that: it is then deleted
+at the end of `revoked_retention` or `broken_retention` (§ 5.2), here and
+on every server that applies the same rules. The revocation is served in
+the meantime, which is the point: it must reach those who hold the
+certificate.
 
 ## 6. Lookup
 
@@ -345,9 +341,8 @@ the local MTA; SPF, DKIM and DMARC as in onak-foopgp's `doc/MAIL`.
 ### 9.1 No authority over deletion
 
 In a web of trust, no server has the standing to order the others to delete
-a certificate. So deletions decided by a server's rules are **not**
-propagated; only the holder's own request is (§ 5.3), because every server
-can check it.
+a certificate. So deletions are **not** propagated: each server applies
+its own rules; a holder's revocation (§ 5.3) travels as a submission.
 
 ### 9.2 Passing submissions on
 
@@ -357,7 +352,7 @@ only say how to reach it (default ports 11371 for hkp, 443 for hkps,
 [draft-ietf-openpgp-hkp-01] § 3). The server's own name, as its peers know
 it, is `name`.
 
-When a `POST /pks/add` or `POST /pks/delete` **changes the store**, the
+When a `POST /pks/add` **changes the store**, the
 server passes it on **as received** (before its own cleaning: the peers'
 rules may differ) to every peer not already listed in the request, with the
 list `?peers=<host>,<host>,…` in the query string: the union of the list it
@@ -534,7 +529,7 @@ anyway: it holds no client address). A table of recent addresses, each with
 its count over a sliding window; past the limit, `429 Too Many Requests`
 with `Retry-After`. Entries expire with the window, so the table stays small.
 
-- `rate_post`: POST requests (`/pks/add`, `/pks/delete`), default 120 per
+- `rate_post`: POST requests (`/pks/add`), default 120 per
   15 minutes.
 - `rate_get`: GET requests (lookups, `/pks/conf`, `/pks/stats`, `/pks/log`),
   default 600 per 15 minutes. With multi-search (§ 6), one request may
@@ -567,7 +562,7 @@ the block list, multi-search.
 
 1. When to accept version 6 and post-quantum certificates (§ 3.5).
 2. Credibility notes (§ 5.1), with beedjis.
-3. Deletion by the holder: statement format (§ 5.3).
+3. ~~Deletion by the holder~~: none; revoke or break (§ 5.3).
 4. ~~Synchronisation transport~~: § 9.2.
 5. ~~Libraries~~: Sequoia from Debian (§ 12.1).
 6. Send the multi-search proposal and the HKP patch to the draft's editor

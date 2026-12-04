@@ -42,8 +42,6 @@ struct fk_conf {
     int64_t expired_retention;
     int64_t broken_retention;
     struct fk_strlist blocklist;
-    /* deletion by the holder (§ 5.3) */
-    int64_t delete_window;
     /* propagation (§ 9) */
     struct fk_strlist peer;
     int64_t peer_retry;

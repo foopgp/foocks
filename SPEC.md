@@ -359,7 +359,10 @@ Tried on 2026-12-04, by sending back to three public servers their own copy
 of a certificate with `?peers=` added: Hockeypuck 2.2
 (keyserver.ubuntu.com), Hockeypuck 2.4.1 (pgpkeys.eu) and keys.openpgp.org
 answer as without the parameter (Hockeypuck: "ignored", nothing new), as
-does onak (keys.foopgp.org).
+do onak (keys.foopgp.org) and keys.mailvelope.com. keys.mailvelope.com
+sends its verification mail on **every** upload, even of a copy it already
+has: a peer of that kind would mail the holder at each submission passed
+on.
 
 ## 10. Journal and reports
 

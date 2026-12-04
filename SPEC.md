@@ -452,7 +452,8 @@ with `Retry-After`. Entries expire with the window, so the table stays small.
 - `rate_post`: POST requests (`/pks/add`, `/pks/delete`), default 120 per
   15 minutes.
 - `rate_get`: GET requests (lookups, `/pks/conf`, `/pks/stats`, `/pks/log`),
-  default *open*.
+  default 600 per 15 minutes. With multi-search (§ 6), one request may
+  fetch up to 100 certificates.
 - IPv6 addresses are counted by /64 prefix: a single host commonly has a
   whole /64.
 - The configured peers (§ 9.2), by the addresses their names resolve to,
@@ -504,7 +505,7 @@ the block list, multi-search.
     submission applied.
 15. ~~Collision warnings and propagation~~: a collision only causes mail
     (§ 8).
-16. Default of `rate_get` (§ 12.2).
+16. ~~Default of `rate_get`~~: 600 per 15 minutes (§ 12.2).
 
 ## References
 

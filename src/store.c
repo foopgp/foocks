@@ -395,9 +395,10 @@ static void collisions(struct fk_store *s, int64_t now)
                 const uint8_t *o = sqlite3_column_blob(st, 3);
                 int ol = sqlite3_column_bytes(st, 3);
                 char detail[120];
-                int n = snprintf(detail, sizeof detail, "%s, with ", kinds[k].kind);
-                for (int x = 0; x < ol && n < (int)sizeof detail - 3; x++)
+                int n = snprintf(detail, sizeof detail, "%s: Linked, with ", kinds[k].kind);
+                for (int x = 0; x < ol && n < (int)sizeof detail - 12; x++)
                     n += snprintf(detail + n, sizeof detail - n, "%02X", o[x]);
+                snprintf(detail + n, sizeof detail - n, ": Linked");
                 journal(s, now, "collision", &me, detail);
             }
         }
@@ -519,13 +520,18 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
             goto out;
     }
 
-    /* A revoked certificate is kept stripped: primary key, revocation,
-     * eid uid (§ 5.2). */
+    /* A revoked certificate is kept stripped (§ 5.2): primary key,
+     * revocation, and the live uids that make the PGP ID format (eid, FN:,
+     * an address), so that stripping does not break it. */
     int strip = f->state == FSQ_REVOKED;
     if (strip)
-        for (size_t u = 0; u < f->n_uids; u++)
-            e->keep_uid[u] = e->keep_uid[u] && !f->uids[u].revoked && f->uids[u].len > 12
-                             && !memcmp(f->uids[u].value, "UID:urn:eid:", 12);
+        for (size_t u = 0; u < f->n_uids; u++) {
+            const struct fsq_uid *x = &f->uids[u];
+            bool eid = x->len > 12 && !memcmp(x->value, "UID:urn:eid:", 12);
+            bool fn = x->len > 3 && !memcmp(x->value, "FN:", 3);
+            bool mail = memchr(x->value, '@', x->len) != NULL;
+            e->keep_uid[u] = e->keep_uid[u] && !x->revoked && (eid || fn || mail);
+        }
 
     /* Arrival times, for the grace period of unverified certifications. */
     sqlite3_stmt *arr = id ? prep(s, "SELECT arrived FROM certification WHERE target = ? AND sig = ?") : NULL;
@@ -544,7 +550,7 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
             sqlite3_reset(arr);
             sqlite3_bind_int64(arr, 1, id);
             sqlite3_bind_blob(arr, 2, c->id, 32, SQLITE_STATIC);
-            if (sqlite3_step(arr) == SQLITE_ROW && sqlite3_column_int64(arr, 0) + rules->grace_period <= now)
+            if (sqlite3_step(arr) == SQLITE_ROW && sqlite3_column_int64(arr, 0) + rules->unlinked_retention <= now)
                 keep[n] = 0;
         }
         if (!keep[n])
@@ -1091,7 +1097,7 @@ long fk_store_clean(struct fk_store *s, const struct fk_rules *rules, const fsq_
                  "SELECT DISTINCT c.fpr FROM certification x JOIN cert c ON c.id = x.target"
                  " WHERE x.keep = %d AND x.arrived <= ?",
                  FK_UNVERIFIED);
-        judge_again(s, rules, policy, now, sql, now - rules->grace_period);
+        judge_again(s, rules, policy, now, sql, now - rules->unlinked_retention);
     }
 
     /* The journal keeps its entries log_retention (§ 10). */
@@ -1119,7 +1125,7 @@ long fk_store_clean(struct fk_store *s, const struct fk_rules *rules, const fsq_
             break;
         case 'B':
             if (refusal == FK_FORMAT ? refused_since + rules->broken_retention <= now
-                                     : refused_since + rules->grace_period <= now)
+                                     : refused_since + rules->unlinked_retention <= now)
                 snprintf(why, sizeof why, "broken (%s), its retention over", fk_refusal_name(refusal));
             break;
         case 'E':
@@ -1127,8 +1133,8 @@ long fk_store_clean(struct fk_store *s, const struct fk_rules *rules, const fsq_
                 snprintf(why, sizeof why, "expired, its retention over");
             break;
         case 'U':
-            if (since && since + rules->grace_period <= now)
-                snprintf(why, sizeof why, "unlinked, its grace period over");
+            if (since && since + rules->unlinked_retention <= now)
+                snprintf(why, sizeof why, "unlinked, its retention over");
             break;
         }
         if (!*why)
@@ -1290,14 +1296,14 @@ long fk_store_log(struct fk_store *s, int64_t from, int64_t to, long limit, fk_l
     return n;
 }
 
-/* LUERB (SPEC § 2): the first that applies of Revoked, Broken, Expired,
- * Linked, Unlinked. */
+/* LUERB (SPEC § 2): the first that applies of Broken, Revoked, Expired,
+ * Unlinked, Linked. */
 static char letter(int state, int refusal, int64_t expires, int depth, int64_t now)
 {
-    if (state == FSQ_REVOKED)
-        return 'R';
     if (refusal)
         return 'B';
+    if (state == FSQ_REVOKED)
+        return 'R';
     if (state == FSQ_EXPIRED || (expires > 0 && expires <= now))
         return 'E';
     return depth >= 0 ? 'L' : 'U';

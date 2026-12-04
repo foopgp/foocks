@@ -61,7 +61,7 @@ int main(void)
     fk_conf_init(&c);
     CHECK(fk_conf_load_dir(&c, "/nonexistent/foocks", err, sizeof err), "missing directory is no error");
     CHECK(c.max_depth == 8 && c.max_certs_per_uid == 512, "numeric defaults");
-    CHECK(c.grace_period == 60 * 86400, "grace_period 2 months");
+    CHECK(c.unlinked_retention == 60 * 86400, "unlinked_retention 2 months");
     CHECK(c.expired_retention == 2 * 365 * 86400 && c.revoked_retention == 365 * 86400, "retentions");
     CHECK(c.log_retention == 3 * 365 * 86400 && c.delete_window == 86400, "log and delete window");
     CHECK(c.rate_post == 120 && c.rate_get == 600 && c.rate_window == 900, "rates");
@@ -84,7 +84,7 @@ int main(void)
         "peer += hkp://[2001:db8::1]:11371\n"
         "admin = 5A4C3C2BEB86516D53BAD6BFFE1349E747CF1896\n"
         "admin += 0000000000000000000000000000000000000001\n"
-        "grace_period = 30 days\n"
+        "unlinked_retention = 30 days\n"
         "rate_window = 1 hour 30 minutes\n"
         "peer_retry = fortnight\n");
     put("20-site.conf",
@@ -102,7 +102,7 @@ int main(void)
     CHECK(c.rate_window == 5400, "1 hour 30 minutes");
     CHECK(c.peer_retry == 14 * 86400, "fortnight, no number");
     CHECK(c.pgpid_only, "yes is true");
-    CHECK(c.grace_period == 30 * 86400, "days");
+    CHECK(c.unlinked_retention == 30 * 86400, "days");
 
     /* /pks/conf: nothing local, KEYS filters. */
     char *json = NULL;
@@ -133,9 +133,9 @@ int main(void)
         { "max_dept = 3\n", "unknown directive" },
         { "max_depth = -1\n", "not a valid value" },
         { "max_depth = 8 levels\n", "not a valid value" },
-        { "grace_period = 2 lunations\n", "not a valid value" },
-        { "grace_period = 3 h\n", "not a valid value" },
-        { "grace_period = 2\n", "not a valid value" },
+        { "unlinked_retention = 2 lunations\n", "not a valid value" },
+        { "unlinked_retention = 3 h\n", "not a valid value" },
+        { "unlinked_retention = 2\n", "not a valid value" },
         { "max_depth += 3\n", "is not a list" },
         { "peer +=\n", "needs a value" },
         { "pgpid_only = maybe\n", "not a valid value" },
@@ -163,7 +163,7 @@ int main(void)
     m = open_memstream(&ref, &rlen);
     fk_conf_reference(m);
     fclose(m);
-    CHECK(strstr(ref, "#grace_period = 2 months") && strstr(ref, "#rate_get = 600"), "reference");
+    CHECK(strstr(ref, "#unlinked_retention = 2 months") && strstr(ref, "#rate_get = 600"), "reference");
     strcpy(dir, "/tmp/foocks-conf-test.XXXXXX");
     if (!mkdtemp(dir)) {
         perror("mkdtemp");

@@ -23,7 +23,7 @@ foocks:
 - answers HKP, so that every OpenPGP client can fetch from and send to it;
 - verifies every signature it keeps;
 - keeps a certificate only while a path of certifications links it to one of
-  its trust roots, after a grace period for newcomers;
+  its trust roots, after a retention period for newcomers;
 - can be restricted to certificates in the PGP ID format (§ 3.2);
 - writes a journal of what it receives and what becomes of it, and mails the
   people concerned when something needs their attention, always signed and
@@ -42,14 +42,14 @@ foocks:
 - **Trust root**: a certificate named in the configuration; the web starts
   there. There may be several.
 - **Status** of a stored certificate, one letter, **LUERB**, the first that
-  applies from the right:
-  - **R**evoked by its holder (§ 5.2);
+  applies in this order (B > R > E > U > L):
   - **B**roken: no longer in PGP ID format under `pgpid_only` (§ 3.2), e.g.
     its email uids all revoked;
+  - **R**evoked by its holder (§ 5.2);
   - **E**xpired;
+  - **U**nlinked: not linked to a trust root;
   - **L**inked to a trust root by a chain of at most `max_depth` valid
-    certifications (§ 5.1);
-  - **U**nlinked otherwise.
+    certifications (§ 5.1).
 - **Rules**: the configuration items that decide what a server keeps.
 
 ## 3. Certificates accepted
@@ -112,7 +112,7 @@ the signature verifies. One certification per issuer and uid: the latest
 A certification whose issuer is not on the server is kept **unverified** and
 not counted for reachability. It is verified when the issuer's certificate
 arrives, and dropped if it fails. If the issuer does not arrive within
-`grace_period` (§ 5.2) of the certification's arrival, the certification is
+`unlinked_retention` (§ 5.2) of the certification's arrival, the certification is
 dropped.
 
 The number of certifications per uid has a ceiling (`max_certs_per_uid`,
@@ -163,8 +163,8 @@ matter, plus what PGP ID decides for its own certificates.
 5. store, and write one journal line (§ 10).
 
 The response says, per certificate, new / updated / unchanged / refused and
-why. A certificate that is not linked is accepted: it enters its grace
-period (§ 5.2).
+why. A certificate that is not linked is accepted: `unlinked_retention`
+applies to it (§ 5.2).
 
 ## 5. Reachability and cleaning
 
@@ -182,19 +182,24 @@ less: credibility notes given by the trust roots (`full`, `marginal`,
 holder should lose credibility, so that their certifications stop carrying
 others. To be designed with the beedjis weights, not before.
 
-### 5.2 Grace period and deletion
+### 5.2 Retention and deletion
 
-- A certificate first seen unlinked has a grace period (`grace_period`,
-  default 2 months) from its first submission. Unlinked at the end of it,
-  it is deleted. Nobody is told: nothing shows that the addresses it carries
+The retentions apply at the cleaning runs only, never to a submission: a
+certificate is accepted whatever they say, and `0` means deleted at the
+next cleaning run.
+
+- An Unlinked certificate is kept `unlinked_retention` (default 2 months)
+  from its first submission. Unlinked at the end of it, it is deleted. Nobody is told: nothing shows that the addresses it carries
   belong to whoever sent it.
 - A certificate that was linked and stops being so (its certifier revoked,
-  a root removed) gets the same grace period from that moment; its holder is
+  a root removed) gets the same retention from that moment; its holder is
   told, by encrypted mail (§ 8), at the start and before deletion.
 - **Revoked certificates** stay served long enough for clients to learn the
   revocation: deleting one at once would hide it. A revoked certificate is
-  kept, stripped to primary key + revocation + eid uid, for
-  `revoked_retention` (default 1 year) after the revocation.
+  kept for `revoked_retention` (default 1 year) after the revocation,
+  stripped to its primary key, its revocation and the live uids that make
+  the PGP ID format (eid, `FN:`, those carrying an address): no subkey, no
+  attribute, no certification. Stripping does not break it.
 - **Expired certificates** are kept as they are, and served like any other,
   for `expired_retention` (default 2 years) after their expiry, linked or
   not; then deleted. A new self-signature that extends the expiry makes the
@@ -208,7 +213,7 @@ others. To be designed with the beedjis weights, not before.
 - A deleted certificate is **forgotten**: no list of deleted fingerprints is
   kept. It may come back legitimately (a test entity put to use later, a
   holder who gets certified at last), and comes back as a new certificate,
-  with a new grace period.
+  starting its retention anew.
 
 ### 5.3 Deletion by the holder
 
@@ -441,7 +446,7 @@ Flat, no sections; one directive per line:
 ```
 # a comment, on a line of its own
 max_depth = 8
-grace_period = 2 months
+unlinked_retention = 2 months
 root = 5A4C 3C2B EB86 516D 53BA  D6BF FE13 49E7 47CF 1896
 peer = hkps://ram4.foopgp.org
 peer += hkps://keys.example.org

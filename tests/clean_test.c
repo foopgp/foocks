@@ -177,9 +177,10 @@ int main(int argc, char **argv)
     char detail[160] = "";
     fk_store_log(s, t0, 0, 1000000, collision_detail, detail);
     char want[160];
-    int k = snprintf(want, sizeof want, "email, with ");
+    int k = snprintf(want, sizeof want, "email: Linked, with ");
     for (size_t i = 0; i < by("COLL2")->fpr.len; i++)
         k += snprintf(want + k, sizeof want - k, "%02X", by("COLL2")->fpr.b[i]);
+    snprintf(want + k, sizeof want - k, ": Linked");
     CHECK(!strcmp(detail, want), "journal: an email collision of two Linked certificates, once");
     CHECK(events(s, "new", t0) > 0 && events(s, "refused", t0) == 4, "journal: the submission");
 
@@ -190,9 +191,8 @@ int main(int argc, char **argv)
     struct fk_ring ring = { 0 };
     fk_ring_add(&ring, data, dlen);
     const struct fsq_facts *f = ring.n ? fsq_cert_facts(ring.e[0].cert, policy, t0) : NULL;
-    CHECK(f && f->n_uids == 1 && f->n_subkeys == 0 && f->n_certifications == 0
-              && !memcmp(f->uids[0].value, "UID:urn:eid:", 12),
-          "REVCER kept stripped: eid uid, no subkey, no certification");
+    CHECK(f && f->n_uids == 3 && f->n_subkeys == 0 && f->n_certifications == 0,
+          "REVCER kept stripped: its eid, FN: and address uids, no subkey, no certification");
     fk_ring_free(&ring);
     free(data);
 
@@ -236,7 +236,7 @@ int main(int argc, char **argv)
           "new rules: Broken, out of the web");
     CHECK(depth(s, "A") == 1 && depth(s, "H8") == 8, "new rules: the others stay linked");
     CHECK(status(s, "A") == 'L' && status(s, "EXPC") == 'E' && status(s, "REVCER") == 'R',
-          "statuses L, E, R");
+          "statuses L, E, R: stripping did not break REVCER");
     fk_store_clean(s, &strict, policy, t0 + 62 * DAY, NULL, NULL);
     CHECK(present(s, "LEG") && present(s, "NOFN"), "new rules: Broken ones kept past the grace period");
     fk_store_clean(s, &strict, policy, t0 + 92 * DAY, NULL, NULL);

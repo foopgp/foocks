@@ -68,9 +68,10 @@ static const struct directive table[] = {
       "How many certifications away from a root a certificate may be (SPEC § 5.1)." },
     { "max_certs_per_uid", UINT, AT(max_certs_per_uid), "512", 0,
       "Certifications kept per uid; past it, the oldest go (SPEC § 3.3)." },
-    { "grace_period", DURATION, AT(grace_period), "2 months", 0,
-      "How long an unlinked certificate, or a certification whose issuer\n"
-      "is absent, is kept (SPEC § 3.3, § 5.2)." },
+    { "unlinked_retention", DURATION, AT(unlinked_retention), "2 months", 0,
+      "How long an Unlinked certificate, or a certification whose issuer\n"
+      "is absent, is kept (SPEC § 3.3, § 5.2). Like every retention, applied\n"
+      "by the cleaning runs only: 0 means deleted at the next one." },
     { "revoked_retention", DURATION, AT(revoked_retention), "1 year", 0,
       "How long a revoked certificate is kept, stripped (SPEC § 5.2)." },
     { "expired_retention", DURATION, AT(expired_retention), "2 years", 0,
@@ -716,7 +717,7 @@ void fk_conf_rules(const struct fk_conf *c, struct fk_rules *r)
     r->max_certs_per_uid = c->max_certs_per_uid;
     r->roots = c->root.v;
     r->n_roots = c->root.n;
-    r->grace_period = c->grace_period;
+    r->unlinked_retention = c->unlinked_retention;
     r->revoked_retention = c->revoked_retention;
     r->expired_retention = c->expired_retention;
     r->broken_retention = c->broken_retention;

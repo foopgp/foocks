@@ -21,7 +21,7 @@ void fk_rules_default(struct fk_rules *r)
     memset(r, 0, sizeof *r);
     r->max_depth = 8;
     r->max_certs_per_uid = 512;
-    r->grace_period = 60 * 86400;
+    r->unlinked_retention = 60 * 86400;
     r->revoked_retention = 365 * 86400;
     r->expired_retention = 2 * 365 * 86400;
     r->broken_retention = 90 * 86400;

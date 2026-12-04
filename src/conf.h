@@ -37,7 +37,7 @@ struct fk_conf {
     bool expired_certifiers_count;
     unsigned max_depth;
     unsigned max_certs_per_uid;
-    int64_t grace_period;
+    int64_t unlinked_retention;
     int64_t revoked_retention;
     int64_t expired_retention;
     int64_t broken_retention;

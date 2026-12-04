@@ -5,6 +5,7 @@ use anyhow::Result;
 use openpgp::cert::prelude::*;
 use openpgp::packet::signature::SignatureBuilder;
 use openpgp::packet::UserID;
+use openpgp::parse::Parse;
 use openpgp::serialize::Serialize;
 use openpgp::types::{HashAlgorithm, ReasonForRevocation, SignatureType};
 use openpgp::{Packet, Profile};
@@ -181,6 +182,22 @@ fn main() -> Result<()> {
     // Block-listed (blocklist.txt), otherwise reachable.
     let block = certify(&r1, pgpid("BLOCK")?, &eid_uid("BLOCK"), 31, None)?;
 
+    // Weak keys (SPEC § 3.1), made with GnuPG since Sequoia does not make
+    // them (weak.pgp, secret keys, test only): DSA with an ElGamal subkey,
+    // RSA 1024, and Ed25519 with an RSA 1024 subkey beside a Cv25519 one.
+    let weak: Vec<Cert> = CertParser::from_bytes(&include_bytes!("../weak.pgp")[..])?
+        .collect::<openpgp::Result<Vec<_>>>()?;
+    let find = |l: &str| -> Result<Cert> {
+        let want = eid_uid(l);
+        weak.iter()
+            .find(|c| c.userids().any(|u| u.userid() == &want))
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("{l} not in weak.pgp"))
+    };
+    let weakdsa = certify(&r1, find("WEAKDSA")?, &eid_uid("WEAKDSA"), 31, None)?;
+    let weak1024 = certify(&r1, find("WEAK1024")?, &eid_uid("WEAK1024"), 31, None)?;
+    let weaksub = certify(&r1, find("WEAKSUB")?, &eid_uid("WEAKSUB"), 31, None)?;
+
     case!(cases, "R1", r1.clone(), "0", "0", "trust root");
     case!(cases, "R2", r2.clone(), "0", "0", "second trust root");
     case!(cases, "A", a, "1", "1", "certified by R1 on its eid uid");
@@ -212,6 +229,9 @@ fn main() -> Result<()> {
     case!(cases, "PQ6", pq6, "refused", "refused", "version 6, ML-DSA-65+Ed25519: not accepted yet (§ 3.5)");
     case!(cases, "PQV4", pqv4, "unreachable", "unreachable", "certified only by PQ6: kept unverified (§ 3.5)");
     case!(cases, "BLOCK", block.clone(), "refused", "refused", "fingerprint in blocklist.txt");
+    case!(cases, "WEAKDSA", weakdsa, "refused", "refused", "DSA primary key, ElGamal subkey (§ 3.1)");
+    case!(cases, "WEAK1024", weak1024, "refused", "refused", "RSA 1024 primary key (§ 3.1)");
+    case!(cases, "WEAKSUB", weaksub, "1", "1", "RSA 1024 subkey: dropped, the certificate kept (§ 3.1)");
     case!(late, "GHOST", ghost, "1", "1", "late.pgp: certified by R1, issuer of UNK's certification");
 
     std::fs::create_dir_all(&out)?;

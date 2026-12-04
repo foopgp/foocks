@@ -11,7 +11,7 @@ address is made up (`example.org`); the eids start with `u4TEST`.
 | `expected.tsv` | label, fingerprint, version, expected answer for each `pgpid_only` value, case |
 | `blocklist.txt` | the block list (§ 3.4): BLOCK's fingerprint |
 | `secrets.pgp` | the secret keys, **for tests only**: to make new certifications, revocations and signed deletion requests (§ 5.3) |
-| `gen/` | the generator (Sequoia, OpenSSL backend) |
+| `gen/` | the generator (Sequoia, OpenSSL backend), and `gen/weak.pgp`: the weak keys, made with GnuPG since Sequoia does not make them (secret keys, test only) |
 | `check.py` | a model of the rules in Python, run on what a signature library says of the keyring |
 
 Trust roots: R1 and R2. `max_depth`: 8. The other options at their default
@@ -47,6 +47,9 @@ stripped, § 5.2), `expired` (kept as it is, § 5.2), or `refused` (not stored).
 | PQ6 | version 6, ML-DSA-65+Ed25519 | refused | refused |
 | PQV4 | certified only by PQ6 | unreachable | unreachable |
 | BLOCK | block-listed | refused | refused |
+| WEAKDSA | DSA primary key, ElGamal subkey | refused | refused |
+| WEAK1024 | RSA 1024 primary key | refused | refused |
+| WEAKSUB | Ed25519, with an RSA 1024 subkey (dropped) beside a Cv25519 one | 1 | 1 |
 
 ## Checking a library
 

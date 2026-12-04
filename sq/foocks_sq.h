@@ -23,7 +23,10 @@ typedef struct fsq_cert fsq_cert;
 
 /* Sequoia's standard policy, without cut-off dates for hashes: SHA-1
  * accepted at every date if ACCEPT_SHA1, refused at every date otherwise;
- * MD5 and RIPEMD-160 refused at every date. */
+ * MD5 and RIPEMD-160 refused at every date; so are keys of RSA under 2048
+ * bits, DSA and ElGamal: a certificate whose primary key is one of them has
+ * no valid self-signature (FSQ_INVALID), a subkey that is one of them is
+ * left out by fsq_cert_rebuild(). */
 fsq_policy *fsq_policy_new(int accept_sha1);
 void fsq_policy_free(fsq_policy *policy);
 

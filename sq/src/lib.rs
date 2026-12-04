@@ -11,7 +11,7 @@
 use openpgp::cert::prelude::*;
 use openpgp::packet::Signature;
 use openpgp::parse::Parse;
-use openpgp::policy::{HashAlgoSecurity, Policy, StandardPolicy};
+use openpgp::policy::{AsymmetricAlgorithm, HashAlgoSecurity, Policy, StandardPolicy};
 use openpgp::serialize::SerializeInto;
 use openpgp::types::{HashAlgorithm, RevocationStatus, SignatureType};
 use openpgp::{KeyHandle, Packet};
@@ -120,6 +120,13 @@ pub extern "C" fn fsq_policy_new(accept_sha1: c_int) -> *mut FsqPolicy {
         }
         p.reject_hash(HashAlgorithm::MD5);
         p.reject_hash(HashAlgorithm::RipeMD);
+        // Weak keys, at every date (SPEC § 3.1): RSA under 2048 bits (Sequoia
+        // counts them as RSA1024), DSA and ElGamal of every size.
+        use AsymmetricAlgorithm::*;
+        for a in [RSA1024, DSA1024, DSA2048, DSA3072, DSA4096,
+                  ElGamal1024, ElGamal2048, ElGamal3072, ElGamal4096] {
+            p.reject_asymmetric_algo(a);
+        }
         Box::into_raw(Box::new(FsqPolicy(p)))
     })
 }

@@ -115,7 +115,10 @@ int main(int argc, char **argv)
     struct fk_request add = { "POST", "/pks/add", NULL, 0, form, strlen(form) };
     struct fk_response rs;
     fk_hkp_handle(&srv, &add, now, &rs);
-    CHECK(rs.status == 200 && rs.changed == 34, "POST /pks/add: 34 new");
+    long accepted = 0;
+    for (size_t i = 0; i < nex; i++)
+        accepted += !ex[i].late && strcmp(ex[i].answer[0], "refused");
+    CHECK(rs.status == 200 && rs.changed == accepted, "POST /pks/add: all new");
     CHECK(has(&rs, " refused: block list"), "POST /pks/add: says why BLOCK is refused");
     fk_response_free(&rs);
     fk_hkp_handle(&srv, &add, now, &rs);
@@ -188,7 +191,9 @@ int main(int argc, char **argv)
     /* The server, read-only. */
     struct fk_arg s1[] = { { "keys", "certificates,status" } };
     rs = get("/pks/stats", s1, 1);
-    CHECK(rs.status == 200 && has(&rs, "\"certificates\": 34") && has(&rs, "\"L\": ") && !has(&rs, "peers"),
+    char want_count[64];
+    snprintf(want_count, sizeof want_count, "\"certificates\": %ld", accepted);
+    CHECK(rs.status == 200 && has(&rs, want_count) && has(&rs, "\"L\": ") && !has(&rs, "peers"),
           "/pks/stats?keys=");
     fk_response_free(&rs);
     struct fk_arg s2[] = { { "op", "stats" } };

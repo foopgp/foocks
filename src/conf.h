@@ -37,6 +37,11 @@ struct fk_conf {
     bool expired_certifiers_count;
     unsigned max_depth;
     unsigned max_certs_per_uid;
+    unsigned max_uids_per_cert;
+    unsigned max_attributes_per_cert;
+    unsigned max_packet_size;
+    unsigned max_attribute_size;
+    unsigned max_submission;
     int64_t unlinked_retention;
     int64_t revoked_retention;
     int64_t expired_retention;

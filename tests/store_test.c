@@ -62,6 +62,10 @@ static void check_all(struct fk_store *s, int only, bool late)
         }                                                                   \
     } while (0)
 
+/* Packets of TAG in the stored copy of LABEL (13: uid, 17: attribute), and
+ * the size of the largest. */
+static int packets(struct fk_store *s, const char *label, int want, size_t *largest);
+
 static const struct tl_expect *by_label(const char *label)
 {
     for (size_t i = 0; i < nex; i++)
@@ -136,6 +140,15 @@ int main(int argc, char **argv)
         CHECK(fk_store_search(s, FK_IDENT_EMAIL, "nul@example.org", found, 8) == 1
                   && fk_store_search(s, FK_IDENT_FN, "Test NUL", found, 8) == 1, "the NUL uid dropped, the others kept");
 
+        /* Sizes and counts (§ 3.1). */
+        size_t big;
+        CHECK(packets(s, "MANYUID", 13, &big) == 32, "MANYUID: 32 uids kept of 43");
+        CHECK(packets(s, "BIGUID", 13, &big) == 3 && big < 1000, "BIGUID: the uid of 40 000 bytes dropped");
+        CHECK(packets(s, "MANYUAT", 17, &big) == 4, "MANYUAT: 4 user attributes kept of 6");
+        CHECK(packets(s, "BIGUAT", 17, &big) == 0 && packets(s, "BIGUAT", 13, &big) == 3,
+              "BIGUAT: the attribute of 70 000 bytes dropped, the rest kept");
+        CHECK(fk_store_search(s, FK_IDENT_EID, "u4TESTMANYUID", found, 8) == 1, "MANYUID: its eid uid kept");
+
         fk_store_close(s);
         unlink(path);
         char aux[sizeof path + 8];
@@ -149,4 +162,23 @@ int main(int argc, char **argv)
     free(kdata);
     free(ldata);
     return bad != 0;
+}
+
+static int packets(struct fk_store *s, const char *label, int want, size_t *largest)
+{
+    uint8_t *data = NULL;
+    size_t len = 0, off = 0, body, blen;
+    int tag, n = 0;
+    *largest = 0;
+    const struct tl_expect *x = by_label(label);
+    if (!fk_store_get(s, x->fpr.b, x->fpr.len, &data, &len))
+        return -1;
+    while (off < len && fk_packet(data, len, &off, &tag, &body, &blen))
+        if (tag == want) {
+            n++;
+            if (blen > *largest)
+                *largest = blen;
+        }
+    free(data);
+    return n;
 }

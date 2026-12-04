@@ -33,6 +33,10 @@ struct fk_rules {
     bool expired_certifiers_count; /* § 5.2, default false */
     unsigned max_depth;            /* § 5.1, default 8 */
     unsigned max_certs_per_uid;    /* § 3.3, default 512 */
+    unsigned max_uids;             /* § 3.1, per certificate, default 32 */
+    unsigned max_attributes;       /* § 3.1, per certificate, default 4 */
+    size_t max_packet_size;        /* § 3.1, default 32768 */
+    size_t max_attribute_size;     /* § 3.1, default 65536 */
     const struct fk_fpr *roots;
     size_t n_roots;
     const struct fk_fpr *blocked;  /* § 3.4 */

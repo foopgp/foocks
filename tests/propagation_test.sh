@@ -31,6 +31,10 @@ fpr_of() {
     grep --perl-regexp "^$1\t" "$keyring/expected.tsv" | cut --fields=2
 }
 
+# Accepted with pgpid_only = false: in keyring.pgp, and with late.pgp.
+accepted=$(awk -F'\t' '!/^#/ && $4 != "refused" && $6 !~ /^late.pgp/' "$keyring/expected.tsv" | wc --lines)
+all=$((accepted + 1))
+
 failures=0
 check() {
     if [[ "$2" == "$3" ]] ; then
@@ -86,21 +90,21 @@ start B A C
 start C A B
 
 curl --silent --output /dev/null --data-urlencode "keytext@$keyring/keyring.pgp" "$(url A)/pks/add"
-wait_for B 34
-wait_for C 34
-check "A has the 34" "$(certificates A)" 34
-check "B got them from A" "$(certificates B)" 34
-check "C got them from A" "$(certificates C)" 34
+wait_for B "$accepted"
+wait_for C "$accepted"
+check "A has them all" "$(certificates A)" "$accepted"
+check "B got them from A" "$(certificates B)" "$accepted"
+check "C got them from A" "$(certificates C)" "$accepted"
 sleep 1
 check "A passed it on twice" "$(events A 'passed on')" 2
 check "B passed nothing on (C was in the list)" "$(events B 'passed on')" 0
 check "C passed nothing on (B was in the list)" "$(events C 'passed on')" 0
 
 curl --silent --output /dev/null --data-urlencode "keytext@$keyring/late.pgp" "$(url B)/pks/add"
-wait_for A 35
-wait_for C 35
-check "GHOST, sent to B, reaches A" "$(certificates A)" 35
-check "GHOST, sent to B, reaches C" "$(certificates C)" 35
+wait_for A "$all"
+wait_for C "$all"
+check "GHOST, sent to B, reaches A" "$(certificates A)" "$all"
+check "GHOST, sent to B, reaches C" "$(certificates C)" "$all"
 sleep 1
 check "B passed it on twice" "$(events B 'passed on')" 2
 check "A passed nothing more on" "$(events A 'passed on')" 2
@@ -108,8 +112,8 @@ check "C linked UNK once GHOST came" \
     "$(curl --silent "$(url C)/pks/lookup?op=index&options=mr&search=0x$(fpr_of UNK)" | head --lines=1)" "info:1:1"
 
 start D A
-wait_for D 35
-check "D, started later, caught up through A's journal" "$(certificates D)" 35
+wait_for D "$all"
+check "D, started later, caught up through A's journal" "$(certificates D)" "$all"
 check "D's journal says so" "$(events D 'caught up')" 1
 check "D passed nothing on (A has them)" "$(events D 'passed on')" 0
 

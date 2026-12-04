@@ -21,6 +21,10 @@ void fk_rules_default(struct fk_rules *r)
     memset(r, 0, sizeof *r);
     r->max_depth = 8;
     r->max_certs_per_uid = 512;
+    r->max_uids = 32;
+    r->max_attributes = 4;
+    r->max_packet_size = 32768;
+    r->max_attribute_size = 65536;
     r->unlinked_retention = 60 * 86400;
     r->revoked_retention = 365 * 86400;
     r->expired_retention = 2 * 365 * 86400;
@@ -304,6 +308,20 @@ static void judge_cert(struct fk_entry *e, const struct fk_rules *rules)
     }
     e->pgpid = eids == 1 && mail && fn;
     e->eid_uid = e->pgpid ? eid : FK_NONE;
+
+    /* At most max_uids uids (§ 3.1): the eid uid first, then the others
+     * in their order. */
+    if (rules->max_uids) {
+        size_t kept = e->pgpid ? 1 : 0;
+        for (size_t u = 0; u < f->n_uids; u++) {
+            if (!e->keep_uid[u] || (e->pgpid && u == e->eid_uid))
+                continue;
+            if (kept < rules->max_uids)
+                kept++;
+            else
+                e->keep_uid[u] = 0;
+        }
+    }
 
     if (listed(rules->blocked, rules->n_blocked, f))
         e->refusal = FK_BLOCKED;

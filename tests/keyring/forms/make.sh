@@ -13,7 +13,10 @@ fpr_of() {
 GNUPGHOME=$(mktemp --directory)
 export GNUPGHOME
 trap 'gpgconf --kill all ; rm -rf "${GNUPGHOME:?}"' EXIT
-gpg --batch --quiet --import ../secrets.pgp
+# GnuPG stops at PQ6's version 6 key, after R1, R2 and A: enough here.
+if ! gpg --batch --quiet --import ../secrets.pgp 2>/dev/null ; then
+    gpg --batch --list-keys "$(fpr_of A)" >/dev/null
+fi
 r1=$(fpr_of R1) r2=$(fpr_of R2) a=$(fpr_of A)
 gpg_=(gpg --batch --pinentry-mode loopback --passphrase '')
 

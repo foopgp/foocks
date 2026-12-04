@@ -198,6 +198,49 @@ fn main() -> Result<()> {
     let weak1024 = certify(&r1, find("WEAK1024")?, &eid_uid("WEAK1024"), 31, None)?;
     let weaksub = certify(&r1, find("WEAKSUB")?, &eid_uid("WEAKSUB"), 31, None)?;
 
+    // Sizes and counts (SPEC § 3.1): 40 uids more than a PGP ID's three
+    // (32 kept); a uid of 40 000 bytes (over max_packet_size); 6 photos (4
+    // kept); a photo of 70 000 bytes (over max_attribute_size).
+    use openpgp::packet::user_attribute::{Image, Subpacket, UserAttribute};
+    let photo = |n: usize| -> Result<UserAttribute> {
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe0];
+        jpeg.resize(n, 0x55);
+        Ok(UserAttribute::new(&[Subpacket::Image(Image::JPEG(jpeg.into_boxed_slice()))])?)
+    };
+    let mut bld = CertBuilder::new()
+        .set_cipher_suite(CipherSuite::Cv25519)
+        .set_creation_time(t(0))
+        .add_userid(eid_uid("MANYUID"))
+        .add_userid(fn_uid("MANYUID"))
+        .add_userid(mail_uid("MANYUID"));
+    for i in 0..40 {
+        bld = bld.add_userid(format!("Test MANYUID {i} <manyuid{i}@example.org>"));
+    }
+    let manyuid = certify(&r1, bld.generate()?.0, &eid_uid("MANYUID"), 31, None)?;
+    let biguid = make(vec![eid_uid("BIGUID"), fn_uid("BIGUID"), mail_uid("BIGUID"),
+                           UserID::from(format!("Test BIGUID {} <big@example.org>", "x".repeat(40000)))], None)?;
+    let biguid = certify(&r1, biguid, &eid_uid("BIGUID"), 31, None)?;
+    let mut bld = CertBuilder::new()
+        .set_cipher_suite(CipherSuite::Cv25519)
+        .set_creation_time(t(0))
+        .add_userid(eid_uid("MANYUAT"))
+        .add_userid(fn_uid("MANYUAT"))
+        .add_userid(mail_uid("MANYUAT"));
+    for i in 0..6 {
+        bld = bld.add_user_attribute(photo(1000 + i)?);
+    }
+    let manyuat = certify(&r1, bld.generate()?.0, &eid_uid("MANYUAT"), 31, None)?;
+    let biguat = CertBuilder::new()
+        .set_cipher_suite(CipherSuite::Cv25519)
+        .set_creation_time(t(0))
+        .add_userid(eid_uid("BIGUAT"))
+        .add_userid(fn_uid("BIGUAT"))
+        .add_userid(mail_uid("BIGUAT"))
+        .add_user_attribute(photo(70000)?)
+        .generate()?
+        .0;
+    let biguat = certify(&r1, biguat, &eid_uid("BIGUAT"), 31, None)?;
+
     case!(cases, "R1", r1.clone(), "0", "0", "trust root");
     case!(cases, "R2", r2.clone(), "0", "0", "second trust root");
     case!(cases, "A", a, "1", "1", "certified by R1 on its eid uid");
@@ -232,6 +275,10 @@ fn main() -> Result<()> {
     case!(cases, "WEAKDSA", weakdsa, "refused", "refused", "DSA primary key, ElGamal subkey (§ 3.1)");
     case!(cases, "WEAK1024", weak1024, "refused", "refused", "RSA 1024 primary key (§ 3.1)");
     case!(cases, "WEAKSUB", weaksub, "1", "1", "RSA 1024 subkey: dropped, the certificate kept (§ 3.1)");
+    case!(cases, "MANYUID", manyuid, "1", "1", "43 uids: 32 kept, the eid uid among them (§ 3.1)");
+    case!(cases, "BIGUID", biguid, "1", "1", "a uid of 40 000 bytes: dropped (§ 3.1)");
+    case!(cases, "MANYUAT", manyuat, "1", "1", "6 user attributes: 4 kept (§ 3.1)");
+    case!(cases, "BIGUAT", biguat, "1", "1", "a user attribute of 70 000 bytes: dropped (§ 3.1)");
     case!(late, "GHOST", ghost, "1", "1", "late.pgp: certified by R1, issuer of UNK's certification");
 
     std::fs::create_dir_all(&out)?;

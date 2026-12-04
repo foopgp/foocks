@@ -31,7 +31,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#define MAX_BODY (16 << 20) /* a submission larger than this: 413 */
 
 static const char *conf_dir = FK_CONF_DIR;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -265,7 +264,7 @@ static enum MHD_Result handle(void *cls, struct MHD_Connection *c, const char *u
         return MHD_YES;
     }
     if (*upload_size) { /* a piece of the body */
-        if (b->len + *upload_size > MAX_BODY) {
+        if (b->len + *upload_size > conf.max_submission) {
             b->too_large = true;
         } else {
             if (!(b->data = realloc(b->data, b->len + *upload_size + 1)))

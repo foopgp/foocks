@@ -27,6 +27,10 @@ fpr_of() {
     grep --perl-regexp "^$1\t" "$keyring/expected.tsv" | cut --fields=2
 }
 
+# Accepted with pgpid_only = false: in keyring.pgp, and with late.pgp.
+accepted=$(awk -F'\t' '!/^#/ && $4 != "refused" && $6 !~ /^late.pgp/' "$keyring/expected.tsv" | wc --lines)
+all=$((accepted + 1))
+
 failures=0
 check() {
     if [[ "$2" == "$3" ]] ; then
@@ -52,7 +56,7 @@ done
 code=$(curl --silent --output "$work/add.out" --write-out '%{http_code}' \
     --data-urlencode "keytext@$keyring/keyring.pgp" "$url/pks/add")
 check "POST /pks/add" "$code" 200
-check "34 new" "$(grep --count ' new$' "$work/add.out")" 34
+check "all new" "$(grep --count ' new$' "$work/add.out")" "$accepted"
 
 curl --silent --dump-header "$work/headers" --output "$work/r1.asc" "$url/pks/lookup?op=get&search=0x$(fpr_of R1)"
 check "op=get: armored" "$(head --lines=1 "$work/r1.asc")" "-----BEGIN PGP PUBLIC KEY BLOCK-----"
@@ -70,7 +74,7 @@ if command -v gpg >/dev/null ; then
     check "gpg has both" "$(GNUPGHOME=$work/gnupg gpg --batch --with-colons --list-keys 2>/dev/null | grep --count '^pub')" 2
 fi
 
-check "/pks/stats" "$(curl --silent "$url/pks/stats?keys=certificates" | tr -d ' \n')" '{"certificates":34}'
+check "/pks/stats" "$(curl --silent "$url/pks/stats?keys=certificates" | tr -d ' \n')" "{\"certificates\":$accepted}"
 
 # rate_post = 3: the submission above, two more, then 429.
 codes=

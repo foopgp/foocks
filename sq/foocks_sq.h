@@ -135,14 +135,16 @@ int fsq_certification_verify(fsq_cert *target, size_t n, fsq_cert *issuer,
 
 /* A new certificate holding: the primary key with its latest valid
  * self-signature and its revocations; the valid subkeys and user
- * attributes, likewise, unless FLAGS has FSQ_REBUILD_STRIP (a revoked
- * certificate kept stripped, SPEC § 5.2); the uids where KEEP_UID[i] is
+ * attributes, likewise (MAX_ATTRIBUTES of them at most), unless FLAGS has
+ * FSQ_REBUILD_STRIP (a revoked certificate kept stripped, SPEC § 5.2); the
+ * uids where KEEP_UID[i] is
  * non-zero, likewise; the certifications where KEEP_CERTIFICATION[n] is
  * non-zero (indexes of the facts). NULL if CERT has no valid
  * self-signature. */
 #define FSQ_REBUILD_STRIP 1
 fsq_cert *fsq_cert_rebuild(fsq_cert *cert, const fsq_policy *policy, int64_t now,
-                           const uint8_t *keep_uid, const uint8_t *keep_certification, int flags);
+                           const uint8_t *keep_uid, const uint8_t *keep_certification, int flags,
+                           size_t max_attributes);
 
 /* Union of two copies of the same certificate; NULL if the fingerprints
  * differ. */

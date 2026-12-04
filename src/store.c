@@ -593,7 +593,7 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
     }
     sqlite3_finalize(arr);
     bool pgpid = e->pgpid;
-    fsq_cert *rebuilt = fsq_cert_rebuild(merged, policy, now, e->keep_uid, keep, strip);
+    fsq_cert *rebuilt = fsq_cert_rebuild(merged, policy, now, e->keep_uid, keep, strip, rules->max_attributes);
     free(keep);
     uint8_t *data = NULL;
     size_t dlen = 0;
@@ -750,6 +750,9 @@ struct batch {
     const uint8_t *chunk; /* set while one chunk is parsed */
     size_t chunk_len;
     const char *from; /* the journal's detail, when not the outcome's reason */
+    const struct fk_rules *rules;
+    uint8_t **owned; /* filtered copies, freed with the batch */
+    size_t n_owned;
 };
 
 static void collect(void *ctx, fsq_cert *cert, const char *error)
@@ -773,6 +776,76 @@ static void collect(void *ctx, fsq_cert *cert, const char *error)
 /* DATA, binary, cut into certificates: each begins with a primary key
  * packet. Each piece is parsed alone, so that its bytes as received go
  * with it. False if DATA is not a plain sequence of packets. */
+/* One certificate's packets (D, from its primary key on) without those
+ * larger than the rules allow (§ 3.1, after
+ * draft-dkg-openpgp-abuse-resistant-keystore § 4.1): an oversized
+ * signature goes alone; an oversized uid, user attribute or subkey goes
+ * with the signatures that follow it. *OUT is D itself when nothing goes.
+ * -1 if the primary key itself is too large, 1 if packets went, 0 else. */
+static int filter_sizes(const uint8_t *d, size_t len, const struct fk_rules *r, uint8_t **out, size_t *olen)
+{
+    size_t off = 0, body, blen, n = 0;
+    int tag, dropped = 0;
+    bool skipping = false, first = true;
+    uint8_t *copy = NULL;
+    *out = (uint8_t *)d, *olen = len;
+    while (off < len) {
+        size_t at = off;
+        if (!fk_packet(d, len, &off, &tag, &body, &blen))
+            break; /* the parser will say what is wrong */
+        bool keep = true;
+        if (first && (tag == 6 || tag == 5)) {
+            if (blen > r->max_packet_size)
+                return -1;
+        } else if (tag == 13 || tag == 14 || tag == 17) {
+            skipping = blen > (tag == 17 ? r->max_attribute_size : r->max_packet_size);
+            keep = !skipping;
+        } else if (tag == 2) {
+            keep = !skipping && blen <= r->max_packet_size;
+        } else {
+            keep = !skipping;
+        }
+        first = false;
+        if (!keep && !copy) { /* the first packet to go: copy what came before */
+            if (!(copy = malloc(len ? len : 1)))
+                abort();
+            memcpy(copy, d, at);
+            n = at;
+        }
+        if (!keep)
+            dropped = 1;
+        else if (copy) {
+            memcpy(copy + n, d + at, off - at);
+            n += off - at;
+        }
+    }
+    if (copy)
+        *out = copy, *olen = n;
+    return dropped;
+}
+
+/* Parse one certificate's packets, filtered by size; RAW, as received, for
+ * the "unchanged" shortcut (NULL: none). */
+static void parse_piece(struct batch *b, const uint8_t *d, size_t len, const uint8_t *raw, size_t raw_len)
+{
+    uint8_t *f;
+    size_t flen;
+    int r = b->rules ? filter_sizes(d, len, b->rules, &f, &flen) : (f = (uint8_t *)d, flen = len, 0);
+    if (r < 0) {
+        if (b->cb)
+            b->cb(b->ctx, NULL, FK_REFUSED, "a primary key packet larger than max_packet_size");
+        return;
+    }
+    if (f != d) {
+        if (!(b->owned = realloc(b->owned, (b->n_owned + 1) * sizeof *b->owned)))
+            abort();
+        b->owned[b->n_owned++] = f;
+    }
+    b->chunk = raw, b->chunk_len = raw_len;
+    fsq_parse(f, flen, collect, b);
+    b->chunk = NULL, b->chunk_len = 0;
+}
+
 static bool collect_pieces(struct batch *b, const uint8_t *data, size_t len)
 {
     size_t off = 0, start = 0, body, blen;
@@ -783,16 +856,13 @@ static bool collect_pieces(struct batch *b, const uint8_t *data, size_t len)
         if (!fk_packet(data, len, &off, &tag, &body, &blen))
             return false;
         if ((tag == 6 || tag == 5) && at > start) {
-            b->chunk = data + start, b->chunk_len = at - start;
-            fsq_parse(b->chunk, b->chunk_len, collect, b);
+            parse_piece(b, data + start, at - start, data + start, at - start);
             start = at;
             any = true;
         }
     }
-    b->chunk = data + start, b->chunk_len = len - start;
     if (len > start)
-        fsq_parse(b->chunk, b->chunk_len, collect, b);
-    b->chunk = NULL, b->chunk_len = 0;
+        parse_piece(b, data + start, len - start, data + start, len - start);
     return any || len > 0;
 }
 
@@ -896,13 +966,16 @@ static void free_batch(struct batch *b)
         fsq_cert_free(b->certs[i]);
     free(b->certs);
     free(b->raw);
+    for (size_t i = 0; i < b->n_owned; i++)
+        free(b->owned[i]);
+    free(b->owned);
 }
 
 long fk_store_submit(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy,
                      int64_t now, const uint8_t *data, size_t len, fk_submit_cb cb, void *ctx)
 {
     s->now = now;
-    struct batch b = { .cb = cb, .ctx = ctx };
+    struct batch b = { .cb = cb, .ctx = ctx, .rules = rules };
     uint8_t *bin = NULL;
     size_t blen = 0;
     int unwrapped = fsq_unwrap(data, len, &bin, &blen);
@@ -916,7 +989,7 @@ long fk_store_submit(struct fk_store *s, const struct fk_rules *rules, const fsq
     if (!collect_pieces(&b, bin, blen)) {
         /* Not a plain sequence of packets: parsed whole, no bytes kept. */
         free_batch(&b);
-        b = (struct batch){ .cb = cb, .ctx = ctx };
+        b = (struct batch){ .cb = cb, .ctx = ctx, .rules = rules };
         if (fsq_parse(bin, blen, collect, &b) < 0) {
             if (cb)
                 cb(ctx, NULL, FK_REFUSED, "unreadable");
@@ -956,10 +1029,7 @@ static void scanned(void *ctx, const struct fk_fpr *fpr, const uint8_t *data, si
     if (sqlite3_step(sc->tag) == SQLITE_ROW && (size_t)sqlite3_column_bytes(sc->tag, 0) == taglen
         && !memcmp(sqlite3_column_blob(sc->tag, 0), tag, taglen))
         return;
-    struct one o = { NULL };
-    fsq_parse(data, len, take_one, &o);
-    if (o.cert)
-        collect(sc->b, o.cert, NULL);
+    parse_piece(sc->b, data, len, NULL, 0);
 }
 
 long fk_store_sync(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy,
@@ -1013,7 +1083,7 @@ long fk_store_sync(struct fk_store *s, const struct fk_rules *rules, const fsq_p
     }
 
     /* What others added or changed is judged; what they removed goes. */
-    struct batch b = { .cb = cb, .ctx = ctx, .from = "from the backend" };
+    struct batch b = { .cb = cb, .ctx = ctx, .from = "from the backend", .rules = rules };
     exec(s, "CREATE TEMP TABLE IF NOT EXISTS seen (fpr BLOB PRIMARY KEY)");
     exec(s, "DELETE FROM seen");
     struct scan sc = { s, &b, prep(s, "INSERT OR IGNORE INTO seen VALUES (?)"),

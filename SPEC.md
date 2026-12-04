@@ -65,6 +65,17 @@ foocks:
 - A certificate whose fingerprint is on the **block list** (§ 3.4) is refused.
 - A user ID holding a control character (U+0000 to U+001F, U+007F) is
   dropped, as one that is not UTF-8.
+- Sizes and counts, against flooding
+  ([draft-dkg-openpgp-abuse-resistant-keystore-06] § 2.1, § 2.2, § 4.1):
+  - `max_packet_size` (default 32 768 bytes): a larger signature is
+    dropped; a larger uid or subkey, with its signatures; a larger primary
+    key, the certificate refused. The draft says 8 383; 32 768 lets the
+    post-quantum signatures of RFC 9980 in from now on (SLH-DSA-SHAKE-256s:
+    29 792 bytes, SLH-DSA-SHAKE-128f: 17 088, ML-DSA-87+Ed448: 4 741), so
+    that accepting them will not mean raising it;
+  - `max_attribute_size` (default 65 536 bytes) for user attributes;
+  - `max_uids_per_cert` (default 32): past it the last go, never the eid
+    uid; `max_attributes_per_cert` (default 4); as in onak.
 - SHA-1: `accept_sha1` (default `false`) accepts or refuses every SHA-1
   signature, whatever its date. No cut-off dates: the libraries' own
   (Sequoia: 2013 for certifications, 2023 for self-signatures; PGPainless:

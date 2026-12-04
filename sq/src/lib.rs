@@ -578,6 +578,7 @@ pub unsafe extern "C" fn fsq_cert_rebuild(
     keep_uid: *const u8,
     keep_certification: *const u8,
     flags: c_int,
+    max_attributes: usize,
 ) -> *mut FsqCert {
     if cert.is_null() || policy.is_null() || keep_uid.is_null() || keep_certification.is_null() {
         return std::ptr::null_mut();
@@ -611,8 +612,13 @@ pub unsafe extern "C" fn fsq_cert_rebuild(
             }
         }
         let strip = flags & 1 != 0; /* FSQ_REBUILD_STRIP */
+        let mut attributes = 0;
         for ua in c.user_attributes().filter(|_| !strip) {
             let Ok(vua) = ua.clone().with_policy(p, t) else { continue };
+            if attributes == max_attributes {
+                break;
+            }
+            attributes += 1;
             packets.push(ua.user_attribute().clone().into());
             packets.push(vua.binding_signature().clone().into());
             packets.extend(ua.self_revocations().map(|s| s.clone().into()));

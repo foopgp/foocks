@@ -69,6 +69,20 @@ static const struct directive table[] = {
       "How many certifications away from a root a certificate may be (SPEC § 5.1)." },
     { "max_certs_per_uid", UINT, AT(max_certs_per_uid), "512", 0,
       "Certifications kept per uid; past it, the oldest go (SPEC § 3.3)." },
+    { "max_uids_per_cert", UINT, AT(max_uids_per_cert), "32", 0,
+      "User IDs kept per certificate; past it, the last go, never the eid\n"
+      "uid (SPEC § 3.1: against user ID flooding). 0: no limit." },
+    { "max_attributes_per_cert", UINT, AT(max_attributes_per_cert), "4", 0,
+      "User attributes (photos) kept per certificate (SPEC § 3.1). 0: none." },
+    { "max_packet_size", UINT, AT(max_packet_size), "32768", 0,
+      "Largest packet kept, in bytes (SPEC § 3.1, after\n"
+      "draft-dkg-openpgp-abuse-resistant-keystore § 4.1, raised for the\n"
+      "post-quantum signatures of RFC 9980: SLH-DSA-SHAKE-256s, 29 792 bytes)." },
+    { "max_attribute_size", UINT, AT(max_attribute_size), "65536", 0,
+      "Largest user attribute packet kept, in bytes (SPEC § 3.1)." },
+    { "max_submission", UINT, AT(max_submission), "4194304", 0,
+      "Largest POST /pks/add body foocksd takes, in bytes; past it, 413\n"
+      "(SPEC § 4). foocks import has no such limit." },
     { "unlinked_retention", DURATION, AT(unlinked_retention), "2 months", 0,
       "How long an Unlinked certificate, or a certification whose issuer\n"
       "is absent, is kept (SPEC § 3.3, § 5.2). Like every retention, applied\n"
@@ -726,6 +740,10 @@ void fk_conf_rules(const struct fk_conf *c, struct fk_rules *r)
     r->expired_certifiers_count = c->expired_certifiers_count;
     r->max_depth = c->max_depth;
     r->max_certs_per_uid = c->max_certs_per_uid;
+    r->max_uids = c->max_uids_per_cert;
+    r->max_attributes = c->max_attributes_per_cert;
+    r->max_packet_size = c->max_packet_size;
+    r->max_attribute_size = c->max_attribute_size;
     r->roots = c->root.v;
     r->n_roots = c->root.n;
     r->unlinked_retention = c->unlinked_retention;

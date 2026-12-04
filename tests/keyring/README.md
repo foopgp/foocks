@@ -50,6 +50,10 @@ stripped, § 5.2), `expired` (kept as it is, § 5.2), or `refused` (not stored).
 | WEAKDSA | DSA primary key, ElGamal subkey | refused | refused |
 | WEAK1024 | RSA 1024 primary key | refused | refused |
 | WEAKSUB | Ed25519, with an RSA 1024 subkey (dropped) beside a Cv25519 one | 1 | 1 |
+| MANYUID | 43 uids: 32 kept, its eid uid among them | 1 | 1 |
+| BIGUID | a uid of 40 000 bytes, over `max_packet_size`: dropped | 1 | 1 |
+| MANYUAT | 6 user attributes: 4 kept | 1 | 1 |
+| BIGUAT | a user attribute of 70 000 bytes, over `max_attribute_size`: dropped | 1 | 1 |
 
 ## Checking a library
 

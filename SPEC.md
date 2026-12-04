@@ -299,8 +299,8 @@ Only that collision triggers mail for now. This is the part of foocks that
 will change most, with what we meet in practice; new cases come as new rows
 here.
 
-Whether a submission carrying such a certificate is passed on to the peers
-is open (§ 9.2).
+A collision only causes mail: the certificates involved are accepted, and
+passed on like any other (§ 9.2).
 
 Admins are a list of certificates in the configuration (encryption needs
 certificates, not addresses). Rate limit per recipient. Mail goes through
@@ -348,11 +348,18 @@ mechanism ignores the parameter and simply applies the submission.
   their logs. `prefixlog` ([draft-ietf-openpgp-hkp-01] § 5.1.6) cannot do
   this: it gives fingerprint prefixes, and a certificate cannot be fetched
   by prefix.
-- Rate limits per client address apply before anything is passed on: one
-  submission makes as many requests as there are peers.
+- Rate limits per client address (§ 12.2) apply before anything is passed
+  on: one submission makes as many requests as there are peers.
 
-*Open:* a submission carrying a certificate under a collision warning
-(§ 8): pass it on as received, or hold it back whole?
+There is no other rule for passing on: changed or new in the store after
+cleaning and acceptance, it is passed on, as received (SHA-1 signatures
+included, if any: each peer judges them).
+
+Tried on 2026-12-04, by sending back to three public servers their own copy
+of a certificate with `?peers=` added: Hockeypuck 2.2
+(keyserver.ubuntu.com), Hockeypuck 2.4.1 (pgpkeys.eu) and keys.openpgp.org
+answer as without the parameter (Hockeypuck: "ignored", nothing new), as
+does onak (keys.foopgp.org).
 
 ## 10. Journal and reports
 
@@ -393,8 +400,8 @@ A summary to the admins every `report_period` (default 7 days).
 - Privilege separation: the process that reads network input cannot write
   the store directly. systemd hardening (no new privileges, read-only file
   system but the store, system call filter).
-- Limits on request rate per client address, and on request size at the
-  HTTP level (a denial-of-service limit, not a certificate rule).
+- Limits on request rate per client address (§ 12.2), and on request size
+  at the HTTP level (a denial-of-service limit, not a certificate rule).
 
 ### 12.1 Libraries
 
@@ -434,6 +441,29 @@ whose target is the certificate asked about (pgpainless-wot also answers for a
 copied uid on another certificate), and drop a uid that is not UTF-8 rather
 than the whole certificate.
 
+### 12.2 Request rate
+
+foocks limits the requests of each client address itself, in memory, so as
+not to depend on fail2ban (which could not do it from foocks' journal
+anyway: it holds no client address). A table of recent addresses, each with
+its count over a sliding window; past the limit, `429 Too Many Requests`
+with `Retry-After`. Entries expire with the window, so the table stays small.
+
+- `rate_post`: POST requests (`/pks/add`, `/pks/delete`), default 120 per
+  15 minutes.
+- `rate_get`: GET requests (lookups, `/pks/conf`, `/pks/stats`, `/pks/log`),
+  default *open*.
+- IPv6 addresses are counted by /64 prefix: a single host commonly has a
+  whole /64.
+- The configured peers (§ 9.2), by the addresses their names resolve to,
+  are not limited: they pass on what their own clients sent.
+- Behind a reverse proxy, the client address is read from
+  `X-Forwarded-For` only when the request comes from a configured proxy
+  address.
+
+A guide for fail2ban, on the proxy's access log, comes with the package for
+those who want a second line.
+
 ## 13. Not taken from onak
 
 Version 3 keys; onak's synchronisation (keyd, mail-based `syncsites`). Kept and improved: the journal, the reports,
@@ -472,7 +502,9 @@ the block list, multi-search.
 14. ~~Propagation~~: submissions passed on to peers (§ 9.2). To test against
     the servers most in use (Hockeypuck…): the `peers` parameter ignored, the
     submission applied.
-15. Collision warnings and propagation (§ 9.2).
+15. ~~Collision warnings and propagation~~: a collision only causes mail
+    (§ 8).
+16. Default of `rate_get` (§ 12.2).
 
 ## References
 

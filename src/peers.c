@@ -17,7 +17,7 @@
 #include <string.h>
 #include <time.h>
 
-#define USER_AGENT "foocks/0.0.1"
+#define USER_AGENT "foocks/" FOOCKS_VERSION
 
 struct buf {
     char *p;

@@ -20,7 +20,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define VERSION "0.0.1"
 
 static const char *conf_dir = FK_CONF_DIR;
 
@@ -530,7 +529,7 @@ int main(int argc, char **argv)
             help();
             return 0;
         } else if (!strcmp(a, "-V") || !strcmp(a, "--version")) {
-            printf("foocks %s\n", VERSION);
+            printf("foocks %s\n", FOOCKS_VERSION);
             return 0;
         } else {
             return usage_error(NULL, "Unrecognized option '%s'.", a);

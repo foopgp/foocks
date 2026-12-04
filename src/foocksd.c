@@ -423,7 +423,8 @@ static void help(void)
            "\n"
            "OPTIONS:\n"
            "  -c, --conf DIR    Configuration directory - Default: %s\n"
-           "  -h, --help        Print this help\n",
+           "  -h, --help        Print this help\n"
+           "  -V, --version     Print the version\n",
            FK_CONF_DIR);
 }
 
@@ -434,6 +435,9 @@ int main(int argc, char **argv)
             conf_dir = argv[++i];
         } else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
             help();
+            return 0;
+        } else if (!strcmp(argv[i], "-V") || !strcmp(argv[i], "--version")) {
+            printf("foocksd %s\n", FOOCKS_VERSION);
             return 0;
         } else {
             fprintf(stderr, "foocksd: Error: Unrecognized option '%s'.\nTry 'foocksd --help'.\n", argv[i]);

@@ -13,7 +13,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define VERSION "0.0.1"
 
 /* ----- responses ----- */
 
@@ -299,7 +298,7 @@ static void stats(struct fk_server *srv, const struct fk_request *rq, int64_t no
     const char *sep = "{";
 #define ITEM(name) (wanted(keys, nk, name) && (fprintf(f, "%s\n  \"%s\": ", sep, name), sep = ",", 1))
     if (ITEM("software"))
-        fputs("\"foocks " VERSION "\"", f);
+        fputs("\"foocks " FOOCKS_VERSION "\"", f);
     if (ITEM("name"))
         fk_json_string(f, srv->conf->name);
     if (ITEM("certificates"))

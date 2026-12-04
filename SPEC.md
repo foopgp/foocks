@@ -4,7 +4,7 @@
 of trust. It replaces onak-foopgp, which runs keys.foopgp.org; it is tried on
 keydev.foopgp.org first.
 
-Status: **draft 0.4, 2026-12-03.** Nothing here is implemented. Sections
+Status: **draft 0.5, 2026-12-04.** Nothing here is implemented. Sections
 marked *Open* wait for a decision; the list is gathered in § 15.
 
 Key words MUST, SHOULD and MAY are used as in RFC 2119.
@@ -57,6 +57,14 @@ foocks:
 - Only the **latest** valid self-signature of each component is kept (plus
   revocations).
 - A certificate whose fingerprint is on the **block list** (§ 3.4) is refused.
+- A user ID holding a control character (U+0000 to U+001F, U+007F) is
+  dropped, as one that is not UTF-8.
+- Signature policy: Sequoia's standard policy, the library's own (§ 12.1).
+  For SHA-1, it refuses certifications made after 2013-02-01 and every
+  signature made after 2023-02-01; PGPainless (foodjis on Android, beedjis)
+  refuses every SHA-1 signature made after 2013-02-01. The two differ only on
+  SHA-1 self-signatures of 2013 to 2023; on keys.foopgp.org they authenticate
+  the same certificates (eval/EVALUATION.md, round 2).
 
 ### 3.2 PGP ID format
 
@@ -175,6 +183,11 @@ others. To be designed with the beedjis weights, not before.
   revocation: deleting one at once would hide it. A revoked certificate is
   kept, stripped to primary key + revocation + eid uid, for
   `revoked_retention` (default 1 year) after the revocation.
+- **Expired certificates** are kept as they are, and served like any other,
+  for `expired_retention` (default 1 year) after their expiry, reachable or
+  not; then deleted. A new self-signature that extends the expiry makes the
+  certificate live again. While expired, its certifications do not count for
+  reachability (§ 5.1 asks a live issuer).
 - A deleted certificate is **forgotten**: no list of deleted fingerprints is
   kept. It may come back legitimately (a test entity put to use later, a
   holder who gets certified at last), and comes back as a new certificate,
@@ -277,9 +290,12 @@ synchronises with servers whose rules are compatible.
 
 ### 9.2 Rules
 
+*Pending:* § 9 is to be revised with the propagation mechanism to come
+(§ 15, 14), which should make this section unnecessary.
+
 The rules are the configuration items that decide what is kept: trust roots,
 `max_depth`, `grace_period`, `max_certs_per_uid`,
-`revoked_retention`, the block list. Their canonical form is hashed; the hash
+`revoked_retention`, `expired_retention`, the block list. Their canonical form is hashed; the hash
 is published (`/pks/rules`, with the rules themselves) and compared when two
 servers pair.
 
@@ -299,6 +315,7 @@ cases arise:
 | `max_certs_per_uid` | no |
 | `grace_period` | no |
 | `revoked_retention` | no |
+| `expired_retention` | no |
 
 The hash covers the binding rules only.
 
@@ -404,25 +421,21 @@ the block list, multi-search.
 6. Send the multi-search proposal and the HKP patch to the draft's editor
    (waiting since 2026-10-02).
 7. Ask onak's author for the move to GPL-3.0-only (§ 14).
-8. Signature policy: SHA-1 binding signatures and certifications (Sequoia's
-   standard policy rejects those made after 2023-02-01, librnp accepts them;
-   eval/EVALUATION.md).
-9. Migration: certifications made on legacy uids (`Name (u4=…) <address>`)
-   are dropped by § 3.3; on keys.foopgp.org, 2 certificates in PGP ID format
-   are linked to the root only that way. Their eid uids are being certified
-   before the move.
+8. ~~Signature policy~~: Sequoia's standard policy (§ 3.1).
+9. ~~Migration~~: the 2 certificates in PGP ID format linked to the root only
+   through legacy uids have had their eid uids certified (2026-12-03).
 10. ~~Default of `pgpid_only`~~: `false`, keydev.foopgp.org included; `true`
     is tested there too before release.
 11. Credibility will need sequoia-wot with the OpenSSL backend: ask Debian's
     Rust team to leave the backend to the application in `sequoia-wot` and
     `sequoia-cert-store` (their `enable-nettle.patch`), or carry the
     upstream crate in foocks.
-12. Expired certificates (tests/keyring, EXPC): kept, and for how long?
-    Reachable themselves? Their certifications no longer carry others
-    (§ 5.1 asks a live issuer), even those made while they were valid (Y).
-13. User IDs holding a NUL byte or other control characters (tests/keyring,
-    NUL): drop the uid, as one that is not UTF-8 (§ 12.1). None on
-    keys.foopgp.org in 2026-12.
+12. ~~Expired certificates~~: kept as they are for `expired_retention`
+    (§ 5.2).
+13. ~~User IDs holding control characters~~: dropped (§ 3.1).
+14. Propagation between servers: a mechanism to come (JJB), meant to make
+    the rules compatibility of § 9.2 unnecessary and to work with other HKP
+    servers that implement it. § 9 waits for it.
 
 ## References
 

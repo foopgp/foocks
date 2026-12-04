@@ -17,8 +17,7 @@ address is made up (`example.org`); the eids start with `u4TEST`.
 Trust roots: R1 and R2. `max_depth`: 8.
 
 An answer is a depth (`0` for a root), `unreachable`, `revoked` (kept
-stripped, § 5.2), `refused` (not stored), or `open` where SPEC.md has not
-decided yet.
+stripped, § 5.2), `expired` (kept as it is, § 5.2), or `refused` (not stored).
 
 ## Cases
 
@@ -32,7 +31,7 @@ decided yet.
 | ISO | PGP ID, no certification | unreachable | unreachable |
 | REVCER | revoked by its holder | revoked | revoked |
 | X | certified only by REVCER | unreachable | unreachable |
-| EXPC | expired | open | open |
+| EXPC | expired | expired | expired |
 | Y | certified by EXPC while it was valid | unreachable | unreachable |
 | Z | R1's certification, revoked by R1 | unreachable | unreachable |
 | UNK | issuer absent (GHOST) | unreachable, 2 after `late.pgp` | same |
@@ -41,9 +40,9 @@ decided yet.
 | NOFN | no `FN:` uid | 1 | refused |
 | COLL1, COLL2 | same email address, two eids: collision mail (§ 8) | 1 | 1 |
 | U6 | eid of a future form (`u6…`) | 1 | 1 |
-| NUL | an extra uid holding a NUL byte | 1 | 1 |
+| NUL | an extra uid holding a NUL byte, dropped | 1 | 1 |
 | BADSIG | R1's certification does not verify | unreachable | unreachable |
-| SHA1 | R1's certification uses SHA-1 | open | open |
+| SHA1 | R1's certification uses SHA-1, made in 2026 | unreachable | unreachable |
 | PQ6 | version 6, ML-DSA-65+Ed25519 | refused | refused |
 | PQV4 | certified only by PQ6 | unreachable | unreachable |
 | BLOCK | block-listed | refused | refused |

@@ -196,7 +196,7 @@ fn main() -> Result<()> {
     case!(cases, "ISO", iso, "unreachable", "unreachable", "PGP ID, no certification");
     case!(cases, "REVCER", revcer, "revoked", "revoked", "certified by R1, then revoked by its holder");
     case!(cases, "X", x, "unreachable", "unreachable", "certified only by REVCER (revoked)");
-    case!(cases, "EXPC", expc, "open", "open", "certified by R1, expired: SPEC says nothing of expired certificates yet");
+    case!(cases, "EXPC", expc, "expired", "expired", "certified by R1, expired: kept as it is for expired_retention (§ 5.2)");
     case!(cases, "Y", y, "unreachable", "unreachable", "certified only by EXPC, while it was valid; EXPC is expired now");
     case!(cases, "Z", z, "unreachable", "unreachable", "R1's certification revoked by R1");
     case!(cases, "UNK", unk, "unreachable", "unreachable", "certified by GHOST, absent: kept unverified; 2 once late.pgp is added");
@@ -206,9 +206,9 @@ fn main() -> Result<()> {
     case!(cases, "COLL1", coll1, "1", "1", "same email as COLL2, another eid: collision mail");
     case!(cases, "COLL2", coll2, "1", "1", "same email as COLL1, another eid: collision mail");
     case!(cases, "U6", u6, "1", "1", "eid of a future form (u6...): not checked");
-    case!(cases, "NUL", nul, "1", "1", "an extra uid holds a NUL byte (that uid: open)");
+    case!(cases, "NUL", nul, "1", "1", "an extra uid holds a NUL byte: that uid is dropped (§ 3.1)");
     case!(cases, "BADSIG", badsig, "unreachable", "unreachable", "R1's certification does not verify");
-    case!(cases, "SHA1", sha1, "open", "open", "R1's certification uses SHA-1 (SPEC § 15, SHA-1 policy)");
+    case!(cases, "SHA1", sha1, "unreachable", "unreachable", "R1's certification uses SHA-1, made in 2026: refused by the policy (§ 3.1)");
     case!(cases, "PQ6", pq6, "refused", "refused", "version 6, ML-DSA-65+Ed25519: not accepted yet (§ 3.5)");
     case!(cases, "PQV4", pqv4, "unreachable", "unreachable", "certified only by PQ6: kept unverified (§ 3.5)");
     case!(cases, "BLOCK", block.clone(), "refused", "refused", "fingerprint in blocklist.txt");

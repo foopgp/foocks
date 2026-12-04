@@ -39,10 +39,12 @@ def run(K, U, S, roots, blocked, pgpid_only):
         fmt[fp] = k['valid'] and pgpid_format(U[fp])
         if fmt[fp]:
             eiduid[fp] = next(i for i, u in U[fp].items() if u['live'] and u['text'].startswith('UID:urn:eid:'))
-        if fp in blocked or len(fp) == 64 or (pgpid_only and not fmt[fp] and not k['revoked']):
+        if fp in blocked or len(fp) == 64 or (pgpid_only and not fmt[fp] and not k['revoked'] and not k['expired']):
             status[fp] = 'refused'
         elif k['revoked']:
             status[fp] = 'revoked'
+        elif k['expired']:
+            status[fp] = 'expired'
     live = lambda fp: fp in K and fp not in status and K[fp]['valid']
     bykid = {fp[-16:]: fp for fp in K}
     latest = {}

@@ -47,6 +47,10 @@ static const struct directive table[] = {
       "address, IPv4 and IPv6; 'listen += ...' adds one. *:11371 serves hkp://\n"
       "directly and lets a TLS reverse proxy in on the loopback, as the sites\n"
       "in /usr/share/doc/foocks/examples do." },
+    { "templates", STRING, AT(templates), FOOCKS_TEMPLATES, LOCAL,
+      "Where the HTML template is (key_index.html): what op=index and\n"
+      "op=vindex answer a browser, without options=mr. Empty: plain text, the\n"
+      "fastest; the machine-readable answer is the same either way." },
     { "store", STRING, AT(store), "sqlite:/var/lib/foocks/foocks.db", LOCAL,
       "Where the certificates are kept: BACKEND:LOCATION (SPEC § 7).\n"
       "  sqlite:PATH   the certificates in the index itself: the fastest,\n"

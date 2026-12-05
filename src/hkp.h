@@ -30,6 +30,7 @@ struct fk_server {
     const struct fk_conf *conf;
     const struct fk_rules *rules;
     const fsq_policy *policy;
+    const char *index_template; /* key_index.html, or NULL: plain text */
 };
 
 struct fk_arg {

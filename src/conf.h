@@ -31,6 +31,7 @@ struct fk_conf {
     char *name;
     struct fk_strlist listen;
     char *store;
+    char *templates;
     /* what is kept (§ 3, § 5) */
     struct fk_fprlist root;
     bool pgpid_only;

@@ -14,6 +14,7 @@
 #include "conf.h"
 #include "hkp.h"
 #include "peers.h"
+#include "template.h"
 #include "util.h"
 
 #include <curl/curl.h>
@@ -319,6 +320,8 @@ static void done(void *cls, struct MHD_Connection *c, void **state, enum MHD_Req
 
 /* ----- configuration ----- */
 
+static char *index_template;
+
 static bool load(void)
 {
     char err[1024];
@@ -341,6 +344,16 @@ static bool load(void)
     rules.n_blocked = blocked.n;
     fsq_policy_free(policy);
     policy = fsq_policy_new(conf.accept_sha1);
+    /* The template, read once here rather than at each request. */
+    free(index_template);
+    index_template = NULL;
+    if (*conf.templates) {
+        char path[4200];
+        snprintf(path, sizeof path, "%s/key_index.html", conf.templates);
+        if (!(index_template = tmpl_load_file(path)))
+            fprintf(stderr, "foocksd: Warning: %s unreadable: op=index answers plain text\n", path);
+    }
+    server.index_template = index_template;
     server.conf = &conf;
     server.rules = &rules;
     server.policy = policy;
@@ -490,6 +503,7 @@ int main(int argc, char **argv)
     free(blocked.v);
     free(peers);
     fk_conf_free(&conf);
+    free(index_template);
     fprintf(stderr, "foocksd: stopped\n");
     return 0;
 }

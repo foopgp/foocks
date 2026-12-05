@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<link rel="icon" href="/favicon.ico" type="image/x-icon">
+<!-- Milligram CSS via the Debian package libjs-milligram (Suggests).
+     The /javascript/ alias is provided by the javascript-common package. -->
+<link rel="stylesheet" href="/javascript/milligram/milligram.min.css">
+<!-- PGP.js v6 needs a secure context (WebCrypto crypto.subtle): over plain
+     http — e.g. the historic HKP port 11371 — its UMD throws at load ("The
+     WebCrypto API is not available") and `openpgp` never gets defined. Hop to
+     the standard https origin (same path + query) before fetching 400 kB for
+     nothing. localhost is a secure context, so local testing is unaffected. -->
+<script>
+if (!window.isSecureContext && location.protocol === "http:")
+  location.replace("https://" + location.hostname + location.pathname + location.search);
+</script>
+<!-- PGP.js is vendored (no Debian package exists, unlike libjs-milligram).
+     v6.3.1, LGPL, browser UMD global build (window.openpgp). -->
+<script src="openpgp.min.js"></script>
+<style>
+  body          { font-size: 1.5em; line-height: 1.5; }
+  h1            { font-size: 2.6rem; margin-bottom: 1rem; }
+  h2            { font-size: 1.9rem; margin-top: 2rem; margin-bottom: .8rem; }
+  form          { margin-bottom: 1.5rem; }
+  .container    { max-width: 90rem; padding: 0 2rem; }
+  #certtext, #vcfout { min-height: 10rem; font-family: monospace; font-size: .8em; white-space: pre; }
+  .lang-bar     { display: flex; justify-content: flex-end; padding-top: .5rem; }
+  #lang-select  { appearance: none; -webkit-appearance: none;
+                  width: auto; padding: .2rem .6rem; font-size: .85rem; height: auto; margin: 0; }
+  .msg          { padding: .4rem .8rem; border-radius: 3px; margin: .3rem 0; font-size: .85em; }
+  .msg-warn     { background: #fff3cd; }
+  .msg-err      { background: #f8d7da; }
+  .msg-ok       { background: #d4edda; }
+  .row-btns     { display: flex; gap: 1rem; flex-wrap: wrap; }
+  /* Milligram renders <label> as a full-width block, which drops it below the
+     checkbox. Flex keeps the box on the left, label centred beside it. */
+  .chk-line     { display: flex; align-items: center; gap: .4rem; }
+  .chk-line label { display: inline; font-weight: normal; margin: 0; }
+  .chk-line input { margin: 0; width: auto; }
+  .site-footer  { margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid #ddd;
+                  text-align: center; font-size: .85em; }
+  .site-footer a, .site-footer span { margin: 0 .35em; }
+  .site-footer .here { opacity: .55; }
+  @media (min-width: 1200px) { .container { max-width: 110rem; } }
+  @media (max-width: 600px)  { body { font-size: 1.4em; } h1 { font-size: 2.2rem; } h2 { font-size: 1.7rem; } .container { padding: 0 1rem; } }
+</style>
+<title data-i18n="page_title">PGP certificate → vCard</title>
+</head>
+
+<body>
+<div class="container">
+
+  <div class="lang-bar">
+    <select id="lang-select" title="Language">
+      <option value="en">🇬🇧 English</option>
+      <option value="fr">🇫🇷 Français</option>
+      <option value="de">🇩🇪 Deutsch</option>
+      <option value="es">🇪🇸 Español</option>
+      <option value="it">🇮🇹 Italiano</option>
+      <option value="uk">🇺🇦 Українська</option>
+      <option value="pl">🇵🇱 Polski</option>
+      <option value="pt">🇵🇹 Português</option>
+      <option value="ru">🇷🇺 Русский</option>
+    </select>
+  </div>
+
+  <h1><a href="https://github.com/foopgp/foocks">foocks</a> <span data-i18n="h1_suffix">certificate → vCard</span></h1>
+
+  <p data-i18n="intro">Paste or drop one or more PGP certificates ; get a vCard 4.0 (or jCard) back.
+Everything runs in your browser — nothing is uploaded.</p>
+
+  <h2 data-i18n="h2_input">PGP certificate(s)</h2>
+  <textarea id="certtext" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----
+...
+-----END PGP PUBLIC KEY BLOCK-----"></textarea>
+
+  <p>
+    <label for="certfile" data-i18n="label_file">…or load a file (binary or .asc):</label>
+    <input type="file" id="certfile" accept=".asc,.gpg,.pgp,.pub,application/pgp-keys">
+  </p>
+
+  <p class="chk-line">
+    <input type="checkbox" id="jcard">
+    <label for="jcard" data-i18n="label_jcard">Output jCard (JSON, RFC 7095) instead of vCard</label>
+  </p>
+
+  <div class="row-btns">
+    <button class="button-primary" id="convert" data-i18n="btn_convert">Convert</button>
+    <button class="button button-outline" id="clear" data-i18n="btn_clear">🗑️ Clear</button>
+  </div>
+
+  <div id="messages"></div>
+
+  <h2 data-i18n="h2_output">Result</h2>
+  <textarea id="vcfout" readonly></textarea>
+  <div class="row-btns">
+    <button class="button" id="download" data-i18n="btn_download">⬇️  Download</button>
+    <button class="button button-clear" id="copy" data-i18n="btn_copy">📋 Copy</button>
+  </div>
+
+  <footer class="site-footer">
+    <a href="/" data-i18n="footer_home">🏠 Home</a>·
+    <a href="/pks/" data-i18n="footer_search">🔍 Search</a>·
+    <span class="here" data-i18n="footer_vcard">🪪 Convert PGP → vCard</span>·
+    <a href="/eid/" data-i18n="footer_eid">🆔 Create an EID</a>
+  </footer>
+
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ---- i18n (en/fr complete ; other langs fall back to en) ------------- */
+  var STRINGS = {
+    en: { page_title: "PGP certificate → vCard", h1_suffix: "certificate → vCard", intro: "Paste or drop one or more PGP certificates ; get a vCard 4.0 (or jCard) back. Everything runs in your browser — nothing is uploaded.", h2_input: "PGP certificate(s)", label_file: "…or load a file (binary or .asc):", label_jcard: "Output jCard (JSON, RFC 7095) instead of vCard", btn_convert: "Convert", btn_clear: "🗑️ Clear", h2_output: "Result", btn_download: "⬇️  Download", btn_copy: "📋 Copy", m_empty: "Paste a certificate or load a file first.", m_parse: "Could not read any PGP certificate.", m_done: "Generated %n vCard(s).", m_noeid: "%f: no entity identifier (EID) found ⇒ the contact card cannot be identified (no UID:urn:… property).", m_multieid: "%f: several entity identifiers (EID: %n) ⇒ the contact card cannot be identified (no UID:urn:… property).", m_noemail: "%f: no usable e-mail on a presentable uid.", m_copied: "✅ Copied!", m_copyerr: "❌ Copy failed.", footer_home: "🏠 Home", footer_search: "🔍 Search", footer_vcard: "🪪 Convert PGP → vCard", footer_eid: "🆔 Create an EID" },
+    fr: { page_title: "Certificat PGP → vCard", h1_suffix: "certificat → vCard", intro: "Collez ou déposez un ou plusieurs certificats PGP ; récupérez une vCard 4.0 (ou jCard). Tout se passe dans votre navigateur — rien n'est envoyé.", h2_input: "Certificat(s) PGP", label_file: "…ou chargez un fichier (binaire ou .asc) :", label_jcard: "Sortir du jCard (JSON, RFC 7095) au lieu du vCard", btn_convert: "Convertir", btn_clear: "🗑️ Effacer", h2_output: "Résultat", btn_download: "⬇️  Télécharger", btn_copy: "📋 Copier", m_empty: "Collez d'abord un certificat ou chargez un fichier.", m_parse: "Aucun certificat PGP lisible.", m_done: "%n vCard(s) générée(s).", m_noeid: "%f : aucun identifiant d'entité (EID) ⇒ la carte de visite ne pourra pas être identifiée (pas de propriété UID:urn:…).", m_multieid: "%f : plusieurs identifiants d'entité (EID : %n) ⇒ la carte de visite ne pourra pas être identifiée (pas de propriété UID:urn:…).", m_noemail: "%f : aucun e-mail exploitable sur un uid présentable.", m_copied: "✅ Copié !", m_copyerr: "❌ Échec de la copie.", footer_home: "🏠 Accueil", footer_search: "🔍 Rechercher", footer_vcard: "🪪 Convertir PGP → vCard", footer_eid: "🆔 Créer un EID" },
+    de: { page_title: "PGP-Zertifikat → vCard", h1_suffix: "Zertifikat → vCard", intro: "Fügen Sie ein oder mehrere PGP-Zertifikate ein ; erhalten Sie eine vCard 4.0 (oder jCard). Alles läuft in Ihrem Browser — nichts wird hochgeladen.", h2_input: "PGP-Zertifikat(e)", label_file: "…oder eine Datei laden (binär oder .asc):", label_jcard: "jCard (JSON, RFC 7095) statt vCard ausgeben", btn_convert: "Umwandeln", btn_clear: "🗑️ Leeren", h2_output: "Ergebnis", btn_download: "⬇️  Herunterladen", btn_copy: "📋 Kopieren", m_empty: "Fügen Sie zuerst ein Zertifikat ein oder laden Sie eine Datei.", m_parse: "Kein lesbares PGP-Zertifikat.", m_done: "%n vCard(s) erzeugt.", m_noeid: "%f: keine Entitätskennung (EID) gefunden ⇒ die Kontaktkarte kann nicht identifiziert werden (keine UID:urn:…-Eigenschaft).", m_multieid: "%f: mehrere Entitätskennungen (EID: %n) ⇒ die Kontaktkarte kann nicht identifiziert werden (keine UID:urn:…-Eigenschaft).", m_noemail: "%f: keine brauchbare E-Mail an einer darstellbaren UID.", m_copied: "✅ Kopiert!", m_copyerr: "❌ Kopieren fehlgeschlagen.", footer_home: "🏠 Startseite", footer_search: "🔍 Suchen", footer_vcard: "🪪 PGP → vCard umwandeln", footer_eid: "🆔 EID erstellen" },
+    es: { page_title: "Certificado PGP → vCard", h1_suffix: "certificado → vCard", intro: "Pegue o suelte uno o más certificados PGP ; obtenga una vCard 4.0 (o jCard). Todo se ejecuta en su navegador — no se sube nada.", h2_input: "Certificado(s) PGP", label_file: "…o cargue un archivo (binario o .asc):", label_jcard: "Generar jCard (JSON, RFC 7095) en lugar de vCard", btn_convert: "Convertir", btn_clear: "🗑️ Borrar", h2_output: "Resultado", btn_download: "⬇️  Descargar", btn_copy: "📋 Copiar", m_empty: "Pegue primero un certificado o cargue un archivo.", m_parse: "Ningún certificado PGP legible.", m_done: "%n vCard(s) generada(s).", m_noeid: "%f: ningún identificador de entidad (EID) ⇒ la tarjeta de contacto no podrá identificarse (sin propiedad UID:urn:…).", m_multieid: "%f: varios identificadores de entidad (EID: %n) ⇒ la tarjeta de contacto no podrá identificarse (sin propiedad UID:urn:…).", m_noemail: "%f: ningún correo utilizable en un uid presentable.", m_copied: "✅ ¡Copiado!", m_copyerr: "❌ Error al copiar.", footer_home: "🏠 Inicio", footer_search: "🔍 Buscar", footer_vcard: "🪪 Convertir PGP → vCard", footer_eid: "🆔 Crear un EID" },
+    it: { page_title: "Certificato PGP → vCard", h1_suffix: "certificato → vCard", intro: "Incolla o trascina uno o più certificati PGP ; ottieni una vCard 4.0 (o jCard). Tutto avviene nel tuo browser — nulla viene caricato.", h2_input: "Certificato/i PGP", label_file: "…oppure carica un file (binario o .asc):", label_jcard: "Genera jCard (JSON, RFC 7095) invece di vCard", btn_convert: "Converti", btn_clear: "🗑️ Svuota", h2_output: "Risultato", btn_download: "⬇️  Scarica", btn_copy: "📋 Copia", m_empty: "Incolla prima un certificato o carica un file.", m_parse: "Nessun certificato PGP leggibile.", m_done: "%n vCard generate.", m_noeid: "%f: nessun identificatore di entità (EID) ⇒ la scheda di contatto non potrà essere identificata (nessuna proprietà UID:urn:…).", m_multieid: "%f: più identificatori di entità (EID: %n) ⇒ la scheda di contatto non potrà essere identificata (nessuna proprietà UID:urn:…).", m_noemail: "%f: nessuna e-mail utilizzabile su un uid presentabile.", m_copied: "✅ Copiato!", m_copyerr: "❌ Copia non riuscita.", footer_home: "🏠 Home", footer_search: "🔍 Cerca", footer_vcard: "🪪 Converti PGP → vCard", footer_eid: "🆔 Crea un EID" },
+    uk: { page_title: "Сертифікат PGP → vCard", h1_suffix: "сертифікат → vCard", intro: "Вставте або перетягніть один чи кілька сертифікатів PGP ; отримайте vCard 4.0 (або jCard). Усе відбувається у вашому браузері — нічого не завантажується.", h2_input: "Сертифікат(и) PGP", label_file: "…або завантажте файл (двійковий чи .asc):", label_jcard: "Вивести jCard (JSON, RFC 7095) замість vCard", btn_convert: "Перетворити", btn_clear: "🗑️ Очистити", h2_output: "Результат", btn_download: "⬇️  Завантажити", btn_copy: "📋 Копіювати", m_empty: "Спершу вставте сертифікат або завантажте файл.", m_parse: "Немає придатного для читання сертифіката PGP.", m_done: "Створено %n vCard.", m_noeid: "%f: не знайдено ідентифікатора сутності (EID) ⇒ контактну картку не вдасться ідентифікувати (немає властивості UID:urn:…).", m_multieid: "%f: кілька ідентифікаторів сутності (EID: %n) ⇒ контактну картку не вдасться ідентифікувати (немає властивості UID:urn:…).", m_noemail: "%f: немає придатної е-пошти на презентабельному uid.", m_copied: "✅ Скопійовано!", m_copyerr: "❌ Не вдалося скопіювати.", footer_home: "🏠 Головна", footer_search: "🔍 Пошук", footer_vcard: "🪪 Конвертувати PGP → vCard", footer_eid: "🆔 Створити EID" },
+    pl: { page_title: "Certyfikat PGP → vCard", h1_suffix: "certyfikat → vCard", intro: "Wklej lub upuść jeden lub więcej certyfikatów PGP ; otrzymaj vCard 4.0 (lub jCard). Wszystko dzieje się w przeglądarce — nic nie jest wysyłane.", h2_input: "Certyfikat(y) PGP", label_file: "…lub wczytaj plik (binarny lub .asc):", label_jcard: "Wygeneruj jCard (JSON, RFC 7095) zamiast vCard", btn_convert: "Konwertuj", btn_clear: "🗑️ Wyczyść", h2_output: "Wynik", btn_download: "⬇️  Pobierz", btn_copy: "📋 Kopiuj", m_empty: "Najpierw wklej certyfikat lub wczytaj plik.", m_parse: "Brak czytelnego certyfikatu PGP.", m_done: "Wygenerowano %n vCard.", m_noeid: "%f: nie znaleziono identyfikatora podmiotu (EID) ⇒ karty kontaktu nie da się zidentyfikować (brak właściwości UID:urn:…).", m_multieid: "%f: kilka identyfikatorów podmiotu (EID: %n) ⇒ karty kontaktu nie da się zidentyfikować (brak właściwości UID:urn:…).", m_noemail: "%f: brak użytecznego e-maila na prezentowalnym uid.", m_copied: "✅ Skopiowano!", m_copyerr: "❌ Kopiowanie nie powiodło się.", footer_home: "🏠 Strona główna", footer_search: "🔍 Szukaj", footer_vcard: "🪪 Konwertuj PGP → vCard", footer_eid: "🆔 Utwórz EID" },
+    pt: { page_title: "Certificado PGP → vCard", h1_suffix: "certificado → vCard", intro: "Cole ou largue um ou mais certificados PGP ; obtenha uma vCard 4.0 (ou jCard). Tudo acontece no seu navegador — nada é enviado.", h2_input: "Certificado(s) PGP", label_file: "…ou carregue um ficheiro (binário ou .asc):", label_jcard: "Gerar jCard (JSON, RFC 7095) em vez de vCard", btn_convert: "Converter", btn_clear: "🗑️ Limpar", h2_output: "Resultado", btn_download: "⬇️  Transferir", btn_copy: "📋 Copiar", m_empty: "Cole primeiro um certificado ou carregue um ficheiro.", m_parse: "Nenhum certificado PGP legível.", m_done: "%n vCard(s) gerada(s).", m_noeid: "%f: nenhum identificador de entidade (EID) ⇒ o cartão de contacto não poderá ser identificado (sem propriedade UID:urn:…).", m_multieid: "%f: vários identificadores de entidade (EID: %n) ⇒ o cartão de contacto não poderá ser identificado (sem propriedade UID:urn:…).", m_noemail: "%f: nenhum e-mail utilizável num uid apresentável.", m_copied: "✅ Copiado!", m_copyerr: "❌ Falha ao copiar.", footer_home: "🏠 Início", footer_search: "🔍 Procurar", footer_vcard: "🪪 Converter PGP → vCard", footer_eid: "🆔 Criar um EID" },
+    ru: { page_title: "Сертификат PGP → vCard", h1_suffix: "сертификат → vCard", intro: "Вставьте или перетащите один или несколько сертификатов PGP ; получите vCard 4.0 (или jCard). Всё происходит в вашем браузере — ничего не загружается.", h2_input: "Сертификат(ы) PGP", label_file: "…или загрузите файл (двоичный или .asc):", label_jcard: "Выводить jCard (JSON, RFC 7095) вместо vCard", btn_convert: "Преобразовать", btn_clear: "🗑️ Очистить", h2_output: "Результат", btn_download: "⬇️  Скачать", btn_copy: "📋 Копировать", m_empty: "Сначала вставьте сертификат или загрузите файл.", m_parse: "Нет читаемого сертификата PGP.", m_done: "Создано %n vCard.", m_noeid: "%f: не найден идентификатор сущности (EID) ⇒ контактную карточку невозможно идентифицировать (нет свойства UID:urn:…).", m_multieid: "%f: несколько идентификаторов сущности (EID: %n) ⇒ контактную карточку невозможно идентифицировать (нет свойства UID:urn:…).", m_noemail: "%f: нет пригодного e-mail на презентабельном uid.", m_copied: "✅ Скопировано!", m_copyerr: "❌ Не удалось скопировать.", footer_home: "🏠 Главная", footer_search: "🔍 Поиск", footer_vcard: "🪪 Преобразовать PGP → vCard", footer_eid: "🆔 Создать EID" }
+  };
+  function t(k) { var d = STRINGS[LANG] || STRINGS.en; return d[k] || STRINGS.en[k] || k; }
+
+  function pickLang() {
+    var s = null; try { s = sessionStorage.getItem("foocks-lang"); } catch (e) {}
+    if (s && STRINGS[s]) return s;
+    var n = (navigator.language || "en").slice(0, 2).toLowerCase();
+    return STRINGS[n] ? n : "en";
+  }
+  function applyI18n() {
+    var d = STRINGS[LANG] || STRINGS.en;
+    document.documentElement.setAttribute("lang", LANG);
+    document.querySelectorAll("[data-i18n]").forEach(function (el) {
+      var k = el.getAttribute("data-i18n"); if (!d[k] && !STRINGS.en[k]) return;
+      var v = d[k] || STRINGS.en[k];
+      if (el.tagName === "TITLE") document.title = v; else el.textContent = v;
+    });
+  }
+  /* The eid pages read ?lang= and honour it, but they are a separate copy of
+     a separate tool: the choice made here does not reach them by itself.
+     Rewrite the links that leave for them whenever a language is applied. */
+  function carryLang(lang) {
+    var links = document.querySelectorAll('a[href^="/eid/"]');
+    for (var i = 0; i < links.length; i++) {
+      var base = links[i].getAttribute("href").split("?")[0];
+      links[i].setAttribute("href", base + "?lang=" + lang);
+    }
+  }
+  var LANG = pickLang();
+  var sel = document.getElementById("lang-select");
+  sel.value = LANG; applyI18n(); carryLang(LANG);
+  sel.addEventListener("change", function () {
+    LANG = sel.value; try { sessionStorage.setItem("foocks-lang", LANG); } catch (e) {}
+    applyI18n(); carryLang(LANG);
+  });
+
+  /* ---- vCard helpers (hand-rolled RFC 6350) ---------------------------- */
+  function vEsc(s) { return String(s).replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;"); }
+  // Fold a content line at 75 chars (base64 is ASCII → char == octet ; short
+  // text lines rarely fold). Unfolding restores the exact octets (RFC 6350 §3.2).
+  function vFold(line) {
+    if (line.length <= 75) return line;
+    var out = line.slice(0, 75), i = 75;
+    while (i < line.length) { out += "\r\n " + line.slice(i, i + 74); i += 74; }
+    return out;
+  }
+  function vLine(name, value) { return vFold(name + ":" + vEsc(value)); }
+  function vLineRaw(name, value) { return vFold(name + ":" + value); }  // value already escaped/opaque (data:)
+
+  // A vCard-property uid is already a complete vCard content line ; split it into
+  // the jCard quadruple [name, params, type, value] and un-escape the text value.
+  function vLineToJcard(line) {
+    var i = line.indexOf(":");
+    var head = line.slice(0, i).split(";"), value = line.slice(i + 1);
+    var name = head.shift().toLowerCase(), params = {};
+    head.forEach(function (kv) { var j = kv.indexOf("="); if (j > 0) params[kv.slice(0, j).toLowerCase()] = kv.slice(j + 1); });
+    var uri = /^[a-z][a-z0-9+.\-]*:/.test(value);
+    if (!uri) value = value.replace(/\\([\\,;n])/g, function (_, c) { return c === "n" ? "\n" : c; });
+    return [name, params, uri ? "uri" : "text", value];
+  }
+
+  function b64(u8) { var s = ""; for (var i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]); return btoa(s); }
+
+  // Minimal cert for the inline KEY: drop UserAttribute (the photo goes to PHOTO) and
+  // third-party signatures. Filter by NUMERIC packet tag — class names are mangled in
+  // the minified PGP.js build, so constructor.name is unreliable ; constructor.tag
+  // (the PGP packet type number) is stable.
+  function minimalCert(key) {
+    var E = openpgp.enums.packet, prime = key.getKeyID().toHex();
+    var min = new openpgp.PacketList();
+    key.toPacketList().forEach(function (p) {
+      var tag = p.constructor.tag;
+      if (tag === E.userAttribute) return;
+      if (tag === E.signature) {
+        var kid = p.issuerKeyID && p.issuerKeyID.toHex ? p.issuerKeyID.toHex() : "";
+        if (kid && kid !== prime) return;
+      }
+      min.push(p);
+    });
+    return min.write();
+  }
+
+  // eid inside a uid — either the standard glued form "urn:eid:u4VALUE"
+  // (the ":?" also tolerates the deprecated "urn:eid:u4:VALUE"), or the
+  // deprecated comment token "u4=VALUE" (also udid4=).
+  var EID_RE = /u(?:did)?([45])=([A-Za-z0-9_.+/\-]+)|urn:eid:u([45]):?([A-Za-z0-9_.+/\-]+)/;
+
+  // A vCard-shaped uid: "PROP[;params]:[ ]value" (bl-pgpid property uids).
+  // The optional space after the colon is kept as input tolerance only; the
+  // uids we mint write the value flush against the colon.
+  var PROP_RE = /^([A-Za-z][A-Za-z0-9-]*)((?:;[^:]*)?):[ ]?([\s\S]*)$/;
+  // Properties (beyond FN/UID, handled apart) carried through verbatim — the
+  // uid already IS a valid, escaped vCard content line. EMAIL is deliberately
+  // absent: an address travels in a classic "Name <addr>" uid, which every
+  // PGP tool and every MUA already understands. The vCard EMAIL: property
+  // is still EMITTED below, derived from those legacy uids.
+  var CARRY = { NOTE: 1, ADR: 1, TEL: 1, URL: 1, LANG: 1, GEO: 1, TITLE: 1, ROLE: 1, ORG: 1, NICKNAME: 1, BDAY: 1 };
+
+  // Extract the JPEG(s) from a UserAttribute packet's opaque subpackets.
+  // Subpacket body = [type 0x01][image header 16 o][JPEG]. PGP.js keeps the
+  // subpackets as latin1 strings in userAttribute.attributes (verified in node).
+  function uatJpegs(userAttr) {
+    var out = [];
+    (userAttr.attributes || []).forEach(function (sp) {
+      if (sp.charCodeAt(0) !== 1) return;            // 1 = image attribute
+      var jpeg = sp.slice(1 + 16);                   // strip type + 16-byte image header
+      var u8 = new Uint8Array(jpeg.length);
+      for (var i = 0; i < jpeg.length; i++) u8[i] = jpeg.charCodeAt(i) & 0xff;
+      if (u8[0] === 0xff && u8[1] === 0xd8) out.push(u8);   // SOI marker sanity
+    });
+    return out;
+  }
+
+  function isRevokedUser(u) { return !!(u.revocationSignatures && u.revocationSignatures.length); }
+
+  // The certificate's « preferred keyserver » (self-sig subpacket 24) : the
+  // primary uid's value wins, else any non-revoked uid's, else the foopgp
+  // default (mirrors bl-pgpid's BL_PGPID_KEYSERVERS[0]).
+  async function preferredKeyserver(key) {
+    var primks = null, anyks = null;
+    try { var pu = await key.getPrimaryUser(); if (pu && pu.selfCertification) primks = pu.selfCertification.preferredKeyServer; } catch (e) { /* no valid primary */ }
+    if (!primks) key.users.forEach(function (u) {
+      if (!u.userID || isRevokedUser(u)) return;
+      (u.selfCertifications || []).forEach(function (c) { if (c.preferredKeyServer) anyks = c.preferredKeyServer; });
+    });
+    return primks || anyks || "hkps://keys.foopgp.org";
+  }
+
+  // Turn a keyserver URI into the op=get lookup URL for KEY;MEDIATYPE.
+  // hkps→https (443 implicit) ; hkp→http, its default port 11371 made explicit
+  // (http would otherwise hit 80) unless the URI already carries one.
+  function ksToKeyUrl(ks, fpr) {
+    var m = /^(hkps?|https?):\/\/([^\/]+)/i.exec(ks || "");
+    if (!m) return null;
+    var scheme = m[1].toLowerCase(), hostport = m[2];
+    if (scheme === "hkp" && hostport.indexOf(":") < 0) hostport += ":11371";   // only hkp defaults to 11371 (http keeps 80)
+    // The fingerprint in capitals, as cert_tovcard and foodjis write it.
+    return (scheme === "hkps" || scheme === "https" ? "https://" : "http://") + hostport + "/pks/lookup?op=get&search=0x" + String(fpr).toUpperCase();
+  }
+
+  // Build one vCard (array-of-lines) from an openpgp Key. Returns {lines, warns, jcard}.
+  async function keyToVcard(key, label) {
+    var warns = [];
+    var uids = key.users.filter(function (u) { return u.userID && !isRevokedUser(u); });
+    // An FN: uid is authoritative over the name carried by a legacy
+    // "Name <email>" uid, which only fills in for a cert not yet upgraded —
+    // otherwise a legacy name would win over the real FN:.
+    // Addresses have no such duality: they only ever come from legacy uids.
+    var fnames = [], lnames = [], lemails = [], eids = {}, extra = [];
+    uids.forEach(function (u) {
+      var raw = u.userID.userID || "";
+      var m = EID_RE.exec(raw);                                  // eid may sit in any uid shape
+      if (m) eids["u" + (m[1] || m[3]) + "=" + (m[2] || m[4])] = true;
+      // Route FN through its own path, carry the other known vCard properties
+      // through verbatim, else fall back to classic "Name <email>".
+      var pm = PROP_RE.exec(raw), P = pm ? pm[1].toUpperCase() : "";
+      if (P === "UID") return;                                   // the eid uid — captured above
+      if (P === "FN") { if (pm[3]) fnames.push(pm[3]); return; }
+      if (CARRY[P]) { extra.push(P + pm[2] + ":" + pm[3]); return; }
+      if (u.userID.name) lnames.push(u.userID.name);
+      if (u.userID.email) lemails.push(u.userID.email);
+    });
+    var names = fnames.length ? fnames : lnames;      // vCard FN: wins over legacy names
+    var emails = lemails;                             // addresses come from legacy uids only
+    var eidList = Object.keys(eids);
+    var fn = names[0] || (emails[0] ? emails[0].split("@")[0] : label);
+    if (!emails.length) warns.push({ t: "warn", m: t("m_noemail").replace("%f", label) });
+
+    // properties
+    var props = [["fn", fn]];
+    // UID only with exactly one PGP-ID ; 0 or ≥2 → omitted (flagged red).
+    // KIND and GEO are inferred from the eid variant: u4 is a human birth
+    // identity → KIND:individual ; u5 is "apparition of anything" → no KIND
+    // guess (the property is optional), but its coord14 suffix ("e" + lat +
+    // lon, "_" = positive / "-" = negative) yields a GEO. Signed vCard
+    // extensions carried in the UAT metadata (planned) will override these
+    // inferred properties.
+    if (eidList.length === 1) {
+      var eid = eidList[0];
+      props.push(["uid", "urn:eid:" + eid.replace("=", "")]);   // standard glued form: urn:eid:u4VALUE
+      if (eid.slice(0, 2) === "u4") props.push(["kind", "individual"]);
+      else {
+        var g = /e([_-])([0-9]{2}\.[0-9]{2})([_-])([01][0-9]{2}\.[0-9]{2})$/.exec(eid);
+        if (g) props.push(["geo", "geo:" + (g[1] === "-" ? "-" : "") + Number(g[2]) +
+                                     "," + (g[3] === "-" ? "-" : "") + Number(g[4])]);
+      }
+    }
+    else if (eidList.length === 0) warns.push({ t: "err", m: t("m_noeid").replace("%f", label) });
+    else warns.push({ t: "err", m: t("m_multieid").replace("%f", label).replace("%n", eidList.length) });
+    // PREF=1 is the address of the uid flagged primary -- its newest
+    // self-certification carries the Primary User ID subpacket: that is all
+    // OpenPGP says about which address comes first. The others carry no PREF,
+    // since nothing tells their order (draft-foopgp-openpgp-vcard §4.4, as
+    // pgpid cert_tovcard and foodjis).
+    var primaryEmail = null;
+    uids.forEach(function (u) {
+      var newest = null;
+      (u.selfCertifications || []).forEach(function (c) {
+        if (!newest || c.created > newest.created) newest = c;
+      });
+      if (newest && newest.isPrimaryUserID && u.userID.email &&
+          !PROP_RE.exec(u.userID.userID || "")) primaryEmail = u.userID.email;
+    });
+    if (primaryEmail) props.push(["email", primaryEmail, 1]);
+    emails.filter(function (e) { return e !== primaryEmail; })
+      .forEach(function (e) { props.push(["email", e]); });
+    extra.forEach(function (line) { props.push(["vcardline", line]); });   // NOTE/ADR/TEL/URL/LANG/GEO… carried from the cert
+
+    // KEY inline: minimised cert (no UAT, no third-party sigs). The photo, if any,
+    // goes to PHOTO below — no duplication.
+    props.push(["key", "data:application/pgp-keys;base64," + b64(minimalCert(key))]);
+
+    // KEY server link (KEY;MEDIATYPE): the retrievable-cert URL derived from the
+    // certificate's own « preferred keyserver » (subpacket 24). Always emitted —
+    // it reflects what the cert declares — even when unreachable. op=get returns
+    // the key (matches MEDIATYPE=application/pgp-keys) ; op=index gives HTML.
+    var ksUrl = ksToKeyUrl(await preferredKeyserver(key), key.getFingerprint());
+    if (ksUrl) props.push(["keyserver", ksUrl]);
+
+    // PHOTO from non-revoked UAT
+    key.users.filter(function (u) { return u.userAttribute && !isRevokedUser(u); }).forEach(function (u) {
+      uatJpegs(u.userAttribute).forEach(function (jpeg) {
+        props.push(["photo", "data:image/jpeg;base64," + b64(jpeg)]);
+      });
+    });
+
+    // vCard text
+    var lines = ["BEGIN:VCARD", "VERSION:4.0"];
+    props.forEach(function (p) {
+      var name = p[0].toUpperCase();
+      if (p[0] === "email" && p[2]) name = "EMAIL;PREF=" + p[2];
+      if (p[0] === "keyserver") lines.push(vLineRaw("KEY;MEDIATYPE=application/pgp-keys", p[1]));
+      else if (p[0] === "vcardline") lines.push(vFold(p[1]));   // already a complete, escaped vCard line
+      else if (p[0] === "key" || p[0] === "photo" || p[0] === "geo") lines.push(vLineRaw(name, p[1]));   // URI values (data:, geo:) — don't escape the comma
+      else lines.push(vLine(name, p[1]));
+    });
+    lines.push("END:VCARD");
+
+    // jCard (RFC 7095)
+    var jc = ["vcard", [["version", {}, "text", "4.0"]]];
+    props.forEach(function (p) {
+      if (p[0] === "email" && p[2]) jc[1].push(["email", { pref: String(p[2]) }, "text", p[1]]);
+      else if (p[0] === "vcardline") jc[1].push(vLineToJcard(p[1]));
+      else if (p[0] === "uid") jc[1].push(["uid", {}, "uri", p[1]]);
+      else if (p[0] === "keyserver") jc[1].push(["key", { mediatype: "application/pgp-keys" }, "uri", p[1]]);
+      else if (p[0] === "key" || p[0] === "photo" || p[0] === "geo") jc[1].push([p[0], {}, "uri", p[1]]);
+      else if (p[0] === "kind") jc[1].push(["kind", {}, "text", p[1]]);
+      else jc[1].push([p[0], {}, "text", p[1]]);
+    });
+    return { lines: lines, warns: warns, jcard: jc };
+  }
+
+  /* ---- read certificate(s) from textarea or file ----------------------- */
+  async function readCerts() {
+    var f = document.getElementById("certfile").files[0];
+    if (f) {
+      var buf = new Uint8Array(await f.arrayBuffer());
+      var head = String.fromCharCode.apply(null, buf.slice(0, 30));
+      if (head.indexOf("-----BEGIN") >= 0)
+        return openpgp.readKeys({ armoredKeys: new TextDecoder().decode(buf) });
+      return openpgp.readKeys({ binaryKeys: buf });
+    }
+    var txt = document.getElementById("certtext").value.trim();
+    if (!txt) return null;
+    return openpgp.readKeys({ armoredKeys: txt });
+  }
+
+  /* ---- wire up --------------------------------------------------------- */
+  function showMsgs(msgs) {
+    var box = document.getElementById("messages"); box.innerHTML = "";
+    msgs.forEach(function (m) {
+      var d = document.createElement("div");
+      d.className = "msg msg-" + (m.t === "err" ? "err" : m.t === "ok" ? "ok" : "warn");
+      d.textContent = m.m; box.appendChild(d);
+    });
+  }
+
+  document.getElementById("convert").addEventListener("click", async function () {
+    var jcard = document.getElementById("jcard").checked;
+    var out = document.getElementById("vcfout");
+    var keys;
+    try { keys = await readCerts(); }
+    catch (e) { showMsgs([{ t: "err", m: t("m_parse") + " (" + e.message + ")" }]); return; }
+    if (!keys || !keys.length) { showMsgs([{ t: "err", m: t("m_empty") }]); return; }
+
+    var allWarns = [], cards = [], jcards = [];
+    for (var i = 0; i < keys.length; i++) {
+      var label = "0x" + keys[i].getFingerprint().slice(-16).toUpperCase();
+      var r = await keyToVcard(keys[i], label);
+      allWarns = allWarns.concat(r.warns);
+      cards.push(r.lines.join("\r\n"));
+      jcards.push(r.jcard);
+    }
+    out.value = jcard ? JSON.stringify(jcards.length === 1 ? jcards[0] : jcards, null, 2)
+                      : cards.join("\r\n");
+    allWarns.push({ t: "ok", m: t("m_done").replace("%n", keys.length) });
+    showMsgs(allWarns);
+  });
+
+  document.getElementById("download").addEventListener("click", function () {
+    var jcard = document.getElementById("jcard").checked;
+    var blob = new Blob([document.getElementById("vcfout").value],
+      { type: jcard ? "application/json" : "text/vcard;charset=utf-8" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = jcard ? "contacts.json" : "contacts.vcf";
+    a.click(); URL.revokeObjectURL(a.href);
+  });
+
+  document.getElementById("copy").addEventListener("click", function () {
+    navigator.clipboard.writeText(document.getElementById("vcfout").value)
+      .then(function () { showMsgs([{ t: "ok", m: t("m_copied") }]); })
+      .catch(function () { showMsgs([{ t: "err", m: t("m_copyerr") }]); });
+  });
+
+  // Clear both inputs (pasted text AND loaded file) plus the previous result.
+  document.getElementById("clear").addEventListener("click", function () {
+    document.getElementById("certtext").value = "";
+    document.getElementById("certfile").value = "";
+    document.getElementById("vcfout").value = "";
+    document.getElementById("messages").innerHTML = "";
+    document.getElementById("certtext").focus();
+  });
+
+  /* ?src=<relative-cert-url> : the key_index.html "🪪 vCard" button lands here.
+   * Fetch the cert (same-origin, relative) into the textarea, then convert. */
+  (function () {
+    var src = new URLSearchParams(location.search).get("src");
+    if (!src) return;
+    fetch(src).then(function (r) { return r.ok ? r.text() : Promise.reject(); })
+      .then(function (txt) {
+        document.getElementById("certtext").value = txt;
+        document.getElementById("convert").click();
+      }).catch(function () { showMsgs([{ t: "err", m: t("m_parse") }]); });
+  })();
+})();
+</script>
+</body>
+</html>

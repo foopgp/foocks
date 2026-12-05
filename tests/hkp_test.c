@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: GPL-2.0-only
  */
 #include "hkp.h"
+#include "template.h"
 #include "testlib.h"
 
 #include <stdio.h>
@@ -65,7 +66,7 @@ static size_t count_certs(const struct fk_response *rs)
 
 int main(int argc, char **argv)
 {
-    if (argc != 2)
+    if (argc != 2 && argc != 3)
         return 2;
     struct tl_expect ex[TL_MAX];
     size_t nex = tl_read_expected(argv[1], ex, TL_MAX);
@@ -86,7 +87,7 @@ int main(int argc, char **argv)
     rules.blocked = blocked;
     rules.n_blocked = tl_read_blocklist(argv[1], blocked, 16);
     fsq_policy *policy = fsq_policy_new(0);
-    srv = (struct fk_server){ fk_store_open(location, err, sizeof err), &conf, &rules, policy };
+    srv = (struct fk_server){ fk_store_open(location, err, sizeof err), &conf, &rules, policy, NULL };
     now = time(NULL);
     const struct tl_expect *r1 = NULL, *r2 = NULL, *ta = NULL, *tz = NULL;
     for (size_t i = 0; i < nex; i++) {
@@ -208,6 +209,30 @@ int main(int argc, char **argv)
     rs = get("/pks/lookup", a12, 2);
     CHECK(rs.status == 200 && has(&rs, "  [revocation]"), "op=vindex: R1's certification of Z, revoked");
     fk_response_free(&rs);
+
+    /* For a browser: the template, when there is one (argv[2]). */
+    char *page = argc > 2 ? tmpl_load_file(argv[2]) : NULL;
+    CHECK(page != NULL, "key_index.html read");
+    srv.index_template = page;
+    rs = get("/pks/lookup", a10, 2);
+    CHECK(rs.status == 200 && !strcmp(rs.content_type, "text/html; charset=utf-8") && has(&rs, "<!DOCTYPE html>")
+              && has(&rs, "class=\"fp-status st-L\"") && has(&rs, ">linked<") && has(&rs, "fp-noavatar")
+              && has(&rs, "UID:urn:eid:u4TESTA"),
+          "op=vindex for a browser: the page, A Linked, no photo");
+    fk_response_free(&rs);
+    rs = get("/pks/lookup", a12, 2);
+    CHECK(rs.status == 200 && has(&rs, "fp-sig rev"), "op=vindex for a browser: Z's certification revoked");
+    fk_response_free(&rs);
+    struct fk_arg a13[] = { { "op", "index" }, { "options", "mr" }, { "search", ha } };
+    rs = get("/pks/lookup", a13, 3);
+    CHECK(rs.status == 200 && has(&rs, "info:1:1\n"), "options=mr: machines, template or not");
+    fk_response_free(&rs);
+    struct fk_arg a14[] = { { "op", "photo" }, { "search", ha } };
+    rs = get("/pks/lookup", a14, 2);
+    CHECK(rs.status == 404, "op=photo, no photo: 404");
+    fk_response_free(&rs);
+    srv.index_template = NULL;
+    free(page);
 
     /* The server, read-only. */
     struct fk_arg s1[] = { { "keys", "certificates,status" } };

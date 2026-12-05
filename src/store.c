@@ -2002,6 +2002,26 @@ long fk_store_tree_entries(struct fk_store *s, const char *prefix, fk_entry_cb c
     return n;
 }
 
+bool fk_store_signer(struct fk_store *s, const uint8_t *issuer, size_t len, char *name, size_t namelen)
+{
+    if (len != 8 && len != 20 && len != 32)
+        return false;
+    sqlite3_stmt *st = prep(s, "SELECT i.value FROM key k LEFT JOIN ident i ON i.cert = k.cert AND i.kind IN (?2, ?3, ?4)"
+                               " WHERE k.keyid = ?1"
+                               " ORDER BY CASE i.kind WHEN ?2 THEN 0 WHEN ?3 THEN 1 WHEN ?4 THEN 2 ELSE 3 END LIMIT 1");
+    if (!st)
+        return false;
+    sqlite3_bind_blob(st, 1, len == 8 ? issuer : keyid_of(issuer, len), 8, SQLITE_STATIC);
+    sqlite3_bind_int(st, 2, FK_IDENT_FN);
+    sqlite3_bind_int(st, 3, FK_IDENT_EMAIL);
+    sqlite3_bind_int(st, 4, FK_IDENT_EID);
+    bool found = sqlite3_step(st) == SQLITE_ROW;
+    if (found)
+        snprintf(name, namelen, "%s", sqlite3_column_text(st, 0) ? (const char *)sqlite3_column_text(st, 0) : "");
+    sqlite3_finalize(st);
+    return found;
+}
+
 bool fk_store_served(struct fk_store *s, const struct fk_fpr *fpr, uint8_t out[32])
 {
     sqlite3_stmt *st = prep(s, "SELECT served FROM cert WHERE fpr = ?");

@@ -94,6 +94,17 @@ On keys.foopgp.org's 131 certificates, the store and the rules in memory
 give the same answers (126 accepted, 628 certifications counted, the same
 depths); importing takes 2.3 s, importing again changes nothing.
 
+The page for a browser (0.0.2): onak-foopgp's template engine
+(`src/template.c`, its Mustache subset, without onak's configuration) and
+its foopgp template, made a whole page (`templates/key_index.html`), read
+once at start and at each reload. Certifiers are named from the index
+(`fk_store_signer`: FN:, else email, else eid), no certificate parsed;
+photos come from `fsq_cert_attributes`. On five certificates, release
+build: 3.96 ms a request with the template, 2.23 ms in plain text. The
+static pages are onak-foopgp's (`html/`), without its trust-path form
+(foocks has no `/pks/gpgwww`); `openpgp.min.js` (OpenPGP.js 6.3.1, LGPL)
+comes with them, minified, as in onak-foopgp.
+
 Not yet: foocks-sync (a keyring kept as a server serves it, its own binary
 package); the mail and the summaries (foocks-mail, reading the journal);
 an issuer found by a subkey.

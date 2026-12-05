@@ -9,6 +9,7 @@
 // decision of foocks' own is taken here (docs/IMPLEMENTATION.md).
 
 use openpgp::cert::prelude::*;
+use openpgp::packet::user_attribute::{Image, Subpacket};
 use openpgp::packet::Signature;
 use openpgp::parse::Parse;
 use openpgp::policy::{AsymmetricAlgorithm, HashAlgoSecurity, Policy, StandardPolicy};
@@ -508,6 +509,44 @@ pub unsafe extern "C" fn fsq_cert_facts(cert: *mut FsqCert, policy: *const FsqPo
         let ptr: *const FsqFacts = &f.head;
         fc.facts = Some(f);
         ptr
+    })
+}
+
+/// One user attribute: its rank among the certificate's (0, 1, ...),
+/// whether its holder revoked it, and its JPEG image (null and 0 if it
+/// holds none).
+pub type FsqAttributeCb =
+    unsafe extern "C" fn(ctx: *mut c_void, index: usize, revoked: c_int, jpeg: *const u8, len: usize);
+
+#[no_mangle]
+pub unsafe extern "C" fn fsq_cert_attributes(
+    cert: *const FsqCert,
+    policy: *const FsqPolicy,
+    now: i64,
+    cb: Option<FsqAttributeCb>,
+    ctx: *mut c_void,
+) -> c_long {
+    let Some(cb) = cb else { return -1 };
+    if cert.is_null() || policy.is_null() {
+        return -1;
+    }
+    let (c, p) = (&(*cert).cert, &(*policy).0);
+    guard(-1, || {
+        let t = time(now);
+        let mut n: c_long = 0;
+        for (i, ua) in c.user_attributes().enumerate() {
+            let revoked = matches!(ua.revocation_status(p, t), RevocationStatus::Revoked(_)) as c_int;
+            let jpeg = ua.user_attribute().subpackets().find_map(|sp| match sp {
+                Ok(Subpacket::Image(Image::JPEG(img))) => Some(img),
+                _ => None,
+            });
+            match &jpeg {
+                Some(img) => cb(ctx, i, revoked, img.as_ptr(), img.len()),
+                None => cb(ctx, i, revoked, std::ptr::null(), 0),
+            }
+            n += 1;
+        }
+        n
     })
 }
 

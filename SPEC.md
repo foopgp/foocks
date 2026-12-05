@@ -252,6 +252,17 @@ everything, revoked user IDs flagged, and, in its text form, the
 certifications of each user ID (issuer, date, revocation); the
 machine-readable form has no record for them (§ 5.2 of the draft).
 
+Without `options=mr`, `op=index` and `op=vindex` answer a browser with the
+page of `key_index.html` (directive `templates`; empty: plain text, the
+fastest): one card per certificate, its photos framed in the colour of its
+LUERB status (§ 2) -- Linked sky blue (not the blue of links), Unlinked
+yellow, Expired orange, Revoked red, Broken deeper red -- and the name of
+each certifier the store holds. `op=photo&search=0x<fingerprint>&idx=N`
+serves the JPEG of the certificate's user attribute N, as onak-foopgp did.
+The rendering costs about 0.35 ms per certificate
+(docs/IMPLEMENTATION.md). The static pages (search, PGP → vCard, EID) are
+installed for the web server in front of foocksd to serve (§ 14).
+
 Extension: **multi-search**, as deployed on keys.foopgp.org: up to 100
 `search=0x…` (key ID or fingerprint, not text) in one `op=get`, one armoured
 block in return, header `X-HKP-Multi-Search: 100` on every get. Proposed to the

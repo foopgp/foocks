@@ -79,7 +79,7 @@ sync_conf() {
         > "$work/$1/conf.d/50-test.conf"
 }
 run_sync() {
-    "$sync" --conf "$work/$1/conf.d"
+    "$sync" --verbose --conf "$work/$1/conf.d"
 }
 
 # 1. A mirror in SQLite: the server's tree, then nothing more to fetch.

@@ -141,7 +141,10 @@ add_custom_target(default_conf ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/000-defau
 install(TARGETS foocks DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/000-default.conf DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/foocks/conf.d)
 # A TLS reverse proxy in front of foocksd: Apache and nginx sites, to adapt.
-install(DIRECTORY examples/ DESTINATION ${CMAKE_INSTALL_DOCDIR}/examples)
+install(DIRECTORY examples/ DESTINATION ${CMAKE_INSTALL_DOCDIR}/examples PATTERN cron EXCLUDE)
+# foocks-sync from cron.
+install(FILES examples/cron/foocks-sync DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/foocks-sync/examples
+        RENAME cron)
 # The HTML of op=index without options=mr, and the static pages a web
 # server in front of foocksd serves (examples/).
 install(DIRECTORY templates/ DESTINATION ${CMAKE_INSTALL_DATADIR}/foocks/templates)

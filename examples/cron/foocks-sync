@@ -1,0 +1,13 @@
+# foocks-sync from cron: every 15 minutes is plenty -- a run that finds
+# nothing new costs two requests. What it does goes to syslog
+# (journalctl -t foocks-sync); cron mails its errors only.
+#
+# For the whole machine, as root, with /etc/foocks-sync/conf.d: copy this
+# file to /etc/cron.d/foocks-sync.
+*/15 * * * *	root	/usr/bin/foocks-sync
+#
+# For a user's own keyring (~/.config/foocks-sync/conf.d, e.g.
+#   server = hkps://keys.foopgp.org
+#   store = keybox:/home/me/.gnupg/pubring.kbx
+# ), the line of their crontab (crontab -e), without the user field:
+#   */15 * * * *	/usr/bin/foocks-sync

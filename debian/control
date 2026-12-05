@@ -30,7 +30,7 @@ Rules-Requires-Root: no
 
 Package: foocks
 Architecture: any
-Depends: ${misc:Depends}, ${shlibs:Depends}
+Depends: ${misc:Depends}, ${shlibs:Depends}, libjs-milligram
 Suggests: apache2 | nginx, python3-certbot-apache | python3-certbot-nginx, gpg, sq
 Built-Using: ${cargo:Built-Using}
 Static-Built-Using: ${cargo:Static-Built-Using}

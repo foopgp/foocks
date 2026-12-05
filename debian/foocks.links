@@ -1,0 +1,3 @@
+# The static pages ask for /javascript/milligram/milligram.min.css, as the
+# alias of javascript-common gives it to Apache: foocksd serves it from there.
+usr/share/javascript usr/share/foocks/html/javascript

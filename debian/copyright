@@ -18,7 +18,7 @@ Comment: Test certificates and their secret keys, made up (example.org),
 
 Files: html/images/logos/*
 Copyright: 2026 foopgp association
-License: GPL-2.0-only
+License: CC-BY-SA-4.0
 Comment: The logos of the foopgp association and of OpenUDC, as on
  foopgp.org; served with the EID pages rather than fetched from there.
 
@@ -36,6 +36,12 @@ License: LGPL-3.0-or-later
  .
  On Debian systems, the full text of the GNU Lesser General Public License
  version 3 can be found in the file /usr/share/common-licenses/LGPL-3.
+
+License: CC-BY-SA-4.0
+ This work is licensed under the Creative Commons Attribution-ShareAlike
+ 4.0 International License. To view a copy of this license, visit
+ https://creativecommons.org/licenses/by-sa/4.0/legalcode or send a letter
+ to Creative Commons, PO Box 1866, Mountain View, CA 94042, USA.
 
 License: GPL-2.0-only
  This program is free software; you can redistribute it and/or modify it

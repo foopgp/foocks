@@ -63,9 +63,3 @@ foocks log           the journal, newest first
 Run them as the foocks user (sudo -u foocks foocks ...), so that the store
 keeps its owner. After a bulk import, foocksd's first cleaning run judges
 everything once (about 4 ms a certificate).
-
-Upgrading from 0.0.1
---------------------
-
-The index is migrated to schema 2 when foocksd opens it. The default store
-moved from /var/lib/foocks/pgp.cert.d to SQLite: see NEWS.Debian.

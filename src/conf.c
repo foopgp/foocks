@@ -25,7 +25,24 @@
 
 enum type { BOOL, UINT, DURATION, STRING, FPRS, PEERS, PATHS, ADDRS, LISTENS };
 
-#define LOCAL 1 /* secret or local: not served by /pks/conf */
+#define LOCAL 1  /* secret or local: not served by /pks/conf */
+#define SERVER 2 /* foocksd's (and foocks's) only, not foocks-sync's */
+#define SYNC 4   /* foocks-sync's only */
+
+/* The program reading the configuration: what it may set, what its
+ * reference shows. */
+static int program = FK_PROGRAM_FOOCKS;
+
+void fk_conf_program(int p)
+{
+    program = p;
+}
+
+static const char *program_name(int p)
+{
+    return p == FK_PROGRAM_SYNC ? "foocks-sync" : "foocksd";
+}
+
 
 struct directive {
     const char *name;
@@ -38,16 +55,22 @@ struct directive {
 
 #define AT(f) offsetof(struct fk_conf, f)
 
+/* A directive of the program reading the configuration. */
+static bool for_me(const struct directive *d)
+{
+    return program == FK_PROGRAM_SYNC ? !(d->flags & SERVER) : !(d->flags & SYNC);
+}
+
 static const struct directive table[] = {
-    { "name", STRING, AT(name), "", 0,
+    { "name", STRING, AT(name), "", SERVER,
       "The server's own name, as its peers know it: a machine's name, not a\n"
       "name several machines answer for (SPEC § 9.2). Default: the host name." },
-    { "listen", LISTENS, AT(listen), "127.0.0.1:11371", LOCAL,
+    { "listen", LISTENS, AT(listen), "127.0.0.1:11371", LOCAL | SERVER,
       "Where foocksd listens: ADDRESS:PORT, [IPv6]:PORT, or *:PORT for every\n"
       "address, IPv4 and IPv6; 'listen += ...' adds one. *:11371 serves hkp://\n"
       "directly and lets a TLS reverse proxy in on the loopback, as the sites\n"
       "in /usr/share/doc/foocks/examples do." },
-    { "templates", STRING, AT(templates), FOOCKS_TEMPLATES, LOCAL,
+    { "templates", STRING, AT(templates), FOOCKS_TEMPLATES, LOCAL | SERVER,
       "Where the HTML template is (key_index.html): what op=index and\n"
       "op=vindex answer a browser, without options=mr. Empty: plain text, the\n"
       "fastest; the machine-readable answer is the same either way." },
@@ -64,6 +87,19 @@ static const struct directive table[] = {
       "                read is refused.\n"
       "certd and keybox keep a SQLite index beside them, and take about twice\n"
       "the room (docs/IMPLEMENTATION.md, Performance)." },
+    { "server", STRING, AT(server), "", LOCAL | SYNC,
+      "The key server foocks-sync follows: hkps://HOST[:PORT] or\n"
+      "hkp://HOST[:PORT]. It must serve /pks/log and /pks/fingerprints\n"
+      "(foocks 0.0.2 or later)." },
+    { "mode", STRING, AT(mode), "merge", LOCAL | SYNC,
+      "What foocks-sync does to the store (SPEC § 9.4):\n"
+      "  merge    adds what the server serves and merges it into what the\n"
+      "           store holds, never takes anything away: a GnuPG keyring\n"
+      "           of one's own keeps its other certificates, its local\n"
+      "           signatures, every user ID.\n"
+      "  mirror   the store becomes what the server serves: certificates it\n"
+      "           no longer serves, or never served, are deleted. For a\n"
+      "           store of its own; with the server's rules, a copy." },
     { "root", FPRS, AT(root), "", 0,
       "The trust roots, by fingerprint; 'root += FPR' adds one (SPEC § 5.1).\n"
       "Without any, nothing is linked." },
@@ -92,50 +128,50 @@ static const struct directive table[] = {
     { "max_submission", UINT, AT(max_submission), "4194304", 0,
       "Largest POST /pks/add body foocksd takes, in bytes; past it, 413\n"
       "(SPEC § 4). foocks import has no such limit." },
-    { "unlinked_retention", DURATION, AT(unlinked_retention), "2 months", 0,
+    { "unlinked_retention", DURATION, AT(unlinked_retention), "2 months", SERVER,
       "How long an Unlinked certificate, or a certification whose issuer\n"
       "is absent, is kept (SPEC § 3.3, § 5.2). Like every retention, applied\n"
       "by the cleaning runs only: 0 means deleted at the next one." },
-    { "revoked_retention", DURATION, AT(revoked_retention), "1 year", 0,
+    { "revoked_retention", DURATION, AT(revoked_retention), "1 year", SERVER,
       "How long a revoked certificate is kept, stripped (SPEC § 5.2)." },
-    { "expired_retention", DURATION, AT(expired_retention), "2 years", 0,
+    { "expired_retention", DURATION, AT(expired_retention), "2 years", SERVER,
       "How long an expired certificate is kept, as it is (SPEC § 5.2)." },
-    { "broken_retention", DURATION, AT(broken_retention), "3 months", 0,
+    { "broken_retention", DURATION, AT(broken_retention), "3 months", SERVER,
       "How long a Broken certificate (no longer in PGP ID format, under\n"
       "pgpid_only) is kept, as it is (SPEC § 5.2)." },
     { "blocklist", PATHS, AT(blocklist), "", LOCAL,
       "Files of fingerprints refused whatever they carry, one per line;\n"
       "'blocklist += FILE' adds one (SPEC § 3.4)." },
-    { "peer", PEERS, AT(peer), "", 0,
+    { "peer", PEERS, AT(peer), "", SERVER,
       "The peers, hkp://HOST[:PORT] or hkps://HOST[:PORT]; 'peer += URL' adds\n"
       "one. The submissions that change the store are passed on to them\n"
       "(SPEC § 9.2)." },
-    { "peer_retry", DURATION, AT(peer_retry), "7 days", 0,
+    { "peer_retry", DURATION, AT(peer_retry), "7 days", SERVER,
       "How long a submission a peer cannot take is retried (SPEC § 9.2)." },
-    { "rate_post", UINT, AT(rate_post), "120", 0,
+    { "rate_post", UINT, AT(rate_post), "120", SERVER,
       "POST requests per client address and per rate_window (SPEC § 12.2)." },
-    { "rate_get", UINT, AT(rate_get), "600", 0,
+    { "rate_get", UINT, AT(rate_get), "600", SERVER,
       "GET requests per client address and per rate_window (SPEC § 12.2)." },
-    { "rate_window", DURATION, AT(rate_window), "15 minutes", 0,
+    { "rate_window", DURATION, AT(rate_window), "15 minutes", SERVER,
       "The window of rate_post and rate_get (SPEC § 12.2)." },
-    { "trusted_proxy", ADDRS, AT(trusted_proxy), "", LOCAL,
+    { "trusted_proxy", ADDRS, AT(trusted_proxy), "", LOCAL | SERVER,
       "The reverse proxies whose X-Forwarded-For is believed, by address;\n"
       "'trusted_proxy += ADDRESS' adds one (SPEC § 12.2)." },
     { "log_retention", DURATION, AT(log_retention), "3 years", 0,
       "How long the journal keeps its entries (SPEC § 10)." },
-    { "admin", FPRS, AT(admin), "", 0,
+    { "admin", FPRS, AT(admin), "", SERVER,
       "The admins, by the fingerprints of their certificates: mails are\n"
       "encrypted to them; 'admin += FPR' adds one (SPEC § 8)." },
-    { "mail_from", STRING, AT(mail_from), "", 0,
+    { "mail_from", STRING, AT(mail_from), "", SERVER,
       "The From: of the mails foocks sends (SPEC § 8). Empty: no mail." },
-    { "mail_sign_key", STRING, AT(mail_sign_key), "", LOCAL,
+    { "mail_sign_key", STRING, AT(mail_sign_key), "", LOCAL | SERVER,
       "The file holding the secret signing-only subkey the mails are signed\n"
       "with (SPEC § 8)." },
-    { "mta", STRING, AT(mta), "/usr/sbin/sendmail -t -oi", LOCAL,
+    { "mta", STRING, AT(mta), "/usr/sbin/sendmail -t -oi", LOCAL | SERVER,
       "The command mails are handed to (SPEC § 8)." },
-    { "clean_period", DURATION, AT(clean_period), "1 hour", 0,
+    { "clean_period", DURATION, AT(clean_period), "1 hour", SERVER,
       "Time between two cleaning runs of foocksd (SPEC § 5.2)." },
-    { "report_period", DURATION, AT(report_period), "7 days", 0,
+    { "report_period", DURATION, AT(report_period), "7 days", SERVER,
       "Time between two summaries mailed to the admins (SPEC § 10)." },
 };
 
@@ -446,6 +482,8 @@ void fk_conf_init(struct fk_conf *c)
         if (*table[i].def || table[i].type == STRING)
             if (!fk_conf_set(c, table[i].name, table[i].def, false, err, sizeof err))
                 abort(); /* a default that does not parse is a bug */
+    if (program == FK_PROGRAM_SYNC && !fk_conf_set(c, "store", FK_SYNC_STORE, false, err, sizeof err))
+        abort();
     default_name(c);
 }
 
@@ -515,6 +553,14 @@ static bool load_file(struct fk_conf *c, const char *path, char *err, size_t err
         *eq = 0;
         if (append)
             eq[-1] = 0;
+        const struct directive *d = lookup(trim(s));
+        if (d && (((d->flags & SERVER) && program == FK_PROGRAM_SYNC) || ((d->flags & SYNC) && program != FK_PROGRAM_SYNC))) {
+            snprintf(err, errlen, "%s:%u: '%s' is %s's, not %s's", path, n, d->name,
+                     program_name(program == FK_PROGRAM_SYNC ? FK_PROGRAM_FOOCKS : FK_PROGRAM_SYNC),
+                     program_name(program));
+            ok = false;
+            break;
+        }
         if (!fk_conf_set(c, trim(s), trim(eq + 1), append, why, sizeof why)) {
             snprintf(err, errlen, "%s:%u: %s", path, n, why);
             ok = false;
@@ -588,7 +634,7 @@ void fk_conf_print(const struct fk_conf *c, const char *const *keys, size_t n_ke
 {
     for (size_t i = 0; i < N_TABLE; i++) {
         const struct directive *d = &table[i];
-        if (!wanted(keys, n_keys, d->name))
+        if (!wanted(keys, n_keys, d->name) || !for_me(d))
             continue;
         const void *f = cfield(c, d);
         switch (d->type) {
@@ -640,7 +686,7 @@ bool fk_conf_known(const char *name)
 void fk_conf_reference(FILE *out)
 {
     fprintf(out,
-            "# foocks configuration: every directive, its default and what it does.\n"
+            "# %s configuration: every directive, its default and what it does.\n"
             "#\n"
             "# This file changes nothing: every line is commented, and foocks has\n"
             "# these defaults without it. To change one, write it in a file of your\n"
@@ -655,10 +701,14 @@ void fk_conf_reference(FILE *out)
             "# Durations as date(1) writes them: \"2 months\", \"24 hours\",\n"
             "# \"1 hour 30 minutes\" (second, minute, hour, day, week, fortnight,\n"
             "# month = 30 days, year = 365 days). An unknown directive or a bad value\n"
-            "# stops foocks, naming the file and the line.\n",
-            FK_CONF_DIR);
+            "# stops %s, naming the file and the line.\n",
+            program == FK_PROGRAM_SYNC ? "foocks-sync" : "foocks",
+            program == FK_PROGRAM_SYNC ? FK_SYNC_CONF_DIR : FK_CONF_DIR,
+            program == FK_PROGRAM_SYNC ? "foocks-sync" : "foocks");
     for (size_t i = 0; i < N_TABLE; i++) {
         const struct directive *d = &table[i];
+        if (!for_me(d))
+            continue;
         fputc('\n', out);
         for (const char *p = d->help; *p;) {
             const char *nl = strchr(p, '\n');
@@ -666,7 +716,8 @@ void fk_conf_reference(FILE *out)
             fprintf(out, "# %.*s\n", (int)len, p);
             p += len + (nl ? 1 : 0);
         }
-        fprintf(out, "#%s =%s%s\n", d->name, *d->def ? " " : "", d->def);
+        const char *def = program == FK_PROGRAM_SYNC && !strcmp(d->name, "store") ? FK_SYNC_STORE : d->def;
+        fprintf(out, "#%s =%s%s\n", d->name, *def ? " " : "", def);
     }
 }
 

@@ -190,9 +190,12 @@ applies to it (§ 5.2).
 
 A certificate is linked when it is a trust root, or when it carries a
 kept certification (§ 3.3) issued by a live, linked certificate at depth
-at most `max_depth - 1` (default `max_depth = 8`). Computed as a breadth-first
-walk from the roots, after each change that can alter it, and in full at each
-cleaning run.
+at most `max_depth - 1` (default `max_depth = 8`): the depth of a
+breadth-first walk from the roots. It is kept up to date from what changed --
+the certificates written or deleted, those whose expiry has passed -- so that
+a submission costs what it touches, not the size of the store; the whole walk
+is made again only when the roots, `max_depth` or `expired_certifiers_count`
+change, and must always give the same depths.
 
 *Open — credibility.* As in beedjis, a certifier's word may be worth more or
 less: credibility notes given by the trust roots (`full`, `marginal`,
@@ -325,6 +328,11 @@ certificates a leaf for a billion. v4 and v6 fingerprints share it.
 
 A program that has walked the tree reads the journal from the `last_seq`
 the root gave: what changed while it walked is there.
+
+`GET /pks/certs[/AB[/CD[/EF]]]` answers every certificate below a node,
+armored, when it holds no more than 5 000 (413 otherwise: ask the nodes
+below): what a follower holding nothing there fetches in one request rather
+than by hundreds with `op=get` -- 257 requests for a million certificates.
 
 ## 7. Storage
 
@@ -485,7 +493,34 @@ a server serves it; any other program may do the same, from § 6.2 and
 5. Keep the journal's identity and the last sequence number read.
 
 The journal says `caught-up`, with how many certificates were fetched and
-how many changed the store.
+how many changed the store. Where nothing below a node of the tree is held
+yet, the whole node is fetched at once (`/pks/certs`, § 6.2). A 429 (too
+many requests) is waited out by foocks-sync: 30 s, doubling, 15 minutes at
+most between tries.
+
+### 9.4 foocks-sync
+
+A command, in a package of its own, that keeps a store as a server serves
+it: one run follows the server (§ 9.3) from where the last one stopped and
+ends. Run as often as wanted, by a timer. Its configuration is its own
+(`/etc/foocks-sync/conf.d/`, or `~/.config/foocks-sync/conf.d/` for a user),
+with the names of foocks's directives: `store` and the rules of § 3 and
+§ 5.1 (`root`, `pgpid_only`, `accept_sha1`, the sizes, `blocklist`...);
+`server` (the server followed) and `mode` are its own. A directive of
+foocksd's alone (`listen`, `peer`, the retentions...) stops it, as foocks-sync
+deletes nothing by itself.
+
+- `mode = merge`, the default: what the server serves is added and merged,
+  nothing is taken away. In a GnuPG keyring or a pgp.cert.d shared with
+  other programs, the backend keeps the union of its copy and what the
+  rules keep: the keyring's other certificates, its local signatures, every
+  user ID stay. A user's `pubring.kbx` kept up to date from a key server:
+  `store = keybox:~/.gnupg/pubring.kbx`.
+- `mode = mirror`: the store becomes what the server serves. What the server
+  no longer serves, or never served, is deleted -- the backend is read
+  first, so that a keyring's own certificates are compared too. With the
+  server's rules, the copy is exact: the same fingerprint tree, byte for
+  byte.
 
 ## 10. Journal and reports
 

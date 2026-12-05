@@ -28,10 +28,17 @@ struct fk_follow {
      * changed here, or -1. Called with LOCK not held. */
     long (*take)(void *ctx, const char *armored, size_t len);
     void *ctx;
+    /* Mirror: what the source no longer serves, or never served, goes --
+     * DROP is called for each, with LOCK not held. */
+    bool mirror;
+    void (*drop)(void *ctx, const struct fk_fpr *fpr);
+    /* A 429 (too many requests) is waited out rather than given up. */
+    bool patient;
+    const char *who; /* in messages: the program */
 };
 
 struct fk_follow_result {
-    long fetched, changed;
+    long fetched, changed, dropped;
     bool walked;  /* the tree was compared, not the journal only */
     int64_t seq;  /* the last entry of the journal taken in */
 };

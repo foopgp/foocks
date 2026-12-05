@@ -754,27 +754,87 @@ static void tree_entry(void *ctx, const struct fk_fpr *fpr, const uint8_t served
     to->first = false;
 }
 
-/* /pks/fingerprints[/AB[/CD[/EF]]] (SPEC § 6.2): a node of the tree, with
- * its children -- or, at a leaf or when it holds no more than
- * FK_TREE_PAGE certificates, every certificate below it. */
-static void fingerprints(struct fk_server *srv, const struct fk_request *rq, struct fk_response *rs)
+/* PATH after BASE: /AB/CD/EF, two hex digits a level, into PREFIX. */
+static bool tree_prefix(const char *p, char prefix[7])
 {
-    const char *p = rq->path + strlen("/pks/fingerprints");
-    char prefix[7] = "";
     size_t n = 0;
+    prefix[0] = 0;
     while (*p) {
         if (*p == '/') {
             p++;
             continue;
         }
-        if (n == 6 || !isxdigit((unsigned char)p[0]) || !isxdigit((unsigned char)p[1])
-            || (p[2] && p[2] != '/'))
-            return text(rs, 404, "Not found: /pks/fingerprints/XX/XX/XX, two hex digits a level");
+        if (n == 6 || !isxdigit((unsigned char)p[0]) || !isxdigit((unsigned char)p[1]) || (p[2] && p[2] != '/'))
+            return false;
         prefix[n++] = (char)toupper((unsigned char)p[0]);
         prefix[n++] = (char)toupper((unsigned char)p[1]);
         prefix[n] = 0;
         p += 2;
     }
+    return true;
+}
+
+struct certs_out {
+    struct fk_store *store;
+    FILE *f;
+};
+
+static void put_cert(void *ctx, const struct fk_fpr *fpr, const uint8_t served[32])
+{
+    struct certs_out *c = ctx;
+    uint8_t *data = NULL;
+    size_t len = 0;
+    (void)served;
+    if (fk_store_get(c->store, fpr->b, fpr->len, &data, &len))
+        fwrite(data, 1, len, c->f);
+    free(data);
+}
+
+/* /pks/certs[/AB[/CD[/EF]]] (SPEC § 6.2): every certificate below a node of
+ * the tree, armored, when it holds no more than FK_CERTS_PAGE -- what a
+ * follower holding nothing there fetches in one request. */
+static void certs(struct fk_server *srv, const struct fk_request *rq, struct fk_response *rs)
+{
+    char prefix[7];
+    if (!tree_prefix(rq->path + strlen("/pks/certs"), prefix))
+        return text(rs, 404, "Not found: /pks/certs/XX/XX/XX, two hex digits a level");
+    long long count;
+    uint8_t hash[32];
+    if (!fk_store_tree_node(srv->store, prefix, &count, hash))
+        return text(rs, 500, "the tree cannot be read");
+    if (!count)
+        return text(rs, 404, "No certificate found");
+    if (count > FK_CERTS_PAGE)
+        return text(rs, 413, "too many certificates below this node: ask the nodes below it");
+    struct out o;
+    struct certs_out c = { srv->store, open_out(&o) };
+    fk_store_tree_entries(srv->store, prefix, put_cert, &c);
+    fclose(o.f);
+    uint8_t *armored = NULL;
+    size_t alen = 0;
+    if (fsq_armor((uint8_t *)o.buf, o.len, &armored, &alen)) {
+        free(o.buf);
+        return text(rs, 500, "cannot armor");
+    }
+    free(o.buf);
+    rs->status = 200;
+    rs->content_type = "application/pgp-keys";
+    if (!(rs->body = malloc(alen ? alen : 1)))
+        abort();
+    memcpy(rs->body, armored, alen);
+    rs->len = alen;
+    fsq_bytes_free(armored, alen);
+}
+
+/* /pks/fingerprints[/AB[/CD[/EF]]] (SPEC § 6.2): a node of the tree, with
+ * its children -- or, at a leaf or when it holds no more than
+ * FK_TREE_PAGE certificates, every certificate below it. */
+static void fingerprints(struct fk_server *srv, const struct fk_request *rq, struct fk_response *rs)
+{
+    char prefix[7];
+    if (!tree_prefix(rq->path + strlen("/pks/fingerprints"), prefix))
+        return text(rs, 404, "Not found: /pks/fingerprints/XX/XX/XX, two hex digits a level");
+    size_t n = strlen(prefix);
     long long count;
     uint8_t hash[32];
     if (!fk_store_tree_node(srv->store, prefix, &count, hash))
@@ -943,5 +1003,7 @@ void fk_hkp_handle(struct fk_server *srv, const struct fk_request *rq, int64_t n
         return log_(srv, rq, now, rs);
     if (!strcmp(rq->path, "/pks/fingerprints") || !strncmp(rq->path, "/pks/fingerprints/", 18))
         return fingerprints(srv, rq, rs);
+    if (!strcmp(rq->path, "/pks/certs") || !strncmp(rq->path, "/pks/certs/", 11))
+        return certs(srv, rq, rs);
     text(rs, 404, "Not found");
 }

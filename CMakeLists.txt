@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0-only
 cmake_minimum_required(VERSION 3.25)
-project(foocks VERSION 0.0.2 LANGUAGES C)
+project(foocks VERSION 0.0.3 LANGUAGES C)
 include(GNUInstallDirs)
 # Where the HTML template is read from by default (directive templates).
 add_compile_definitions(FOOCKS_TEMPLATES="${CMAKE_INSTALL_FULL_DATADIR}/foocks/templates")
@@ -65,6 +65,10 @@ add_executable(store_test tests/store_test.c)
 target_link_libraries(store_test testlib)
 add_test(NAME store COMMAND store_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
 
+add_executable(reach_test tests/reach_test.c)
+target_link_libraries(reach_test testlib)
+add_test(NAME reach COMMAND reach_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
+
 add_executable(hkp_test tests/hkp_test.c)
 target_link_libraries(hkp_test testlib)
 add_test(NAME hkp COMMAND hkp_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring
@@ -102,6 +106,23 @@ find_package(CURL REQUIRED)
 # Following another server (foocksd's peers, foocks-sync): libcurl.
 add_library(foocks_follow STATIC src/follow.c)
 target_link_libraries(foocks_follow PUBLIC foocks_core CURL::libcurl Threads::Threads)
+# foocks-sync: a store kept as a key server serves it (its own package).
+add_executable(foocks-sync src/foocks-sync.c)
+target_link_libraries(foocks-sync foocks_follow)
+install(TARGETS foocks-sync DESTINATION ${CMAKE_INSTALL_BINDIR})
+add_test(NAME sync
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/sync_test.sh $<TARGET_FILE:foocksd> $<TARGET_FILE:foocks>
+          $<TARGET_FILE:foocks-sync> ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
+set_tests_properties(sync PROPERTIES SKIP_RETURN_CODE 77)
+add_custom_command(
+  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/sync-000-default.conf
+  COMMAND foocks-sync --reference > ${CMAKE_CURRENT_BINARY_DIR}/sync-000-default.conf
+  DEPENDS foocks-sync
+  VERBATIM)
+add_custom_target(sync_default_conf ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/sync-000-default.conf)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/sync-000-default.conf
+        DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/foocks-sync/conf.d RENAME 000-default.conf)
+
 add_executable(foocksd src/foocksd.c src/peers.c)
 target_include_directories(foocksd PRIVATE ${MHD_INCLUDE_DIR})
 target_link_libraries(foocksd foocks_follow ${MHD_LIBRARY})

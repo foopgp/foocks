@@ -14,6 +14,14 @@
 #include <sys/socket.h>
 
 #define FK_CONF_DIR "/etc/foocks/conf.d"
+#define FK_SYNC_CONF_DIR "/etc/foocks-sync/conf.d"
+#define FK_SYNC_STORE "sqlite:/var/lib/foocks-sync/foocks.db" /* a user's: ~/.local/share/foocks-sync */
+
+/* Who reads the configuration: what it may set (a directive of the other
+ * program stops it, naming the file and the line), what its reference
+ * and its printing show. FK_PROGRAM_FOOCKS until told. */
+enum { FK_PROGRAM_FOOCKS, FK_PROGRAM_SYNC };
+void fk_conf_program(int program);
 
 struct fk_strlist {
     char **v;
@@ -32,6 +40,8 @@ struct fk_conf {
     struct fk_strlist listen;
     char *store;
     char *templates;
+    char *server; /* foocks-sync */
+    char *mode;   /* foocks-sync: merge or mirror */
     /* what is kept (§ 3, § 5) */
     struct fk_fprlist root;
     bool pgpid_only;

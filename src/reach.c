@@ -18,8 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Can SRC carry what it certified at CREATED? */
-static bool carries(const struct fk_node *src, int64_t created, const struct fk_rules *rules)
+bool fk_carries(const struct fk_node *src, int64_t created, const struct fk_rules *rules)
 {
     if (src->state == FSQ_LIVE)
         return true;
@@ -66,7 +65,7 @@ void fk_walk(struct fk_node *nodes, size_t n, const struct fk_edge *edges, size_
                 continue;
             if (t->state != FSQ_LIVE && t->state != FSQ_EXPIRED)
                 continue;
-            if (carries(&nodes[s], e->created, rules)) {
+            if (fk_carries(&nodes[s], e->created, rules)) {
                 t->depth = d + 1;
                 queue[tail++] = e->dst;
             }

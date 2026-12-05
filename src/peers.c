@@ -93,7 +93,8 @@ static long take(void *ctx, const char *armored, size_t len)
 static void catch_up_one(struct fk_server *srv, pthread_mutex_t *lock, const char *host, const char *base)
 {
     struct take_ctx t = { srv, lock, host };
-    struct fk_follow f = { srv->store, lock, host, base, take, &t };
+    struct fk_follow f = { .store = srv->store, .lock = lock, .source = host, .base = base, .take = take, .ctx = &t,
+                           .who = "foocksd" };
     struct fk_follow_result r;
     char why[512];
     if (!fk_follow(&f, &r, why, sizeof why))

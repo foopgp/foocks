@@ -1,5 +1,13 @@
-foocks (0.0.1-1) UNRELEASED; urgency=medium
+foocks (0.0.1-1) unstable; urgency=medium
 
+  [ Jean-Jacques Brucker ]
   * Initial release.
 
- -- Jean-Jacques Brucker <jjbrucker@foopgp.org>  Fri, 04 Dec 2026 13:22:08 +0100
+  [ Mnêmê ]
+  * One version, from CMake's project(); foocksd --version
+  * debian: what cargo prepare-debian needs; man pages by help2man
+  * tests: the same submission to two peers at once; gpg's errors shown
+  * debian: dirmngr, gpg-agent and sq for the tests
+  * debian: dh-cargo-built-using after dh_prep, which empties the substvars
+
+ -- jjbrucker <jjbrucker@foopgp.org>  Sat, 05 Dec 2026 08:46:56 +0100

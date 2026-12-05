@@ -1,4 +1,4 @@
-foocks (0.0.2-1) UNRELEASED; urgency=medium
+foocks (0.0.2-1) unstable; urgency=medium
 
   * New upstream release 0.0.2:
     - /pks/log in format 1, for other programs; /pks/fingerprints, a Merkle
@@ -11,18 +11,10 @@ foocks (0.0.2-1) UNRELEASED; urgency=medium
   * The default store is SQLite again.
   * Apache and nginx sites in sites-available, not enabled.
 
- -- Jean-Jacques Brucker <jjbrucker@foopgp.org>  Sat, 05 Dec 2026 16:00:00 +0100
+ -- jjbrucker <jjbrucker@foopgp.org>  Sat, 05 Dec 2026 12:13:29 +0100
 
 foocks (0.0.1-1) unstable; urgency=medium
 
-  [ Jean-Jacques Brucker ]
   * Initial release.
-
-  [ Mnêmê ]
-  * One version, from CMake's project(); foocksd --version
-  * debian: what cargo prepare-debian needs; man pages by help2man
-  * tests: the same submission to two peers at once; gpg's errors shown
-  * debian: dirmngr, gpg-agent and sq for the tests
-  * debian: dh-cargo-built-using after dh_prep, which empties the substvars
 
  -- jjbrucker <jjbrucker@foopgp.org>  Sat, 05 Dec 2026 08:46:56 +0100

@@ -116,6 +116,8 @@ add_custom_command(
 add_custom_target(default_conf ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/000-default.conf)
 install(TARGETS foocks DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/000-default.conf DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/foocks/conf.d)
+# A TLS reverse proxy in front of foocksd: Apache and nginx sites, to adapt.
+install(DIRECTORY examples/ DESTINATION ${CMAKE_INSTALL_DOCDIR}/examples)
 
 add_executable(conf_test tests/conf_test.c)
 target_link_libraries(conf_test foocks_core)

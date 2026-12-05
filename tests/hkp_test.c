@@ -88,8 +88,12 @@ int main(int argc, char **argv)
     fsq_policy *policy = fsq_policy_new(0);
     srv = (struct fk_server){ fk_store_open(location, err, sizeof err), &conf, &rules, policy };
     now = time(NULL);
-    const struct tl_expect *r1 = NULL, *r2 = NULL;
+    const struct tl_expect *r1 = NULL, *r2 = NULL, *ta = NULL, *tz = NULL;
     for (size_t i = 0; i < nex; i++) {
+        if (!strcmp(ex[i].label, "A"))
+            ta = &ex[i];
+        if (!strcmp(ex[i].label, "Z"))
+            tz = &ex[i];
         if (!strcmp(ex[i].label, "R1"))
             r1 = &ex[i];
         if (!strcmp(ex[i].label, "R2"))
@@ -186,6 +190,23 @@ int main(int argc, char **argv)
     struct fk_arg a9[] = { { "op", "vindex" }, { "search", h1 } };
     rs = get("/pks/lookup", a9, 2);
     CHECK(rs.status == 200 && has(&rs, "uid  UID:urn:eid:u4TESTR1"), "op=vindex, readable");
+    fk_response_free(&rs);
+    char ha[70], hz[70];
+    hex(&ta->fpr, ha);
+    hex(&tz->fpr, hz);
+    char want_sig[100];
+    snprintf(want_sig, sizeof want_sig, "sig  %s  ", h1 + 2);
+    struct fk_arg a10[] = { { "op", "vindex" }, { "search", ha } };
+    rs = get("/pks/lookup", a10, 2);
+    CHECK(rs.status == 200 && has(&rs, want_sig), "op=vindex: A's certification by R1");
+    fk_response_free(&rs);
+    struct fk_arg a11[] = { { "op", "index" }, { "search", ha } };
+    rs = get("/pks/lookup", a11, 2);
+    CHECK(rs.status == 200 && !has(&rs, "sig  "), "op=index: no certifications");
+    fk_response_free(&rs);
+    struct fk_arg a12[] = { { "op", "vindex" }, { "search", hz } };
+    rs = get("/pks/lookup", a12, 2);
+    CHECK(rs.status == 200 && has(&rs, "  [revocation]"), "op=vindex: R1's certification of Z, revoked");
     fk_response_free(&rs);
 
     /* The server, read-only. */

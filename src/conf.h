@@ -11,6 +11,7 @@
 #include "foocks.h"
 
 #include <stdio.h>
+#include <sys/socket.h>
 
 #define FK_CONF_DIR "/etc/foocks/conf.d"
 
@@ -28,7 +29,7 @@ struct fk_fprlist {
 struct fk_conf {
     /* the server */
     char *name;
-    char *listen;
+    struct fk_strlist listen;
     char *store;
     /* what is kept (§ 3, § 5) */
     struct fk_fprlist root;
@@ -109,5 +110,10 @@ bool fk_peer_parse(const char *url, char *host, size_t hostlen, char *base, size
 /* The rules of § 3 and § 5 as the configuration sets them. The lists point
  * into C; the block list is left to the caller (files to read). */
 void fk_conf_rules(const struct fk_conf *c, struct fk_rules *r);
+
+/* A listen value -- ADDRESS:PORT, [IPv6]:PORT, *:PORT -- into SS (when
+ * not NULL): "*" is "::", every address, IPv4 included where the socket
+ * takes both. */
+bool fk_listen_parse(const char *v, struct sockaddr_storage *ss, socklen_t *len);
 
 #endif /* FOOCKS_CONF_H */

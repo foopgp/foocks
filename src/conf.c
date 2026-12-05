@@ -16,13 +16,14 @@
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <dirent.h>
+#include <netdb.h>
 #include <errno.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-enum type { BOOL, UINT, DURATION, STRING, FPRS, PEERS, PATHS, ADDRS };
+enum type { BOOL, UINT, DURATION, STRING, FPRS, PEERS, PATHS, ADDRS, LISTENS };
 
 #define LOCAL 1 /* secret or local: not served by /pks/conf */
 
@@ -41,14 +42,18 @@ static const struct directive table[] = {
     { "name", STRING, AT(name), "", 0,
       "The server's own name, as its peers know it: a machine's name, not a\n"
       "name several machines answer for (SPEC § 9.2). Default: the host name." },
-    { "listen", STRING, AT(listen), "127.0.0.1:11371", LOCAL,
-      "Address and port foocksd listens on, behind a TLS reverse proxy." },
-    { "store", STRING, AT(store), "certd:/var/lib/foocks/pgp.cert.d", LOCAL,
+    { "listen", LISTENS, AT(listen), "127.0.0.1:11371", LOCAL,
+      "Where foocksd listens: ADDRESS:PORT, [IPv6]:PORT, or *:PORT for every\n"
+      "address, IPv4 and IPv6; 'listen += ...' adds one. *:11371 serves hkp://\n"
+      "directly and lets a TLS reverse proxy in on the loopback, as the sites\n"
+      "in /usr/share/doc/foocks/examples do." },
+    { "store", STRING, AT(store), "sqlite:/var/lib/foocks/foocks.db", LOCAL,
       "Where the certificates are kept: BACKEND:LOCATION (SPEC § 7).\n"
-      "  certd:DIR     Sequoia's pgp.cert.d, shared with sq, the default: a\n"
-      "                bulk import takes twice as long as with sqlite (one file\n"
-      "                per certificate); adding one certificate, as long.\n"
-      "  sqlite:PATH   the fastest, the certificates in the index itself.\n"
+      "  sqlite:PATH   the certificates in the index itself: the fastest,\n"
+      "                the default, and the one for a large store.\n"
+      "  certd:DIR     Sequoia's pgp.cert.d, shared with sq: a bulk import\n"
+      "                takes twice as long (one file per certificate); adding\n"
+      "                one certificate, as long as with sqlite.\n"
       "  keybox:FILE   GnuPG's pubring.kbx, shared with gpg: the whole file is\n"
       "                rewritten at each submission (0.2 s with 5 000\n"
       "                certificates, 0.7 s with 20 000), and what GnuPG cannot\n"
@@ -269,6 +274,41 @@ static bool valid_addr(const char *v)
     return inet_pton(AF_INET, v, buf) == 1 || inet_pton(AF_INET6, v, buf) == 1;
 }
 
+bool fk_listen_parse(const char *v, struct sockaddr_storage *ss, socklen_t *len)
+{
+    char host[INET6_ADDRSTRLEN + 2];
+    const char *port;
+    if (*v == '[') {
+        const char *close = strchr(v, ']');
+        if (!close || close[1] != ':' || close - v - 1 >= INET6_ADDRSTRLEN)
+            return false;
+        snprintf(host, sizeof host, "%.*s", (int)(close - v - 1), v + 1);
+        port = close + 2;
+    } else {
+        const char *colon = strrchr(v, ':');
+        if (!colon || colon - v >= (long)sizeof host || strchr(v, ':') != colon)
+            return false;
+        snprintf(host, sizeof host, "%.*s", (int)(colon - v), v);
+        port = colon + 1;
+    }
+    unsigned p;
+    if (!parse_uint(port, &p) || p == 0 || p > 65535)
+        return false;
+    /* "*": every address, IPv4 and IPv6, by one IPv6 socket that takes
+     * both (foocksd turns IPV6_V6ONLY off). */
+    if (!strcmp(host, "*"))
+        snprintf(host, sizeof host, "::");
+    struct addrinfo *res = NULL, hints = { .ai_socktype = SOCK_STREAM, .ai_flags = AI_NUMERICHOST };
+    if (getaddrinfo(host, port, &hints, &res))
+        return false;
+    if (ss) {
+        memcpy(ss, res->ai_addr, res->ai_addrlen);
+        *len = res->ai_addrlen;
+    }
+    freeaddrinfo(res);
+    return true;
+}
+
 static char *xstrdup(const char *s)
 {
     char *d = strdup(s);
@@ -306,7 +346,7 @@ static void fprlist_add(struct fk_fprlist *l, const struct fk_fpr *f)
 
 static bool is_list(enum type t)
 {
-    return t == FPRS || t == PEERS || t == PATHS || t == ADDRS;
+    return t == FPRS || t == PEERS || t == PATHS || t == ADDRS || t == LISTENS;
 }
 
 bool fk_conf_set(struct fk_conf *c, const char *key, const char *value, bool append,
@@ -364,13 +404,15 @@ bool fk_conf_set(struct fk_conf *c, const char *key, const char *value, bool app
     }
     case PEERS:
     case PATHS:
+    case LISTENS:
     case ADDRS: {
         struct fk_strlist *l = f;
         if (!append) /* '=' replaces the list */
             strlist_clear(l);
         if (!*value)
             return true;
-        if ((d->type == PEERS && !valid_peer(value)) || (d->type == ADDRS && !valid_addr(value)))
+        if ((d->type == PEERS && !valid_peer(value)) || (d->type == ADDRS && !valid_addr(value))
+            || (d->type == LISTENS && !fk_listen_parse(value, NULL, NULL)))
             goto bad;
         strlist_add(l, value);
         return true;
@@ -416,6 +458,7 @@ void fk_conf_free(struct fk_conf *c)
             break;
         case PEERS:
         case PATHS:
+        case LISTENS:
         case ADDRS:
             strlist_clear(f);
             break;
@@ -572,6 +615,7 @@ void fk_conf_print(const struct fk_conf *c, const char *const *keys, size_t n_ke
         }
         case PEERS:
         case PATHS:
+        case LISTENS:
         case ADDRS: {
             const struct fk_strlist *l = f;
             if (!l->n)
@@ -683,6 +727,7 @@ void fk_conf_json(const struct fk_conf *c, const char *const *keys, size_t n_key
         }
         case PEERS:
         case PATHS:
+        case LISTENS:
         case ADDRS: {
             const struct fk_strlist *l = f;
             fputc('[', out);

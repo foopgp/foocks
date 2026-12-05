@@ -246,7 +246,11 @@ certificate.
 ## 6. Lookup
 
 HKP as in [draft-ietf-openpgp-hkp-01]: `op=get`, `op=index`, `op=vindex`,
-with `options=mr`; 404 when nothing is found; CORS.
+with `options=mr`; 404 when nothing is found; CORS. `op=index` shows what
+the holder asserts now: revoked user IDs are left out. `op=vindex` shows
+everything, revoked user IDs flagged, and, in its text form, the
+certifications of each user ID (issuer, date, revocation); the
+machine-readable form has no record for them (§ 5.2 of the draft).
 
 Extension: **multi-search**, as deployed on keys.foopgp.org: up to 100
 `search=0x…` (key ID or fingerprint, not text) in one `op=get`, one armoured
@@ -327,7 +331,7 @@ read and write (`store = BACKEND:LOCATION`, § 11.1):
 
 | Backend | Where | Index | Lock |
 |---|---|---|---|
-| `sqlite:PATH` | in the index | PATH | SQLite's |
+| `sqlite:PATH` (the default: `/var/lib/foocks/foocks.db`) | in the index | PATH | SQLite's |
 | `certd:DIR` | Sequoia's pgp.cert.d ([draft-nwjw-openpgp-cert-d-00]): one binary certificate per file, `<2 hex>/<38 hex>` | `DIR/_foocks.sqlite` (§ 3.6 of the draft leaves `_` names to extensions) | flock(2) on `DIR/writelock` |
 | `keybox:FILE` | GnuPG's keybox (`pubring.kbx`), version 1 blobs as GnuPG 2.4 writes them | `FILE.foocks.sqlite` | GnuPG's `FILE.lock` |
 

@@ -237,6 +237,11 @@ static void op_index(struct fk_server *srv, const struct fk_request *rq, int64_t
         return text(rs, 404, "No certificate found");
     const char *options = arg(rq, "options");
     bool mr = options && strstr(options, "mr");
+    /* op=index: what the holder asserts now, revoked uids left out;
+     * op=vindex: everything, revoked uids flagged, and the certifications
+     * of each uid (in the text answer: the machine-readable one has no
+     * record for them, [draft-ietf-openpgp-hkp-01] § 5.2). */
+    bool verbose = !strcmp(arg(rq, "op"), "vindex");
     struct out o;
     FILE *f = open_out(&o);
     if (mr)
@@ -262,6 +267,8 @@ static void op_index(struct fk_server *srv, const struct fk_request *rq, int64_t
                 fprintf(f, "%lld", (long long)fa->expires);
             fprintf(f, ":%s\n", flags);
             for (size_t u = 0; u < fa->n_uids; u++) {
+                if (fa->uids[u].revoked && !verbose)
+                    continue;
                 fputs("uid:", f);
                 mr_uid(f, fa->uids[u].value, fa->uids[u].len);
                 fprintf(f, ":::%s\n", fa->uids[u].revoked ? "r" : "");
@@ -273,9 +280,22 @@ static void op_index(struct fk_server *srv, const struct fk_request *rq, int64_t
             fk_hex(f, fa->fpr, fa->fpr_len);
             fprintf(f, "%s%s\n", *flags ? "  " : "", fa->state == FSQ_REVOKED ? "[revoked]"
                                                      : fa->state == FSQ_EXPIRED ? "[expired]" : "");
-            for (size_t u = 0; u < fa->n_uids; u++)
+            for (size_t u = 0; u < fa->n_uids; u++) {
+                if (fa->uids[u].revoked && !verbose)
+                    continue;
                 fprintf(f, "uid  %.*s%s\n", (int)fa->uids[u].len, (const char *)fa->uids[u].value,
                         fa->uids[u].revoked ? "  [revoked]" : "");
+                for (size_t k = 0; verbose && k < fa->n_certifications; k++) {
+                    const struct fsq_certification *c = &fa->certifications[k];
+                    if (c->uid != u)
+                        continue;
+                    char made[32];
+                    fk_iso_time(c->created, made);
+                    fputs("sig  ", f);
+                    fk_hex(f, c->issuer, c->issuer_len);
+                    fprintf(f, "  %.10s%s\n", made, c->type == FSQ_CERTIFICATION_REVOCATION ? "  [revocation]" : "");
+                }
+            }
             fputc('\n', f);
         }
         fsq_cert_free(c);

@@ -19,7 +19,7 @@ Primary key algorithms: EdDSA 86, RSA 43, DSA 1, ECDSA 1.
 | `sq pki identify` | sq 1.3.1 (Debian) | sequoia-wot's authentication from the same root |
 | `gpg --trust-model pgp` | GnuPG (Debian) | GnuPG's validity, the root alone ultimately trusted |
 
-Root: JJB's certificate.
+Root: the certificate of the server's maintainer.
 
 ## Results
 

@@ -536,7 +536,7 @@ same keyring.
 
 From our own code, **pgpid** (C) brings a packet reader (`packets.c`) and
 the eid handling (`eid.c`), with no cryptography in them: it leaves
-verification to `gpg`. JJB and I wrote it, under GPL-3.0-only: we can
+verification to `gpg`. We wrote it, under GPL-3.0-only: we can
 relicense the parts we take into foocks under GPL-2.0-only. And the rules
 learned on foodjis for Android carry over as tests: count only the paths
 whose target is the certificate asked about (pgpainless-wot also answers for a

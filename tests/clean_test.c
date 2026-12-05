@@ -68,23 +68,44 @@ struct count {
     int64_t oldest;
 };
 
-static void counting(void *ctx, int64_t seq, int64_t t, const char *event, const struct fk_fpr *fpr,
-                     const char *detail)
+static void counting(void *ctx, const struct fk_log_entry *e)
 {
     struct count *c = ctx;
-    (void)seq, (void)fpr, (void)detail;
-    if (!c->event || !strcmp(c->event, event))
+    if (!c->event || !strcmp(c->event, e->event))
         c->n++;
-    if (!c->oldest || t < c->oldest)
-        c->oldest = t;
+    if (!c->oldest || e->time < c->oldest)
+        c->oldest = e->time;
 }
 
-static void collision_detail(void *ctx, int64_t seq, int64_t t, const char *event, const struct fk_fpr *fpr,
-                             const char *detail)
+static void collision_detail(void *ctx, const struct fk_log_entry *e)
 {
-    (void)seq, (void)t, (void)fpr;
-    if (!strcmp(event, "collision"))
-        snprintf(ctx, 200, "%s", detail);
+    if (!strcmp(e->event, "collision"))
+        snprintf(ctx, 200, "%s", e->detail);
+}
+
+/* The tree's root counts every certificate, and its children add up to
+ * it (SPEC § 6.2). */
+static void add_child(void *ctx, const char *prefix, long long count, const uint8_t hash[32])
+{
+    (void)prefix, (void)hash;
+    *(long long *)ctx += count;
+}
+
+static void add_entry(void *ctx, const struct fk_fpr *fpr, const uint8_t served[32])
+{
+    (void)fpr, (void)served;
+    ++*(long long *)ctx;
+}
+
+static bool tree_consistent(struct fk_store *s)
+{
+    long long count, children = 0, entries = 0;
+    uint8_t hash[32];
+    struct fk_stats st;
+    fk_store_tree_node(s, "", &count, hash);
+    fk_store_tree_children(s, "", add_child, &children);
+    fk_store_tree_entries(s, "", add_entry, &entries);
+    return fk_store_stats(s, 0, &st) && count == st.certificates && children == count && entries == count;
 }
 
 static long events(struct fk_store *s, const char *event, int64_t now)
@@ -174,6 +195,7 @@ int main(int argc, char **argv)
           "the revoked, the expired and the linked stay");
     CHECK(events(s, "deleted", t0 + 61 * DAY) == (long)N_UNREACHABLE, "journal: one entry per deletion");
     CHECK(events(s, "collision", t0) == 1, "journal: the collision of COLL1 and COLL2, once");
+    CHECK(tree_consistent(s), "the fingerprint tree follows the deletions");
     char detail[200] = "";
     fk_store_log(s, t0, 0, 1000000, collision_detail, detail);
     char want[200];
@@ -210,6 +232,7 @@ int main(int argc, char **argv)
     CHECK(fk_store_clean(s, &rules, policy, expired + 731 * DAY, NULL, NULL) == 1 && !present(s, "EXPC"),
           "the expired past two years");
     CHECK(depth(s, "H8") == 8 && depth(s, "COLL2") == 1, "the linked stay, years later");
+    CHECK(tree_consistent(s), "the fingerprint tree, years later");
     /* Three years of journal: the submission's entries are gone. */
     fk_store_clean(s, &rules, policy, t0 + 3 * 365 * DAY + DAY, NULL, NULL);
     struct count all = { NULL, 0, 0 };

@@ -4,7 +4,7 @@
 of trust. It replaces onak-foopgp, which runs keys.foopgp.org; it is tried on
 keydev.foopgp.org first.
 
-Status: **draft 0.6, 2026-12-04.** Implementation started (docs/IMPLEMENTATION.md). Sections
+Status: **draft 0.7, 2026-12-05.** Implementation started (docs/IMPLEMENTATION.md). Sections
 marked *Open* wait for a decision; the list is gathered in § 15.
 
 Key words MUST, SHOULD and MAY are used as in RFC 2119.
@@ -246,7 +246,22 @@ certificate.
 ## 6. Lookup
 
 HKP as in [draft-ietf-openpgp-hkp-01]: `op=get`, `op=index`, `op=vindex`,
-with `options=mr`; 404 when nothing is found; CORS.
+with `options=mr`; 404 when nothing is found; CORS. `op=index` shows what
+the holder asserts now: revoked user IDs are left out. `op=vindex` shows
+everything, revoked user IDs flagged, and, in its text form, the
+certifications of each user ID (issuer, date, revocation); the
+machine-readable form has no record for them (§ 5.2 of the draft).
+
+Without `options=mr`, `op=index` and `op=vindex` answer a browser with the
+page of `key_index.html` (directive `templates`; empty: plain text, the
+fastest): one card per certificate, its photos framed in the colour of its
+LUERB status (§ 2) -- Linked sky blue (not the blue of links), Unlinked
+yellow, Expired orange, Revoked red, Broken deeper red -- and the name of
+each certifier the store holds. `op=photo&search=0x<fingerprint>&idx=N`
+serves the JPEG of the certificate's user attribute N, as onak-foopgp did.
+The rendering costs about 0.35 ms per certificate
+(docs/IMPLEMENTATION.md). The static pages (search, PGP → vCard, EID) are
+installed for the web server in front of foocksd to serve (§ 14).
 
 Extension: **multi-search**, as deployed on keys.foopgp.org: up to 100
 `search=0x…` (key ID or fingerprint, not text) in one `op=get`, one armoured
@@ -271,9 +286,45 @@ Three paths outside the HKP ones ([draft-ietf-openpgp-hkp-01] § 4.1 leaves
   last exchange). The path is the one [draft-ietf-openpgp-hkp-01] § 6.1.6
   recommends in place of the deprecated `op=stats`, which foocks keeps as an
   alias. `?keys=` filters as above.
-- `GET /pks/log`: the journal (§ 10), newest first. `?from=` (default:
-  now) and `?to=` (default: none), ISO 8601 dates, going back in time;
+- `GET /pks/log`: the journal, in the format of § 10.1. `?after=N`: the
+  entries after sequence number N, oldest first -- what a program that
+  follows the server asks. Otherwise newest first: `?from=` (default: now)
+  and `?to=` (default: none), ISO 8601 dates, going back in time.
   `?limit=` (default 500, also the maximum).
+- `GET /pks/fingerprints`: the fingerprint tree (§ 6.2).
+
+### 6.2 The fingerprint tree
+
+Every certificate the server serves, by fingerprint, in a Merkle tree a
+program can compare with its own copy without downloading everything: it
+goes down only where a hash differs. The journal says what changes; the
+tree says what is, whatever the journal no longer holds (§ 10: kept 3
+years) -- for a follower that starts, or comes back after a long absence
+(§ 9.3).
+
+The tree has three levels of two hex digits, fixed: the root, 256 nodes
+`AB`, 65 536 nodes `ABCD`, 16.7 million leaves `ABCDEF` -- about 60
+certificates a leaf for a billion. v4 and v6 fingerprints share it.
+
+- An **entry** is a certificate: its fingerprint (upper-case hex) and the
+  SHA-256 of the copy served (lower-case hex), that is of the binary
+  certificate `op=get` returns, armor removed.
+- A **leaf** hashes the lines `<fingerprint> <sha256>\n` of its entries, in
+  fingerprint order. A **node** above hashes the lines
+  `<prefix> <count> <sha256>\n` of its children that are not empty, in
+  prefix order; its count is the sum of theirs. An empty node has count 0
+  and the hash of nothing (`e3b0c442…`). All hashes are SHA-256.
+- `GET /pks/fingerprints[/AB[/CD[/EF]]]` answers a node, JSON:
+  `{"format": 1, "journal", "first_seq", "last_seq"` (as `/pks/log`, at the
+  time of the answer), `"prefix", "count", "sha256"`, and either
+  `"children": [{"prefix", "count", "sha256"}…]` or, at a leaf or when the
+  node holds no more than 1 000 certificates, `"entries":
+  [{"fingerprint", "sha256"}…]` -- all those below it, which is how a small
+  server answers in one request. The hash is the same either way: it is
+  that of the fixed tree.
+
+A program that has walked the tree reads the journal from the `last_seq`
+the root gave: what changed while it walked is there.
 
 ## 7. Storage
 
@@ -291,7 +342,7 @@ read and write (`store = BACKEND:LOCATION`, § 11.1):
 
 | Backend | Where | Index | Lock |
 |---|---|---|---|
-| `sqlite:PATH` | in the index | PATH | SQLite's |
+| `sqlite:PATH` (the default: `/var/lib/foocks/foocks.db`) | in the index | PATH | SQLite's |
 | `certd:DIR` | Sequoia's pgp.cert.d ([draft-nwjw-openpgp-cert-d-00]): one binary certificate per file, `<2 hex>/<38 hex>` | `DIR/_foocks.sqlite` (§ 3.6 of the draft leaves `_` names to extensions) | flock(2) on `DIR/writelock` |
 | `keybox:FILE` | GnuPG's keybox (`pubring.kbx`), version 1 blobs as GnuPG 2.4 writes them | `FILE.foocks.sqlite` | GnuPG's `FILE.lock` |
 
@@ -390,13 +441,11 @@ mechanism ignores the parameter and simply applies the submission.
   (the peer refusing under its own rules), means delivered; 429, 5xx or no
   answer means later: 1 minute, doubling, at most 6 hours, as long as the
   next try falls within `peer_retry` (default 7 days) of the submission;
-  then it is dropped. The journal says `passed on` and `dropped`.
-- **Catching up**: at start or reload, the server reads its peers'
-  `/pks/log` (§ 6.1) since the last entry it had from each, and fetches the
-  certificates named there as new or updated, 100 per request
-  (multi-search); a new server reads the whole of their logs. What changes
-  its store is passed on to its other peers, as any submission. The journal
-  says `caught up`. A peer without `/pks/log` (not foocks) is skipped. `prefixlog` ([draft-ietf-openpgp-hkp-01] § 5.1.6) cannot do
+  then it is dropped. The journal says `passed-on` and `dropped`.
+- **Catching up**: at start or reload, the server follows each peer
+  (§ 9.3). What changes its store is passed on to its other peers, as any
+  submission. A peer without a format-1 `/pks/log` (not foocks) is
+  skipped. `prefixlog` ([draft-ietf-openpgp-hkp-01] § 5.1.6) cannot do
   this: it gives fingerprint prefixes, and a certificate cannot be fetched
   by prefix.
 - Rate limits per client address (§ 12.2) apply before anything is passed
@@ -414,6 +463,29 @@ do onak (keys.foopgp.org) and keys.mailvelope.com. keys.mailvelope.com
 sends its verification mail on **every** upload, even of a copy it already
 has: a peer of that kind would mail the holder at each submission passed
 on.
+
+### 9.3 Following a server
+
+How foocksd catches up with a peer, and how foocks-sync keeps a keyring as
+a server serves it; any other program may do the same, from § 6.2 and
+§ 10.1 alone.
+
+1. Read `/pks/log?after=N`, N the last sequence number taken in (0 the
+   first time).
+2. If the journal is not the one followed (another `journal`: first time,
+   or the server's index was made anew) or entries were deleted since N
+   (`first_seq` > N + 1): walk the tree (§ 6.2) against the local one,
+   going down only where a hash differs, and note the fingerprints whose
+   `sha256` is not that of the local copy. Then read the journal from the
+   root's `last_seq`.
+3. Read the journal page after page; note each fingerprint whose entry
+   carries a `sha256` that is not that of the local copy.
+4. Fetch what was noted, 100 per `op=get` (multi-search), and take it in
+   as a submission: judged by the local rules.
+5. Keep the journal's identity and the last sequence number read.
+
+The journal says `caught-up`, with how many certificates were fetched and
+how many changed the store.
 
 ## 10. Journal and reports
 
@@ -440,6 +512,46 @@ up, a new server included (§ 9.2), and a web of trust is audited over years
 it holds fingerprints and events only, nothing else of the person.
 
 A summary to the admins every `report_period` (default 7 days).
+
+### 10.1 Format of /pks/log
+
+Format 1. Meant to be read by other programs, and to grow without
+breaking them: **a program MUST ignore the events and the members it does
+not know**. A change that would break a reader gets another format number.
+
+```json
+{"format": 1, "journal": "5f0c…", "first_seq": 1, "last_seq": 1093, "entries": [
+  {"seq": 1092, "time": "2026-12-05T10:12:03Z", "event": "updated",
+   "fingerprint": "07B9…79F6", "status": "L", "sha256": "3055…aa9806", "detail": "…"},
+  {"seq": 1093, "time": "2026-12-05T10:12:03Z", "event": "collision",
+   "fingerprint": "0BED…88F2", "status": "L", "sha256": "5731…d550",
+   "kind": "email", "with": "0D39…489D", "with_status": "L", "detail": "email: …"}
+]}
+```
+
+- `journal`: 32 hex digits drawn when the index was made. Another value
+  means another journal, whose sequence numbers started again.
+- `first_seq`: the oldest entry still kept (older ones are deleted after
+  `log_retention`); `last_seq`: the newest ever written. 0 and 0: none.
+- An entry: `seq` (increasing, never reused in a journal), `time` (UTC),
+  `event`, `fingerprint` (or `null`: an event about no one certificate),
+  `status` (LUERB, § 2, after the event; `null` when the certificate is
+  not stored), `sha256` (of the copy served after the event, as in § 6.2;
+  `null` when it is not served), `detail` (for people: never to be parsed).
+- Events: `new`, `updated`, `unchanged`, `refused`, `failed` (a
+  submission); `deleted` (by the rules), `removed` (from the backend, by
+  another program); `linked`, `unlinked`; `broken`, `mended`; `collision`;
+  `passed-on`, `dropped` (§ 9.2); `caught-up` (§ 9.3).
+- Members of some events, as data: `reason`, a code -- `blocked`,
+  `version`, `invalid`, `format` (`broken`); `revoked-retention`,
+  `broken-retention`, `expired-retention`, `unlinked-retention`
+  (`deleted`); `rejudged` (`updated` or `failed` with nothing submitted:
+  an issuer arrived, or the rules changed). `kind` (`email` or `eid`),
+  `with` and `with_status` (`collision`).
+- Every change of the copy served has its entry: the journal's last entry
+  on a certificate carries its copy now. Entries written before foocks
+  0.0.2 have no `status` nor `sha256`; a follower walks the tree first
+  (§ 9.3) and does not need them.
 
 ## 11. Interfaces
 

@@ -319,26 +319,25 @@ static int act_clean(int argc, char **argv)
 
 /* ----- log ----- */
 
-static void print_entry(void *ctx, int64_t seq, int64_t t, const char *event, const struct fk_fpr *fpr,
-                        const char *detail)
+static void print_entry(void *ctx, const struct fk_log_entry *e)
 {
     (void)ctx;
-    (void)seq;
     char when[32];
-    fk_iso_time(t, when);
-    printf("%s\t%s\t", when, event);
-    if (fpr)
-        print_fpr(stdout, fpr);
+    fk_iso_time(e->time, when);
+    printf("%s\t%s\t", when, e->event);
+    if (e->fpr)
+        print_fpr(stdout, e->fpr);
     else
         printf("-");
-    printf("%s%s\n", *detail ? "\t" : "", detail);
+    printf("\t%c%s%s\n", e->status ? e->status : '-', *e->detail ? "\t" : "", e->detail);
 }
 
 static void log_help(void)
 {
     printf("Usage: foocks log [OPTIONS]\n"
            "Print the journal (SPEC § 10), newest first: time (UTC), event,\n"
-           "fingerprint, detail. Certificates are named by fingerprint only.\n"
+           "fingerprint, status after the event (LUERB, - when not stored), detail.\n"
+           "Certificates are named by fingerprint only.\n"
            "\n"
            "OPTIONS:\n"
            "  -f, --from DATE   Newest entry: now, YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ - Default: now\n"

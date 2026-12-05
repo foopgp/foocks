@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: GPL-2.0-only
  */
 #include "hkp.h"
+#include "template.h"
 #include "util.h"
 
 #include <ctype.h>
@@ -225,6 +226,258 @@ static void mr_uid(FILE *f, const uint8_t *v, size_t len)
             fputc(v[i], f);
 }
 
+/* ----- the HTML answer (directive templates) ----- */
+
+static char *hex_dup(const uint8_t *b, size_t n)
+{
+    char *s = malloc(2 * n + 1);
+    if (!s)
+        abort();
+    for (size_t i = 0; i < n; i++)
+        sprintf(s + 2 * i, "%02X", b[i]);
+    return s;
+}
+
+/* A key ID, 16 hex digits: the end of a v4 fingerprint, the start of a v6
+ * one, or itself. */
+static char *keyid_dup(const uint8_t *b, size_t n)
+{
+    return hex_dup(n == 20 ? b + 12 : b, 8);
+}
+
+static struct tmpl_value *date_value(int64_t t)
+{
+    char when[32];
+    fk_iso_time(t, when);
+    return tmpl_string_n(when, 10);
+}
+
+/* The algorithm as people name it now: ed25519, rsa4096, nistp256... */
+static struct tmpl_value *algo_value(int algo, int bits)
+{
+    char a[32];
+    switch (algo) {
+    case 1: case 2: case 3: snprintf(a, sizeof a, "rsa%d", bits); break;
+    case 17: snprintf(a, sizeof a, "dsa%d", bits); break;
+    case 18: case 19: snprintf(a, sizeof a, "%s%d", algo == 18 ? "ecdh" : "nistp", bits); break;
+    case 22: case 27: snprintf(a, sizeof a, "ed25519"); break;
+    case 28: snprintf(a, sizeof a, "ed448"); break;
+    default: snprintf(a, sizeof a, "algo%d", algo); break;
+    }
+    return tmpl_string(a);
+}
+
+/* Groups of four hex digits; a v4 fingerprint split in two halves, as gpg
+ * shows it. */
+static struct tmpl_value *fpr_grouped(const uint8_t *b, size_t n)
+{
+    char out[64 * 2], *p = out;
+    for (size_t i = 0; i < n; i += 2) {
+        if (i)
+            *p++ = ' ';
+        if (n == 20 && i == 10)
+            *p++ = ' ';
+        p += sprintf(p, "%02X%02X", b[i], b[i + 1]);
+    }
+    return tmpl_string_n(out, (size_t)(p - out));
+}
+
+static void put_sig(struct fk_server *srv, struct tmpl_value *list, const struct fsq_certification *c)
+{
+    struct tmpl_value *sig = tmpl_map();
+    bool rev = c->type == FSQ_CERTIFICATION_REVOCATION;
+    tmpl_map_set(sig, "kind", tmpl_string(rev ? "rev" : "sig"));
+    tmpl_map_set(sig, "kind_is_rev", tmpl_bool(rev));
+    tmpl_map_set(sig, "keyid_hex16", tmpl_string_take(keyid_dup(c->issuer, c->issuer_len)));
+    tmpl_map_set(sig, "search_hex", tmpl_string_take(hex_dup(c->issuer, c->issuer_len)));
+    tmpl_map_set(sig, "has_date", tmpl_bool(c->created > 0));
+    tmpl_map_set(sig, "date_str_iso", date_value(c->created));
+    char name[1024];
+    bool known = fk_store_signer(srv->store, c->issuer, c->issuer_len, name, sizeof name);
+    tmpl_map_set(sig, "signer_uid_known", tmpl_bool(known));
+    tmpl_map_set(sig, "signer_uid", tmpl_string(known ? name : ""));
+    tmpl_list_append(list, sig);
+}
+
+struct uats {
+    struct tmpl_value *list; /* other_uids */
+    bool verbose;
+    long shown;
+};
+
+static void put_uat(void *ctx, size_t index, int revoked, const uint8_t *jpeg, size_t len)
+{
+    struct uats *u = ctx;
+    (void)len;
+    if (!jpeg || (revoked && !u->verbose))
+        return;
+    struct tmpl_value *e = tmpl_map();
+    tmpl_map_set(e, "is_uat", tmpl_bool(true));
+    tmpl_map_set(e, "revoked", tmpl_bool(revoked));
+    tmpl_map_set(e, "uat_index", tmpl_int((long long)index));
+    tmpl_list_append(u->list, e);
+    u->shown++;
+}
+
+/* What key_index.html is given for one certificate. */
+static struct tmpl_value *key_value(struct fk_server *srv, fsq_cert *c, const struct fsq_facts *fa, bool verbose,
+                                    int64_t now)
+{
+    struct tmpl_value *k = tmpl_map();
+    tmpl_map_set(k, "fingerprint_hex_full", tmpl_string_take(hex_dup(fa->fpr, fa->fpr_len)));
+    tmpl_map_set(k, "keyid_hex16", tmpl_string_take(keyid_dup(fa->fpr, fa->fpr_len)));
+    tmpl_map_set(k, "fingerprint_formatted_trimmed", fpr_grouped(fa->fpr, fa->fpr_len));
+    tmpl_map_set(k, "algo_modern", algo_value(fa->pk_algo, fa->bits));
+    tmpl_map_set(k, "date_str_iso", date_value(fa->created));
+    tmpl_map_set(k, "has_expiry", tmpl_bool(fa->expires > 0));
+    tmpl_map_set(k, "is_expired", tmpl_bool(fa->expires > 0 && fa->expires <= now));
+    tmpl_map_set(k, "expires_str_iso", date_value(fa->expires));
+    tmpl_map_set(k, "revoked", tmpl_bool(fa->state == FSQ_REVOKED));
+    tmpl_map_set(k, "has_revoked_date", tmpl_bool(fa->revoked_at > 0));
+    tmpl_map_set(k, "revoked_str_iso", date_value(fa->revoked_at));
+    /* LUERB (SPEC § 2), as the store judges it. */
+    struct fk_fpr f = { (uint8_t)fa->fpr_len, { 0 } };
+    memcpy(f.b, fa->fpr, fa->fpr_len);
+    struct fk_status st;
+    char letter[2] = { fk_store_status(srv->store, &f, &st) && st.found ? st.status : 'U', 0 };
+    tmpl_map_set(k, "status", tmpl_string(letter));
+    tmpl_map_set(k, "status_word", tmpl_string(letter[0] == 'L'   ? "linked"
+                                               : letter[0] == 'U' ? "unlinked"
+                                               : letter[0] == 'E' ? "expired"
+                                               : letter[0] == 'R' ? "revoked"
+                                                                  : "broken"));
+    tmpl_map_set(k, "has_depth", tmpl_bool(letter[0] == 'L'));
+    tmpl_map_set(k, "depth", tmpl_int(st.depth));
+
+    /* The first user ID shown takes the head of the card; the others, and
+     * the photos, follow. */
+    struct tmpl_value *others = tmpl_list();
+    bool have_primary = false;
+    for (size_t u = 0; u < fa->n_uids; u++) {
+        if (fa->uids[u].revoked && !verbose)
+            continue;
+        struct tmpl_value *sigs = tmpl_list();
+        long n = 0;
+        for (size_t x = 0; x < fa->n_certifications; x++)
+            if (fa->certifications[x].uid == u) {
+                put_sig(srv, sigs, &fa->certifications[x]);
+                n++;
+            }
+        struct tmpl_value *text = tmpl_string_n((const char *)fa->uids[u].value, fa->uids[u].len);
+        if (!have_primary && !fa->uids[u].revoked) {
+            have_primary = true;
+            tmpl_map_set(k, "primary_uid", text);
+            tmpl_map_set(k, "primary_sigs", sigs);
+            tmpl_map_set(k, "primary_sig_count", tmpl_int(n));
+            continue;
+        }
+        struct tmpl_value *e = tmpl_map();
+        tmpl_map_set(e, "is_uat", tmpl_bool(false));
+        tmpl_map_set(e, "revoked", tmpl_bool(fa->uids[u].revoked));
+        tmpl_map_set(e, "text", text);
+        tmpl_map_set(e, "sigs", sigs);
+        tmpl_map_set(e, "sig_count", tmpl_int(n));
+        tmpl_list_append(others, e);
+    }
+    struct uats ua = { others, verbose, 0 };
+    fsq_cert_attributes(c, srv->policy, now, put_uat, &ua);
+    tmpl_map_set(k, "has_photo", tmpl_bool(ua.shown > 0));
+    tmpl_map_set(k, "has_primary_uid", tmpl_bool(have_primary));
+    tmpl_map_set(k, "other_uids", others);
+    return k;
+}
+
+static int put_out(int ch, void *ctx)
+{
+    return fputc(ch, ctx) == EOF;
+}
+
+/* op=index and op=vindex for a browser: key_index.html, whole page. */
+static void html_index(struct fk_server *srv, const struct fk_fpr *all, size_t n, bool verbose, int64_t now,
+                       struct fk_response *rs)
+{
+    struct tmpl_value *root = tmpl_map(), *keys = tmpl_list(), *opts = tmpl_map();
+    for (size_t i = 0; i < n; i++) {
+        uint8_t *data = NULL;
+        size_t len = 0;
+        fsq_cert *c = NULL;
+        if (fk_store_get(srv->store, all[i].b, all[i].len, &data, &len))
+            fsq_parse(data, len, first_cert, &c);
+        free(data);
+        const struct fsq_facts *fa = c ? fsq_cert_facts(c, srv->policy, now) : NULL;
+        if (fa)
+            tmpl_list_append(keys, key_value(srv, c, fa, verbose, now));
+        fsq_cert_free(c);
+    }
+    tmpl_map_set(opts, "verbose", tmpl_bool(verbose));
+    tmpl_map_set(root, "opts", opts);
+    tmpl_map_set(root, "keys", keys);
+    tmpl_map_set(root, "software", tmpl_string("foocks " FOOCKS_VERSION));
+    struct out o;
+    FILE *f = open_out(&o);
+    int rc = tmpl_render(srv->index_template, root, put_out, f);
+    tmpl_free(root);
+    if (rc < 0) {
+        fclose(o.f);
+        free(o.buf);
+        return text(rs, 500, "the template cannot be rendered");
+    }
+    finish(rs, &o, 200, "text/html; charset=utf-8");
+}
+
+/* op=photo&search=0xFPR&idx=N: the JPEG of the certificate's attribute N
+ * (onak-foopgp's form, which its pages and template use). */
+struct photo {
+    size_t want;
+    uint8_t *jpeg;
+    size_t len;
+};
+
+static void take_photo(void *ctx, size_t index, int revoked, const uint8_t *jpeg, size_t len)
+{
+    struct photo *p = ctx;
+    (void)revoked;
+    if (index != p->want || !jpeg || p->jpeg)
+        return;
+    if (!(p->jpeg = malloc(len ? len : 1)))
+        abort();
+    memcpy(p->jpeg, jpeg, len);
+    p->len = len;
+}
+
+static void op_photo(struct fk_server *srv, const struct fk_request *rq, int64_t now, struct fk_response *rs)
+{
+    struct fk_fpr all[4];
+    size_t n;
+    const char *why = NULL;
+    int bad = searches(srv, rq, all, &n, 4, &why);
+    if (bad)
+        return text(rs, bad, why);
+    const char *idx = arg(rq, "idx");
+    char *end = NULL;
+    long want = idx ? strtol(idx, &end, 10) : 0;
+    if (idx && (*end || want < 0))
+        return text(rs, 400, "idx: not a number");
+    if (n != 1)
+        return text(rs, n ? 400 : 404, n ? "one certificate, by fingerprint" : "No certificate found");
+    uint8_t *data = NULL;
+    size_t len = 0;
+    fsq_cert *c = NULL;
+    if (fk_store_get(srv->store, all[0].b, all[0].len, &data, &len))
+        fsq_parse(data, len, first_cert, &c);
+    free(data);
+    struct photo p = { (size_t)want, NULL, 0 };
+    if (c)
+        fsq_cert_attributes(c, srv->policy, now, take_photo, &p);
+    fsq_cert_free(c);
+    if (!p.jpeg)
+        return text(rs, 404, "No such photo");
+    rs->status = 200;
+    rs->content_type = "image/jpeg";
+    rs->body = (char *)p.jpeg;
+    rs->len = p.len;
+}
+
 static void op_index(struct fk_server *srv, const struct fk_request *rq, int64_t now, struct fk_response *rs)
 {
     struct fk_fpr all[FK_MULTI_SEARCH * 4];
@@ -237,6 +490,13 @@ static void op_index(struct fk_server *srv, const struct fk_request *rq, int64_t
         return text(rs, 404, "No certificate found");
     const char *options = arg(rq, "options");
     bool mr = options && strstr(options, "mr");
+    /* op=index: what the holder asserts now, revoked uids left out;
+     * op=vindex: everything, revoked uids flagged, and the certifications
+     * of each uid (in the text answer: the machine-readable one has no
+     * record for them, [draft-ietf-openpgp-hkp-01] § 5.2). */
+    bool verbose = !strcmp(arg(rq, "op"), "vindex");
+    if (!mr && srv->index_template)
+        return html_index(srv, all, n, verbose, now, rs);
     struct out o;
     FILE *f = open_out(&o);
     if (mr)
@@ -262,6 +522,8 @@ static void op_index(struct fk_server *srv, const struct fk_request *rq, int64_t
                 fprintf(f, "%lld", (long long)fa->expires);
             fprintf(f, ":%s\n", flags);
             for (size_t u = 0; u < fa->n_uids; u++) {
+                if (fa->uids[u].revoked && !verbose)
+                    continue;
                 fputs("uid:", f);
                 mr_uid(f, fa->uids[u].value, fa->uids[u].len);
                 fprintf(f, ":::%s\n", fa->uids[u].revoked ? "r" : "");
@@ -273,9 +535,22 @@ static void op_index(struct fk_server *srv, const struct fk_request *rq, int64_t
             fk_hex(f, fa->fpr, fa->fpr_len);
             fprintf(f, "%s%s\n", *flags ? "  " : "", fa->state == FSQ_REVOKED ? "[revoked]"
                                                      : fa->state == FSQ_EXPIRED ? "[expired]" : "");
-            for (size_t u = 0; u < fa->n_uids; u++)
+            for (size_t u = 0; u < fa->n_uids; u++) {
+                if (fa->uids[u].revoked && !verbose)
+                    continue;
                 fprintf(f, "uid  %.*s%s\n", (int)fa->uids[u].len, (const char *)fa->uids[u].value,
                         fa->uids[u].revoked ? "  [revoked]" : "");
+                for (size_t k = 0; verbose && k < fa->n_certifications; k++) {
+                    const struct fsq_certification *c = &fa->certifications[k];
+                    if (c->uid != u)
+                        continue;
+                    char made[32];
+                    fk_iso_time(c->created, made);
+                    fputs("sig  ", f);
+                    fk_hex(f, c->issuer, c->issuer_len);
+                    fprintf(f, "  %.10s%s\n", made, c->type == FSQ_CERTIFICATION_REVOCATION ? "  [revocation]" : "");
+                }
+            }
             fputc('\n', f);
         }
         fsq_cert_free(c);
@@ -361,33 +636,73 @@ struct log_out {
     bool first;
 };
 
-static void log_entry(void *ctx, int64_t seq, int64_t t, const char *event, const struct fk_fpr *fpr,
-                      const char *detail)
+static void hex_lower(FILE *f, const uint8_t *b, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        fprintf(f, "%02x", b[i]);
+}
+
+/* An entry of /pks/log, format 1 (SPEC § 10). */
+static void log_entry(void *ctx, const struct fk_log_entry *e)
 {
     struct log_out *lo = ctx;
+    FILE *f = lo->f;
     char when[32];
-    fk_iso_time(t, when);
-    fprintf(lo->f, "%s\n  {\"seq\": %lld, \"time\": \"%s\", \"event\": ", lo->first ? "" : ",", (long long)seq, when);
-    fk_json_string(lo->f, event);
-    fputs(", \"fingerprint\": ", lo->f);
-    if (fpr) {
-        fputc('"', lo->f);
-        fk_hex(lo->f, fpr->b, fpr->len);
-        fputc('"', lo->f);
+    fk_iso_time(e->time, when);
+    fprintf(f, "%s\n  {\"seq\": %lld, \"time\": \"%s\", \"event\": ", lo->first ? "" : ",", (long long)e->seq, when);
+    fk_json_string(f, e->event);
+    fputs(", \"fingerprint\": ", f);
+    if (e->fpr) {
+        fputc('"', f);
+        fk_hex(f, e->fpr->b, e->fpr->len);
+        fputc('"', f);
     } else {
-        fputs("null", lo->f);
+        fputs("null", f);
     }
-    fputs(", \"detail\": ", lo->f);
-    fk_json_string(lo->f, detail);
-    fputc('}', lo->f);
+    if (e->status)
+        fprintf(f, ", \"status\": \"%c\"", e->status);
+    else
+        fputs(", \"status\": null", f);
+    fputs(", \"sha256\": ", f);
+    if (e->served) {
+        fputc('"', f);
+        hex_lower(f, e->served, 32);
+        fputc('"', f);
+    } else {
+        fputs("null", f);
+    }
+    if (e->extra && *e->extra)
+        fprintf(f, ", %s", e->extra);
+    fputs(", \"detail\": ", f);
+    fk_json_string(f, e->detail);
+    fputc('}', f);
     lo->first = false;
+}
+
+/* The identity and extent of the journal: the members every format-1
+ * answer about it begins with. */
+static void journal_head(struct fk_server *srv, FILE *f)
+{
+    char id[33] = "";
+    int64_t first = 0, last = 0;
+    fk_store_journal_id(srv->store, id, &first, &last);
+    fprintf(f, "{\"format\": 1, \"journal\": \"%s\", \"first_seq\": %lld, \"last_seq\": %lld", id,
+            (long long)first, (long long)last);
 }
 
 static void log_(struct fk_server *srv, const struct fk_request *rq, int64_t now, struct fk_response *rs)
 {
-    int64_t from = now, to = 0;
+    int64_t from = now, to = 0, after = -1;
     long limit = FK_LOG_LIMIT;
     const char *v;
+    if ((v = arg(rq, "after"))) {
+        char *end;
+        after = strtoll(v, &end, 10);
+        if (*end || after < 0 || !*v)
+            return text(rs, 400, "after: not a sequence number");
+        if (arg(rq, "from") || arg(rq, "to"))
+            return text(rs, 400, "after: not with from or to");
+    }
     if ((v = arg(rq, "from")) && !fk_parse_date(v, true, &from))
         return text(rs, 400, "from: not a date (now, YYYY-MM-DD, YYYY-MM-DDTHH:MM:SSZ)");
     if ((v = arg(rq, "to")) && !fk_parse_date(v, false, &to))
@@ -402,9 +717,81 @@ static void log_(struct fk_server *srv, const struct fk_request *rq, int64_t now
     }
     struct out o;
     struct log_out lo = { open_out(&o), true };
-    fputc('[', lo.f);
-    fk_store_log(srv->store, from, to, limit, log_entry, &lo);
-    fputs(lo.first ? "]\n" : "\n]\n", lo.f);
+    journal_head(srv, lo.f);
+    fputs(", \"entries\": [", lo.f);
+    if (after >= 0)
+        fk_store_log_after(srv->store, after, limit, log_entry, &lo);
+    else
+        fk_store_log(srv->store, from, to, limit, log_entry, &lo);
+    fputs(lo.first ? "]}\n" : "\n]}\n", lo.f);
+    finish(rs, &o, 200, "application/json");
+}
+
+/* ----- the fingerprint tree ----- */
+
+struct tree_out {
+    FILE *f;
+    bool first;
+};
+
+static void tree_child(void *ctx, const char *prefix, long long count, const uint8_t hash[32])
+{
+    struct tree_out *to = ctx;
+    fprintf(to->f, "%s\n  {\"prefix\": \"%s\", \"count\": %lld, \"sha256\": \"", to->first ? "" : ",", prefix, count);
+    hex_lower(to->f, hash, 32);
+    fputs("\"}", to->f);
+    to->first = false;
+}
+
+static void tree_entry(void *ctx, const struct fk_fpr *fpr, const uint8_t served[32])
+{
+    struct tree_out *to = ctx;
+    fprintf(to->f, "%s\n  {\"fingerprint\": \"", to->first ? "" : ",");
+    fk_hex(to->f, fpr->b, fpr->len);
+    fputs("\", \"sha256\": \"", to->f);
+    hex_lower(to->f, served, 32);
+    fputs("\"}", to->f);
+    to->first = false;
+}
+
+/* /pks/fingerprints[/AB[/CD[/EF]]] (SPEC § 6.2): a node of the tree, with
+ * its children -- or, at a leaf or when it holds no more than
+ * FK_TREE_PAGE certificates, every certificate below it. */
+static void fingerprints(struct fk_server *srv, const struct fk_request *rq, struct fk_response *rs)
+{
+    const char *p = rq->path + strlen("/pks/fingerprints");
+    char prefix[7] = "";
+    size_t n = 0;
+    while (*p) {
+        if (*p == '/') {
+            p++;
+            continue;
+        }
+        if (n == 6 || !isxdigit((unsigned char)p[0]) || !isxdigit((unsigned char)p[1])
+            || (p[2] && p[2] != '/'))
+            return text(rs, 404, "Not found: /pks/fingerprints/XX/XX/XX, two hex digits a level");
+        prefix[n++] = (char)toupper((unsigned char)p[0]);
+        prefix[n++] = (char)toupper((unsigned char)p[1]);
+        prefix[n] = 0;
+        p += 2;
+    }
+    long long count;
+    uint8_t hash[32];
+    if (!fk_store_tree_node(srv->store, prefix, &count, hash))
+        return text(rs, 500, "the tree cannot be read");
+    struct out o;
+    struct tree_out to = { open_out(&o), true };
+    journal_head(srv, to.f);
+    fprintf(to.f, ", \"prefix\": \"%s\", \"count\": %lld, \"sha256\": \"", prefix, count);
+    hex_lower(to.f, hash, 32);
+    if (n == 6 || count <= FK_TREE_PAGE) {
+        fputs("\", \"entries\": [", to.f);
+        fk_store_tree_entries(srv->store, prefix, tree_entry, &to);
+    } else {
+        fputs("\", \"children\": [", to.f);
+        fk_store_tree_children(srv->store, prefix, tree_child, &to);
+    }
+    fputs(to.first ? "]}\n" : "\n]}\n", to.f);
     finish(rs, &o, 200, "application/json");
 }
 
@@ -542,6 +929,8 @@ void fk_hkp_handle(struct fk_server *srv, const struct fk_request *rq, int64_t n
             return op_get(srv, rq, rs);
         if (!strcmp(op, "index") || !strcmp(op, "vindex"))
             return op_index(srv, rq, now, rs);
+        if (!strcmp(op, "photo"))
+            return op_photo(srv, rq, now, rs);
         if (!strcmp(op, "stats"))
             return stats(srv, rq, now, rs);
         return text(rs, 501, "op not implemented");
@@ -552,5 +941,7 @@ void fk_hkp_handle(struct fk_server *srv, const struct fk_request *rq, int64_t n
         return conf(srv, rq, rs);
     if (!strcmp(rq->path, "/pks/log"))
         return log_(srv, rq, now, rs);
+    if (!strcmp(rq->path, "/pks/fingerprints") || !strncmp(rq->path, "/pks/fingerprints/", 18))
+        return fingerprints(srv, rq, rs);
     text(rs, 404, "Not found");
 }

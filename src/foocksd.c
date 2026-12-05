@@ -14,6 +14,7 @@
 #include "conf.h"
 #include "hkp.h"
 #include "peers.h"
+#include "template.h"
 #include "util.h"
 
 #include <curl/curl.h>
@@ -319,6 +320,8 @@ static void done(void *cls, struct MHD_Connection *c, void **state, enum MHD_Req
 
 /* ----- configuration ----- */
 
+static char *index_template;
+
 static bool load(void)
 {
     char err[1024];
@@ -341,6 +344,16 @@ static bool load(void)
     rules.n_blocked = blocked.n;
     fsq_policy_free(policy);
     policy = fsq_policy_new(conf.accept_sha1);
+    /* The template, read once here rather than at each request. */
+    free(index_template);
+    index_template = NULL;
+    if (*conf.templates) {
+        char path[4200];
+        snprintf(path, sizeof path, "%s/key_index.html", conf.templates);
+        if (!(index_template = tmpl_load_file(path)))
+            fprintf(stderr, "foocksd: Warning: %s unreadable: op=index answers plain text\n", path);
+    }
+    server.index_template = index_template;
     server.conf = &conf;
     server.rules = &rules;
     server.policy = policy;
@@ -354,33 +367,6 @@ static void on_signal(int sig)
         reload = 1;
     else
         stop = 1;
-}
-
-/* LISTEN, ADDRESS:PORT or [ADDRESS]:PORT, into SS. */
-static bool listen_addr(const char *listen, struct sockaddr_storage *ss, socklen_t *len)
-{
-    char host[128];
-    const char *port;
-    if (*listen == '[') {
-        const char *close = strchr(listen, ']');
-        if (!close || close[1] != ':')
-            return false;
-        snprintf(host, sizeof host, "%.*s", (int)(close - listen - 1), listen + 1);
-        port = close + 2;
-    } else {
-        const char *colon = strrchr(listen, ':');
-        if (!colon)
-            return false;
-        snprintf(host, sizeof host, "%.*s", (int)(colon - listen), listen);
-        port = colon + 1;
-    }
-    struct addrinfo *res = NULL, hints = { .ai_socktype = SOCK_STREAM, .ai_flags = AI_NUMERICHOST };
-    if (getaddrinfo(host, port, &hints, &res))
-        return false;
-    memcpy(ss, res->ai_addr, res->ai_addrlen);
-    *len = res->ai_addrlen;
-    freeaddrinfo(res);
-    return true;
 }
 
 static void cleaning_run(void)
@@ -451,10 +437,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "foocksd: Error: %s\n", err);
         return 1;
     }
-    struct sockaddr_storage ss;
-    socklen_t sslen;
-    if (!listen_addr(conf.listen, &ss, &sslen)) {
-        fprintf(stderr, "foocksd: Error: listen '%s': expected ADDRESS:PORT\n", conf.listen);
+    if (!conf.listen.n) {
+        fprintf(stderr, "foocksd: Error: listen: no address\n");
         return 1;
     }
     cleaning_run(); /* sync with the backend, and clean, before serving */
@@ -465,16 +449,29 @@ int main(int argc, char **argv)
     sigaction(SIGHUP, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
-    unsigned flags = MHD_USE_INTERNAL_POLLING_THREAD | MHD_USE_ERROR_LOG
-                     | (ss.ss_family == AF_INET6 ? MHD_USE_IPv6 : 0);
-    struct MHD_Daemon *d = MHD_start_daemon(flags, 0, NULL, NULL, handle, NULL, MHD_OPTION_SOCK_ADDR,
-                                            (struct sockaddr *)&ss, MHD_OPTION_NOTIFY_COMPLETED, done, NULL,
-                                            MHD_OPTION_CONNECTION_TIMEOUT, 30u, MHD_OPTION_END);
-    if (!d) {
-        fprintf(stderr, "foocksd: Error: cannot listen on %s\n", conf.listen);
-        return 1;
+    /* One daemon per listen address, each its own thread; the requests
+     * still go one at a time, through the lock. The addresses are those
+     * of the start: a reload does not change them. */
+    size_t nd = conf.listen.n;
+    struct MHD_Daemon **d = calloc(nd, sizeof *d);
+    if (!d)
+        abort();
+    for (size_t i = 0; i < nd; i++) {
+        struct sockaddr_storage ss;
+        socklen_t sslen;
+        fk_listen_parse(conf.listen.v[i], &ss, &sslen); /* checked when read */
+        bool any = !strncmp(conf.listen.v[i], "*:", 2);
+        unsigned flags = MHD_USE_INTERNAL_POLLING_THREAD | MHD_USE_ERROR_LOG
+                         | (any ? MHD_USE_DUAL_STACK : ss.ss_family == AF_INET6 ? MHD_USE_IPv6 : 0);
+        d[i] = MHD_start_daemon(flags, 0, NULL, NULL, handle, NULL, MHD_OPTION_SOCK_ADDR, (struct sockaddr *)&ss,
+                                MHD_OPTION_NOTIFY_COMPLETED, done, NULL, MHD_OPTION_CONNECTION_TIMEOUT, 30u,
+                                MHD_OPTION_END);
+        if (!d[i]) {
+            fprintf(stderr, "foocksd: Error: cannot listen on %s\n", conf.listen.v[i]);
+            return 1;
+        }
+        fprintf(stderr, "foocksd: listening on %s\n", conf.listen.v[i]);
     }
-    fprintf(stderr, "foocksd: listening on %s\n", conf.listen);
     curl_global_init(CURL_GLOBAL_DEFAULT);
     pthread_t prop;
     pthread_create(&prop, NULL, propagation, NULL);
@@ -496,7 +493,9 @@ int main(int argc, char **argv)
             next = time(NULL) + conf.clean_period;
         }
     }
-    MHD_stop_daemon(d);
+    for (size_t i = 0; i < nd; i++)
+        MHD_stop_daemon(d[i]);
+    free(d);
     pthread_join(prop, NULL);
     curl_global_cleanup();
     fk_store_close(server.store);
@@ -504,6 +503,7 @@ int main(int argc, char **argv)
     free(blocked.v);
     free(peers);
     fk_conf_free(&conf);
+    free(index_template);
     fprintf(stderr, "foocksd: stopped\n");
     return 0;
 }

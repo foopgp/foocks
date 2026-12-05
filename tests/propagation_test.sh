@@ -97,9 +97,9 @@ check "A has them all" "$(certificates A)" "$accepted"
 check "B got them from A" "$(certificates B)" "$accepted"
 check "C got them from A" "$(certificates C)" "$accepted"
 sleep 1
-check "A passed it on twice" "$(events A 'passed on')" 2
-check "B passed nothing on (C was in the list)" "$(events B 'passed on')" 0
-check "C passed nothing on (B was in the list)" "$(events C 'passed on')" 0
+check "A passed it on twice" "$(events A 'passed-on')" 2
+check "B passed nothing on (C was in the list)" "$(events B 'passed-on')" 0
+check "C passed nothing on (B was in the list)" "$(events C 'passed-on')" 0
 
 curl --silent --output /dev/null --data-urlencode "keytext@$keyring/late.pgp" "$(url B)/pks/add"
 wait_for A "$all"
@@ -107,16 +107,16 @@ wait_for C "$all"
 check "GHOST, sent to B, reaches A" "$(certificates A)" "$all"
 check "GHOST, sent to B, reaches C" "$(certificates C)" "$all"
 sleep 1
-check "B passed it on twice" "$(events B 'passed on')" 2
-check "A passed nothing more on" "$(events A 'passed on')" 2
+check "B passed it on twice" "$(events B 'passed-on')" 2
+check "A passed nothing more on" "$(events A 'passed-on')" 2
 check "C linked UNK once GHOST came" \
     "$(curl --silent "$(url C)/pks/lookup?op=index&options=mr&search=0x$(fpr_of UNK)" | head --lines=1)" "info:1:1"
 
 start D A
 wait_for D "$all"
 check "D, started later, caught up through A's journal" "$(certificates D)" "$all"
-check "D's journal says so" "$(events D 'caught up')" 1
-check "D passed nothing on (A has them)" "$(events D 'passed on')" 0
+check "D's journal says so" "$(events D 'caught-up')" 1
+check "D passed nothing on (A has them)" "$(events D 'passed-on')" 0
 
 # A client (foodjis with several key servers) sends the same certificates
 # to two peers at once: they converge, nothing loops, and the extra work
@@ -133,10 +133,10 @@ wait_for H "$accepted"
 sleep 2
 check "the same submission to F and G at once: H has them all" "$(certificates H)" "$accepted"
 check "F and G have them all" "$(certificates F) $(certificates G)" "$accepted $accepted"
-passed=$(( $(events F 'passed on') + $(events G 'passed on') ))
+passed=$(( $(events F 'passed-on') + $(events G 'passed-on') ))
 printf "info F and G passed on %s times\n" "$passed"
 check "F and G passed on at most twice each" "$(( passed >= 2 && passed <= 4 ))" 1
-check "H passed nothing on" "$(events H 'passed on')" 0
+check "H passed nothing on" "$(events H 'passed-on')" 0
 
 # A peer nobody answers for: retried, then dropped after peer_retry.
 extra="peer_retry = 1 second\n" start E Z

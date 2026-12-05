@@ -76,6 +76,12 @@ fi
 
 check "/pks/stats" "$(curl --silent "$url/pks/stats?keys=certificates" | tr -d ' \n')" "{\"certificates\":$accepted}"
 
+# /pks/log and /pks/fingerprints as another program reads them (SPEC § 6.2, § 10).
+if command -v python3 >/dev/null ; then
+    if python3 "$(dirname "$0")/tree_check.py" "$url" ; then got=0 ; else got=$? ; fi
+    check "tree_check.py" "$got" 0
+fi
+
 # rate_post = 3: the submission above, two more, then 429.
 codes=
 for _ in 1 2 3 ; do

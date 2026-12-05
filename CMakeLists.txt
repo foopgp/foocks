@@ -2,8 +2,10 @@
 #
 # SPDX-License-Identifier: GPL-2.0-only
 cmake_minimum_required(VERSION 3.25)
-project(foocks VERSION 0.0.1 LANGUAGES C)
+project(foocks VERSION 0.0.2 LANGUAGES C)
 include(GNUInstallDirs)
+# Where the HTML template is read from by default (directive templates).
+add_compile_definitions(FOOCKS_TEMPLATES="${CMAKE_INSTALL_FULL_DATADIR}/foocks/templates")
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -46,7 +48,8 @@ set_target_properties(foocks_sq PROPERTIES
 add_dependencies(foocks_sq sq_build)
 
 # The rules of SPEC.md, in C.
-add_library(foocks_core STATIC src/rules.c src/reach.c src/conf.c src/store.c src/backend.c src/util.c src/hkp.c)
+add_library(foocks_core STATIC src/rules.c src/reach.c src/conf.c src/store.c src/backend.c src/util.c src/hkp.c
+                        src/json.c src/template.c)
 target_include_directories(foocks_core PUBLIC src)
 target_link_libraries(foocks_core PUBLIC foocks_sq SQLite::SQLite3 OpenSSL::Crypto)
 
@@ -64,7 +67,8 @@ add_test(NAME store COMMAND store_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring
 
 add_executable(hkp_test tests/hkp_test.c)
 target_link_libraries(hkp_test testlib)
-add_test(NAME hkp COMMAND hkp_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
+add_test(NAME hkp COMMAND hkp_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring
+         ${CMAKE_CURRENT_SOURCE_DIR}/templates/key_index.html)
 
 add_executable(clean_test tests/clean_test.c)
 target_link_libraries(clean_test testlib)
@@ -95,9 +99,12 @@ add_test(NAME rules COMMAND rules_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring
 find_path(MHD_INCLUDE_DIR microhttpd.h REQUIRED)
 find_library(MHD_LIBRARY NAMES microhttpd REQUIRED PATH_SUFFIXES lib/x86_64-linux-gnu)
 find_package(CURL REQUIRED)
+# Following another server (foocksd's peers, foocks-sync): libcurl.
+add_library(foocks_follow STATIC src/follow.c)
+target_link_libraries(foocks_follow PUBLIC foocks_core CURL::libcurl Threads::Threads)
 add_executable(foocksd src/foocksd.c src/peers.c)
 target_include_directories(foocksd PRIVATE ${MHD_INCLUDE_DIR})
-target_link_libraries(foocksd foocks_core ${MHD_LIBRARY} CURL::libcurl Threads::Threads)
+target_link_libraries(foocksd foocks_follow ${MHD_LIBRARY})
 install(TARGETS foocksd DESTINATION ${CMAKE_INSTALL_SBINDIR})
 
 add_executable(foocks src/foocks.c)
@@ -112,6 +119,12 @@ add_custom_command(
 add_custom_target(default_conf ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/000-default.conf)
 install(TARGETS foocks DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/000-default.conf DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/foocks/conf.d)
+# A TLS reverse proxy in front of foocksd: Apache and nginx sites, to adapt.
+install(DIRECTORY examples/ DESTINATION ${CMAKE_INSTALL_DOCDIR}/examples)
+# The HTML of op=index without options=mr, and the static pages a web
+# server in front of foocksd serves (examples/).
+install(DIRECTORY templates/ DESTINATION ${CMAKE_INSTALL_DATADIR}/foocks/templates)
+install(DIRECTORY html/ DESTINATION ${CMAKE_INSTALL_DATADIR}/foocks/html)
 
 add_executable(conf_test tests/conf_test.c)
 target_link_libraries(conf_test foocks_core)

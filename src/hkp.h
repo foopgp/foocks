@@ -23,12 +23,14 @@
 
 #define FK_MULTI_SEARCH 100 /* searches in one op=get */
 #define FK_LOG_LIMIT 500    /* entries in one /pks/log */
+#define FK_TREE_PAGE 1000   /* certificates listed whole by a node of /pks/fingerprints */
 
 struct fk_server {
     struct fk_store *store;
     const struct fk_conf *conf;
     const struct fk_rules *rules;
     const fsq_policy *policy;
+    const char *index_template; /* key_index.html, or NULL: plain text */
 };
 
 struct fk_arg {

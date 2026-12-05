@@ -61,6 +61,7 @@ enum fk_refusal {
 };
 
 const char *fk_refusal_name(enum fk_refusal r);
+const char *fk_refusal_code(enum fk_refusal r);
 
 /* What becomes of one certification (§ 3.3). */
 enum fk_keep {

@@ -32,3 +32,17 @@ and check every answer against `tests/keyring/expected.tsv`.
 `sq/fuzz/`: the fuzz target of the C interface (`cargo +nightly fuzz run sq`).
 
 Licence: GPL-2.0-only (`LICENSES/`).
+
+## Serving it
+
+foocksd speaks HTTP only. It can serve HKP in clear itself, on 11371 for
+`hkp://` clients such as gpg (`listen = *:11371`: every address, IPv4 and
+IPv6; `listen += ...` adds one), and leaves HTTPS to a reverse proxy that
+passes `/pks/` to it and serves the static pages. `examples/apache2/` and
+`examples/nginx/` hold such sites, installed under
+`/usr/share/doc/foocks/examples/`; with them, `trusted_proxy = 127.0.0.1`
+lets foocksd see the clients' addresses for its rate limits.
+
+The store is SQLite by default (`/var/lib/foocks/foocks.db`), the fastest
+and the one for a large store; it can be shared with sq (`certd:`) or gpg
+(`keybox:`) instead, at a cost measured in `docs/IMPLEMENTATION.md`.

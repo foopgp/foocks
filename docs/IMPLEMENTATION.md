@@ -72,18 +72,42 @@ exempt (their names resolved at start and at each cleaning run),
 `clean_period`; SIGHUP reloads the configuration. Tried with gpg
 (`--recv-keys`). Propagation (§ 9.2): `hkp.c` queues a submission that
 changed the store, peer by peer, in the index (`outbox`); `src/peers.c`
-(libcurl) delivers it from a thread of foocksd, and catches up with the
-peers' journals at start and at each reload. `tests/propagation_test.sh`
-runs four servers on 127.0.0.1 to .4 and one unreachable peer. Tests: `ctest` (rules, store, configuration, the C
-interface, the backends with gpg and sq), on the test keyring.
+(libcurl) delivers it from a thread of foocksd, and follows the peers at
+start and at each reload (`src/follow.c`, § 9.3, shared with foocks-sync:
+the journal from the last sequence number, the fingerprint tree when the
+journal cannot say everything). `tests/propagation_test.sh`
+runs eight servers on 127.0.0.1 to .8 and one unreachable peer. Tests: `ctest` (rules, store, configuration, the C
+interface, the backends with gpg and sq), on the test keyring;
+`tests/tree_check.py` reads `/pks/log` and `/pks/fingerprints` as another
+program would, from the specification alone, and recomputes every hash.
+
+Since 0.0.2 (index schema 2, migrated from 1 when opened): the journal
+has an identity, and its entries the status and served copy after the
+event and their data as members (§ 10.1); `cert.served` is the SHA-256 of
+the copy served. The fingerprint tree (§ 6.2) is a table, `tree`, one row
+per node not empty; triggers on `cert` mark in `tree_dirty` the leaves a
+change touches, and the tree is recomputed there and above when it is next
+read: a submission pays one insert, a reading of the tree a few hundred
+hashes at most. `src/json.c` reads what another server answers.
 
 On keys.foopgp.org's 131 certificates, the store and the rules in memory
 give the same answers (126 accepted, 628 certifications counted, the same
 depths); importing takes 2.3 s, importing again changes nothing.
 
-Not yet: the mail and the summaries (a companion tool reading the
-journal, its own binary package); an issuer found by a subkey; Debian
-packaging.
+The page for a browser (0.0.2): onak-foopgp's template engine
+(`src/template.c`, its Mustache subset, without onak's configuration) and
+its foopgp template, made a whole page (`templates/key_index.html`), read
+once at start and at each reload. Certifiers are named from the index
+(`fk_store_signer`: FN:, else email, else eid), no certificate parsed;
+photos come from `fsq_cert_attributes`. On five certificates, release
+build: 3.96 ms a request with the template, 2.23 ms in plain text. The
+static pages are onak-foopgp's (`html/`), without its trust-path form
+(foocks has no `/pks/gpgwww`); `openpgp.min.js` (OpenPGP.js 6.3.1, LGPL)
+comes with them, minified, as in onak-foopgp.
+
+Not yet: foocks-sync (a keyring kept as a server serves it, its own binary
+package); the mail and the summaries (foocks-mail, reading the journal);
+an issuer found by a subkey.
 
 A cleaning run judges a certificate again only when needed: all of them
 when the rules that decide what is kept change (their hash is in the
@@ -131,6 +155,15 @@ stored verdicts, not the signatures.
   written and synced before its rename, as the draft wants readers never to
   see half a certificate. Once the store is full, adding one costs what it
   costs with sqlite.
+- **The fingerprint tree** (0.0.2), sqlite, 20 000 certificates,
+  2026-12-05: import 85 s, import again 6.6 s, add one 0.24 s, as before
+  it; the whole tree computed from nothing 0.5 s; 1 000 certificates
+  submitted again, the tree included, 0.57 s; reading the root or a node
+  4 to 10 ms. The tree is recomputed at the end of each write, in its
+  transaction, so a reader never waits for it.
+- **foocks 0.0.1 imported in quadratic time**: the collision query let
+  SQLite scan every email address for each certificate changed (5 000
+  certificates: 213 s instead of 23 s). Fixed by keeping its join order.
 - **keybox** rewrites the whole file at each submission, as gpg does: adding
   one certificate grows with the store (0.06 s at 1 000, 0.73 s at 20 000).
   Fine at keys.foopgp.org's size; the backend to leave for a large store.

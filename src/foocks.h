@@ -136,6 +136,12 @@ struct fk_edge {
     int64_t created;
 };
 
+/* Can SRC carry what it certified at CREATED? Live, or expired when
+ * expired_certifiers_count lets what it certified before its expiry count
+ * (§ 5.2). The one definition, for the walk and for store.c's incremental
+ * reachability. */
+bool fk_carries(const struct fk_node *src, int64_t created, const struct fk_rules *rules);
+
 void fk_walk(struct fk_node *nodes, size_t n, const struct fk_edge *edges, size_t n_edges,
              const struct fk_rules *rules);
 

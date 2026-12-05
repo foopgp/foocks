@@ -61,8 +61,14 @@ long fk_store_sync(struct fk_store *s, const struct fk_rules *rules, const fsq_p
 long fk_store_clean(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy, int64_t now,
                     fk_submit_cb cb, void *ctx);
 
-/* § 5.1 over the whole store, from the stored verdicts. */
+/* § 5.1: the depths brought up to date, from what changed since the last
+ * time (a whole walk when the roots, max_depth or expired_certifiers_count
+ * changed), then the collisions. */
 bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t now);
+
+/* For tests: how many certificates a whole walk would give another depth
+ * than the stored one (0: the incremental depths are right), or -1. */
+long fk_store_reach_check(struct fk_store *s, const struct fk_rules *rules, int64_t now);
 
 /* An entry of the journal (§ 10). EVENT: the outcomes of submissions
  * (new, updated, unchanged, refused, failed), deleted, removed, linked,

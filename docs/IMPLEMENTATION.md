@@ -112,8 +112,37 @@ an issuer found by a subkey.
 A cleaning run judges a certificate again only when needed: all of them
 when the rules that decide what is kept change (their hash is in the
 index), otherwise those holding a certification whose issuer has not come
-within the grace period. The rest is reachability (milliseconds) and the
-deletions.
+within the grace period. The certificates whose retention may be over come
+through indexes on their dates (schema 3), not by reading them all.
+
+Reachability (0.0.2, schema 3) is kept up to date from what changed, as
+breadth-first distances under changes (Ramalingam and Reps): triggers note
+in `reach_dirty` every certificate whose standing or counted
+certifications changed, in `reach_gone` the key ID of every certificate
+deleted; with those whose expiry passed since the last time, they are the
+seeds. D is the seeds and, downstream, every certificate whose depth may
+have rested on them (depth(v) = depth(u) + 1); each of D gets the best
+depth its certifiers outside D give it; then, depth by depth, every
+improvement is passed on, inside D or out of it. The other certificates
+keep a depth a path outside D still gives them. A whole walk is made when
+the roots, `max_depth` or `expired_certifiers_count` change (their hash,
+`reach` in `meta`). `tests/reach_test.c` checks the stored depths against a
+whole walk after every step: the test certificates submitted one by one in
+40 random orders, cleaning runs months and years apart, rules changed on
+the way, and `tests/keyring/reach/` (made by its `make.sh`) for what the
+main keyring cannot show: a certifier revoked, a certification revoked, a
+certifier expired, each dropping its downstream to a longer path. The test
+catches each of the three steps broken on purpose. On 5 000 generated
+certificates submitted one at a time, checked every 50: no difference.
+
+With 21 000 certificates (sqlite, release build, the command line, its
+start included): a submission that changes nothing 0.022 s (0.21 s with
+the whole walk of 0.0.1), seven new certificates 0.17 s (their
+signatures), a revocation and its downstream 0.04 s, a cleaning run
+0.021 s (0.26 s). The worst case is a certificate near a root, whose
+downstream is most of the store: no more than a whole walk. /pks/stats,
+which reads every certificate, is kept until the next write, and on a
+store of more than 50 000 certificates a minute at most through writes.
 
 ## Performance
 

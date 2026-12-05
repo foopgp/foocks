@@ -190,9 +190,12 @@ applies to it (§ 5.2).
 
 A certificate is linked when it is a trust root, or when it carries a
 kept certification (§ 3.3) issued by a live, linked certificate at depth
-at most `max_depth - 1` (default `max_depth = 8`). Computed as a breadth-first
-walk from the roots, after each change that can alter it, and in full at each
-cleaning run.
+at most `max_depth - 1` (default `max_depth = 8`): the depth of a
+breadth-first walk from the roots. It is kept up to date from what changed --
+the certificates written or deleted, those whose expiry has passed -- so that
+a submission costs what it touches, not the size of the store; the whole walk
+is made again only when the roots, `max_depth` or `expired_certifiers_count`
+change, and must always give the same depths.
 
 *Open — credibility.* As in beedjis, a certifier's word may be worth more or
 less: credibility notes given by the trust roots (`full`, `marginal`,

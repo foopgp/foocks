@@ -65,6 +65,10 @@ add_executable(store_test tests/store_test.c)
 target_link_libraries(store_test testlib)
 add_test(NAME store COMMAND store_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
 
+add_executable(reach_test tests/reach_test.c)
+target_link_libraries(reach_test testlib)
+add_test(NAME reach COMMAND reach_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
+
 add_executable(hkp_test tests/hkp_test.c)
 target_link_libraries(hkp_test testlib)
 add_test(NAME hkp COMMAND hkp_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring

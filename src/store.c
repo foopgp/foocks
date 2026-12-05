@@ -32,6 +32,11 @@ struct fk_store {
     uint8_t received[32]; /* load(): the stored certificate's "received" */
     struct fk_backend *be;
     char location[4200];
+    /* /pks/stats reads every certificate: kept until the next write, and
+     * a minute at most through writes on a large store. */
+    struct fk_stats stats;
+    int64_t stats_at;
+    bool stats_valid, stats_stale;
 };
 
 static const char schema[] =
@@ -137,6 +142,34 @@ static const char schema2[] =
     "INSERT INTO meta VALUES ('journal', lower(hex(randomblob(16))));"
     "UPDATE meta SET value = '2' WHERE key = 'schema';";
 
+/* Schema 3: reachability kept up to date by what changed (SPEC § 5.1),
+ * and the cleaning run by indexes rather than by reading every
+ * certificate. The triggers note in reach_dirty every certificate whose
+ * standing or counted certifications changed, in reach_gone the key ID of
+ * every certificate deleted (what it certified must be looked at again);
+ * fk_store_reach() starts from there. 1 is FK_COUNTED. */
+static const char schema3[] =
+    "CREATE INDEX cert_expires ON cert(expires);"
+    "CREATE INDEX cert_unreachable ON cert(unreachable_since);"
+    "CREATE INDEX cert_refused ON cert(refused_since);"
+    "CREATE INDEX cert_revoked ON cert(revoked_at);"
+    "CREATE INDEX certification_waiting ON certification(keep, arrived);"
+    "CREATE TABLE reach_dirty (cert INTEGER PRIMARY KEY);"
+    "CREATE TABLE reach_gone (keyid BLOB PRIMARY KEY);"
+    "CREATE TRIGGER cert_reach_insert AFTER INSERT ON cert BEGIN"
+    "  INSERT OR IGNORE INTO reach_dirty VALUES (new.id); END;"
+    "CREATE TRIGGER cert_reach_update AFTER UPDATE OF state, expires, refusal ON cert"
+    "  WHEN old.state IS NOT new.state OR old.expires IS NOT new.expires OR old.refusal IS NOT new.refusal BEGIN"
+    "  INSERT OR IGNORE INTO reach_dirty VALUES (new.id); END;"
+    "CREATE TRIGGER cert_reach_delete AFTER DELETE ON cert BEGIN"
+    "  INSERT OR IGNORE INTO reach_gone VALUES"
+    "  (CASE length(old.fpr) WHEN 20 THEN substr(old.fpr, 13, 8) ELSE substr(old.fpr, 1, 8) END); END;"
+    "CREATE TRIGGER certification_reach_insert AFTER INSERT ON certification WHEN new.keep = 1 BEGIN"
+    "  INSERT OR IGNORE INTO reach_dirty VALUES (new.target); END;"
+    "CREATE TRIGGER certification_reach_delete AFTER DELETE ON certification WHEN old.keep = 1 BEGIN"
+    "  INSERT OR IGNORE INTO reach_dirty VALUES (old.target); END;"
+    "UPDATE meta SET value = '3' WHERE key = 'schema';";
+
 static sqlite3_stmt *prep(struct fk_store *s, const char *sql);
 static bool exec(struct fk_store *s, const char *sql);
 static bool migrate(struct fk_store *s, char *err, size_t errlen);
@@ -235,39 +268,54 @@ static void sha256(const uint8_t *p, size_t len, uint8_t out[32])
     EVP_Digest(p, len, out, &n, EVP_sha256(), NULL);
 }
 
+static void hex_to(char *out, const uint8_t *b, size_t n, const char *digits)
+{
+    for (size_t i = 0; i < n; i++) {
+        out[2 * i] = digits[b[i] >> 4];
+        out[2 * i + 1] = digits[b[i] & 15];
+    }
+    out[2 * n] = 0;
+}
+#define UPPER "0123456789ABCDEF"
+#define LOWER "0123456789abcdef"
+
 /* Bring the index to schema 2, in one transaction. */
 static bool migrate(struct fk_store *s, char *err, size_t errlen)
 {
     sqlite3_stmt *st = prep(s, "SELECT value FROM meta WHERE key = 'schema'");
     int v = st && sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int(st, 0) : 0;
     sqlite3_finalize(st);
-    if (v == 2)
+    if (v == 3)
         return true;
-    if (v != 1) {
+    if (v != 1 && v != 2) {
         snprintf(err, errlen, "index schema %d: not one this foocks knows", v);
         return false;
     }
     char *msg = NULL;
     if (sqlite3_exec(s->db, "BEGIN IMMEDIATE", NULL, NULL, &msg) != SQLITE_OK
-        || sqlite3_exec(s->db, schema2, NULL, NULL, &msg) != SQLITE_OK) {
-        snprintf(err, errlen, "index, to schema 2: %s", msg ? msg : sqlite3_errmsg(s->db));
+        || (v == 1 && sqlite3_exec(s->db, schema2, NULL, NULL, &msg) != SQLITE_OK)
+        || sqlite3_exec(s->db, schema3, NULL, NULL, &msg) != SQLITE_OK) {
+        snprintf(err, errlen, "index, to schema 3: %s", msg ? msg : sqlite3_errmsg(s->db));
         sqlite3_free(msg);
         exec(s, "ROLLBACK");
         return false;
     }
-    sqlite3_stmt *sel = prep(s, "SELECT id, data FROM cert");
-    sqlite3_stmt *up = prep(s, "UPDATE cert SET served = ? WHERE id = ?");
-    while (sel && up && sqlite3_step(sel) == SQLITE_ROW) {
-        uint8_t h[32];
-        sha256(sqlite3_column_blob(sel, 1), (size_t)sqlite3_column_bytes(sel, 1), h);
-        sqlite3_reset(up);
-        sqlite3_bind_blob(up, 1, h, 32, SQLITE_TRANSIENT);
-        sqlite3_bind_int64(up, 2, sqlite3_column_int64(sel, 0));
-        sqlite3_step(up);
+    if (v == 1) {
+        sqlite3_stmt *sel = prep(s, "SELECT id, data FROM cert");
+        sqlite3_stmt *up = prep(s, "UPDATE cert SET served = ? WHERE id = ?");
+        while (sel && up && sqlite3_step(sel) == SQLITE_ROW) {
+            uint8_t h[32];
+            sha256(sqlite3_column_blob(sel, 1), (size_t)sqlite3_column_bytes(sel, 1), h);
+            sqlite3_reset(up);
+            sqlite3_bind_blob(up, 1, h, 32, SQLITE_TRANSIENT);
+            sqlite3_bind_int64(up, 2, sqlite3_column_int64(sel, 0));
+            sqlite3_step(up);
+        }
+        sqlite3_finalize(sel);
+        sqlite3_finalize(up);
+        tree_refresh(s);
     }
-    sqlite3_finalize(sel);
-    sqlite3_finalize(up);
-    tree_refresh(s);
+    /* No 'reach' in meta yet: the next reachability is a whole walk. */
     return exec(s, "COMMIT");
 }
 
@@ -1105,6 +1153,7 @@ static bool end(struct fk_store *s, bool ok)
     }
     if (ok)
         tree_refresh(s); /* in the same transaction: a reader never waits for it */
+    s->stats_stale = true;
     ok = ok && exec(s, "COMMIT");
     if (!ok)
         exec(s, "ROLLBACK");
@@ -1361,8 +1410,18 @@ long fk_store_clean(struct fk_store *s, const struct fk_rules *rules, const fsq_
     /* What has had its time goes; then what it carried may become
      * unlinked, and starts its own grace period. */
     bool ok = fk_store_reach(s, rules, now);
+    /* Only those whose retention may be over, through the indexes: not
+     * every certificate (§ 5.2; the letter decides below). */
     st = prep(s, "SELECT id, fpr, state, expires, revoked_at, depth, coalesce(unreachable_since, 0), refusal,"
-                 " coalesce(refused_since, 0) FROM cert");
+                 " coalesce(refused_since, 0) FROM cert"
+                 " WHERE refused_since <= ?1 OR (revoked_at > 0 AND revoked_at <= ?2)"
+                 " OR (expires > 0 AND expires <= ?3) OR unreachable_since <= ?4");
+    int64_t broken_min = rules->broken_retention < rules->unlinked_retention ? rules->broken_retention
+                                                                              : rules->unlinked_retention;
+    sqlite3_bind_int64(st, 1, now - broken_min);
+    sqlite3_bind_int64(st, 2, now - rules->revoked_retention);
+    sqlite3_bind_int64(st, 3, now - rules->expired_retention);
+    sqlite3_bind_int64(st, 4, now - rules->unlinked_retention);
     sqlite3_stmt *del = prep(s, "DELETE FROM cert WHERE id = ?");
     while (ok && sqlite3_step(st) == SQLITE_ROW) {
         int state = sqlite3_column_int(st, 2);
@@ -1429,32 +1488,79 @@ static size_t find_row(const sqlite3_int64 *ids, size_t n, sqlite3_int64 id)
     return lo < n && ids[lo] == id ? lo : FK_NONE;
 }
 
-bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t now)
+/* ----- reachability (§ 5.1) ----- */
+
+/* What the walk is governed by beside the certificates: when it changes,
+ * every depth is computed again. */
+static void reach_hash(const struct fk_rules *r, char out[65])
 {
-    size_t n = 0, size = 1024;
-    sqlite3_int64 *ids = malloc(size * sizeof *ids);
-    struct fk_node *nodes = malloc(size * sizeof *nodes);
-    if (!ids || !nodes)
+    char *text = NULL;
+    size_t len = 0;
+    FILE *m = open_memstream(&text, &len);
+    if (!m)
         abort();
-    int *before = malloc(size * sizeof *before);
-    uint8_t *unset = malloc(size);
-    if (!before || !unset)
+    fprintf(m, "max_depth=%u expired_certifiers_count=%d roots=", r->max_depth, r->expired_certifiers_count);
+    for (size_t i = 0; i < r->n_roots; i++) {
+        for (size_t k = 0; k < r->roots[i].len; k++)
+            fprintf(m, "%02x", r->roots[i].b[k]);
+        fputc(',', m);
+    }
+    fclose(m);
+    uint8_t h[32];
+    sha256((const uint8_t *)text, len, h);
+    hex_to(out, h, 32, LOWER);
+    free(text);
+}
+
+/* The whole store as a graph: its certificates (IDS, NODES, their stored
+ * depth in BEFORE, unreachable_since unset in UNSET) and the counted
+ * certifications between them. */
+struct graph {
+    size_t n, n_edges;
+    sqlite3_int64 *ids;
+    struct fk_node *nodes;
+    int *before;
+    uint8_t *unset;
+    struct fk_edge *edges;
+};
+
+static void graph_free(struct graph *g)
+{
+    free(g->ids);
+    free(g->nodes);
+    free(g->before);
+    free(g->unset);
+    free(g->edges);
+}
+
+static bool graph_load(struct fk_store *s, const struct fk_rules *rules, int64_t now, struct graph *g)
+{
+    size_t size = 1024;
+    memset(g, 0, sizeof *g);
+    g->ids = malloc(size * sizeof *g->ids);
+    g->nodes = malloc(size * sizeof *g->nodes);
+    g->before = malloc(size * sizeof *g->before);
+    g->unset = malloc(size);
+    if (!g->ids || !g->nodes || !g->before || !g->unset)
         abort();
     sqlite3_stmt *st = prep(s, "SELECT id, fpr, state, expires, refusal, depth, unreachable_since IS NULL"
                                " FROM cert ORDER BY id");
     if (!st)
         return false;
     while (sqlite3_step(st) == SQLITE_ROW) {
+        size_t n = g->n;
         if (n == size) {
             size *= 2;
-            if (!(ids = realloc(ids, size * sizeof *ids)) || !(nodes = realloc(nodes, size * sizeof *nodes))
-                || !(before = realloc(before, size * sizeof *before)) || !(unset = realloc(unset, size)))
+            if (!(g->ids = realloc(g->ids, size * sizeof *g->ids))
+                || !(g->nodes = realloc(g->nodes, size * sizeof *g->nodes))
+                || !(g->before = realloc(g->before, size * sizeof *g->before))
+                || !(g->unset = realloc(g->unset, size)))
                 abort();
         }
-        ids[n] = sqlite3_column_int64(st, 0);
-        before[n] = sqlite3_column_int(st, 5);
-        unset[n] = (uint8_t)sqlite3_column_int(st, 6);
-        struct fk_node *nd = &nodes[n];
+        g->ids[n] = sqlite3_column_int64(st, 0);
+        g->before[n] = sqlite3_column_int(st, 5);
+        g->unset[n] = (uint8_t)sqlite3_column_int(st, 6);
+        struct fk_node *nd = &g->nodes[n];
         memset(nd, 0, sizeof *nd);
         nd->accepted = sqlite3_column_int(st, 4) == FK_ACCEPTED;
         nd->state = sqlite3_column_int(st, 2);
@@ -1462,67 +1568,406 @@ bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t no
         if (nd->state == FSQ_LIVE && nd->expires > 0 && nd->expires <= now)
             nd->state = FSQ_EXPIRED; /* time passed since it was judged */
         nd->root = fk_is_root(rules, sqlite3_column_blob(st, 1), (size_t)sqlite3_column_bytes(st, 1));
-        n++;
+        g->n++;
     }
     sqlite3_finalize(st);
 
-    size_t n_edges = 0, esize = 4096;
-    struct fk_edge *edges = malloc(esize * sizeof *edges);
-    if (!edges)
+    size_t esize = 4096;
+    if (!(g->edges = malloc(esize * sizeof *g->edges)))
         abort();
     st = prep(s, "SELECT k.cert, x.target, x.created FROM certification x"
                  " JOIN key k ON k.keyid = x.issuer_keyid AND k.is_primary = 1"
                  " WHERE x.keep = ? AND (length(x.issuer) = 8 OR k.fpr = x.issuer)");
+    if (!st)
+        return false;
     sqlite3_bind_int(st, 1, FK_COUNTED);
     while (sqlite3_step(st) == SQLITE_ROW) {
-        size_t src = find_row(ids, n, sqlite3_column_int64(st, 0));
-        size_t dst = find_row(ids, n, sqlite3_column_int64(st, 1));
+        size_t src = find_row(g->ids, g->n, sqlite3_column_int64(st, 0));
+        size_t dst = find_row(g->ids, g->n, sqlite3_column_int64(st, 1));
         if (src == FK_NONE || dst == FK_NONE || src == dst)
             continue;
-        if (n_edges == esize) {
+        if (g->n_edges == esize) {
             esize *= 2;
-            if (!(edges = realloc(edges, esize * sizeof *edges)))
+            if (!(g->edges = realloc(g->edges, esize * sizeof *g->edges)))
                 abort();
         }
-        edges[n_edges++] = (struct fk_edge){ src, dst, sqlite3_column_int64(st, 2) };
+        g->edges[g->n_edges++] = (struct fk_edge){ src, dst, sqlite3_column_int64(st, 2) };
     }
     sqlite3_finalize(st);
+    fk_walk(g->nodes, g->n, g->edges, g->n_edges, rules);
+    return true;
+}
 
-    fk_walk(nodes, n, edges, n_edges, rules);
+/* Write a certificate's new depth; the journal says when it became linked
+ * or unlinked. */
+static void depth_write(struct fk_store *s, sqlite3_stmt *st, sqlite3_int64 id, int depth, int before, bool unset,
+                        int64_t now)
+{
+    bool now_linked = depth >= 0, was_linked = before >= 0;
+    if (depth == before && (now_linked || !unset))
+        return; /* nothing to write */
+    sqlite3_reset(st);
+    sqlite3_bind_int(st, 1, depth);
+    sqlite3_bind_int64(st, 2, now);
+    sqlite3_bind_int64(st, 3, id);
+    if (sqlite3_step(st) == SQLITE_ROW && now_linked != was_linked) {
+        struct fk_fpr f = { 0 };
+        f.len = (uint8_t)sqlite3_column_bytes(st, 0);
+        memcpy(f.b, sqlite3_column_blob(st, 0), f.len);
+        char d[32] = "";
+        if (now_linked)
+            snprintf(d, sizeof d, "depth %d", depth);
+        sqlite3_reset(st); /* finish the statement before the next one */
+        journal(s, now, now_linked ? "linked" : "unlinked", &f, d);
+        if (now_linked)
+            pending_add(s, id);
+    }
+}
 
-    st = prep(s, "UPDATE cert SET depth = ?1,"
-                 " unreachable_since = CASE WHEN ?1 >= 0 THEN NULL"
-                 " ELSE coalesce(unreachable_since, ?2) END WHERE id = ?3 RETURNING fpr");
-    for (size_t i = 0; i < n; i++) {
-        bool now_linked = nodes[i].depth >= 0, was_linked = before[i] >= 0;
-        if (nodes[i].depth == before[i] && (now_linked || !unset[i]))
-            continue; /* nothing to write */
-        sqlite3_reset(st);
-        sqlite3_bind_int(st, 1, nodes[i].depth);
-        sqlite3_bind_int64(st, 2, now);
-        sqlite3_bind_int64(st, 3, ids[i]);
-        if (sqlite3_step(st) == SQLITE_ROW && now_linked != was_linked) {
-            struct fk_fpr f = { 0 };
-            f.len = (uint8_t)sqlite3_column_bytes(st, 0);
-            memcpy(f.b, sqlite3_column_blob(st, 0), f.len);
-            char depth[32] = "";
-            if (now_linked)
-                snprintf(depth, sizeof depth, "depth %d", nodes[i].depth);
-            sqlite3_reset(st); /* finish the statement before the next one */
-            journal(s, now, now_linked ? "linked" : "unlinked", &f, depth);
-            if (now_linked)
-                pending_add(s, ids[i]);
+#define DEPTH_UPDATE "UPDATE cert SET depth = ?1, unreachable_since = CASE WHEN ?1 >= 0 THEN NULL" \
+                     " ELSE coalesce(unreachable_since, ?2) END WHERE id = ?3 RETURNING fpr"
+
+static void reach_done(struct fk_store *s, int64_t now)
+{
+    exec(s, "DELETE FROM reach_dirty");
+    exec(s, "DELETE FROM reach_gone");
+    sqlite3_stmt *st = prep(s, "INSERT OR REPLACE INTO meta VALUES ('reach_at', ?)");
+    if (st) {
+        sqlite3_bind_int64(st, 1, now);
+        sqlite3_step(st);
+        sqlite3_finalize(st);
+    }
+}
+
+/* Every depth, from the whole graph: when what governs the walk changed. */
+static bool reach_full(struct fk_store *s, const struct fk_rules *rules, int64_t now)
+{
+    struct graph g;
+    if (!graph_load(s, rules, now, &g)) {
+        graph_free(&g);
+        return false;
+    }
+    sqlite3_stmt *st = prep(s, DEPTH_UPDATE);
+    for (size_t i = 0; st && i < g.n; i++)
+        depth_write(s, st, g.ids[i], g.nodes[i].depth, g.before[i], g.unset[i], now);
+    sqlite3_finalize(st);
+    graph_free(&g);
+    reach_done(s, now);
+    return true;
+}
+
+long fk_store_reach_check(struct fk_store *s, const struct fk_rules *rules, int64_t now)
+{
+    struct graph g;
+    if (!graph_load(s, rules, now, &g)) {
+        graph_free(&g);
+        return -1;
+    }
+    long wrong = 0;
+    for (size_t i = 0; i < g.n; i++)
+        if (g.nodes[i].depth != g.before[i])
+            wrong++;
+    graph_free(&g);
+    return wrong;
+}
+
+/* ----- reachability, from what changed -----
+ *
+ * Breadth-first distances kept up to date under changes, as for a
+ * shortest-path tree (Ramalingam and Reps): the certificates that changed
+ * (reach_dirty), those certified by a certificate deleted (reach_gone) and
+ * those whose expiry passed since the last time are the seeds. Then
+ *  1. D: the seeds and, downstream, every certificate whose depth may have
+ *     rested on one of them (an edge u -> v with depth(v) = depth(u) + 1);
+ *     the others keep a depth that a path outside D still gives them;
+ *  2. each certificate of D gets the best depth its certifiers outside D
+ *     give it (0 for a root);
+ *  3. depth by depth, from 0, each certificate passes its depth + 1 on to
+ *     those it certifies when that is better -- inside D or out of it, as
+ *     an addition may shorten paths anywhere downstream.
+ * The work is that of the certificates concerned, not of the store. A
+ * whole walk (fk_store_reach_check) must give the same depths. */
+
+struct rnode {
+    sqlite3_int64 id;
+    int before, depth;
+    bool exists, in_d, unset;
+    struct fk_node n; /* state, expiry, accepted, root: as the walk sees them */
+    uint8_t fpr[32];
+    uint8_t fpr_len;
+};
+
+struct reach {
+    struct fk_store *s;
+    const struct fk_rules *rules;
+    int64_t now;
+    struct rnode *v;
+    size_t n, size;
+    size_t *slot; /* open addressing, by id: index + 1, 0 empty */
+    size_t cap;
+    sqlite3_stmt *node, *out, *in;
+};
+
+struct redge {
+    sqlite3_int64 id;
+    int64_t created;
+};
+
+static size_t rslot(const struct reach *r, sqlite3_int64 id)
+{
+    return (size_t)((uint64_t)id * 0x9E3779B97F4A7C15ull >> 7) & (r->cap - 1);
+}
+
+static void rgrow(struct reach *r)
+{
+    size_t cap = r->cap ? 2 * r->cap : 1024;
+    size_t *slot = calloc(cap, sizeof *slot);
+    if (!slot)
+        abort();
+    free(r->slot);
+    r->slot = slot;
+    r->cap = cap;
+    for (size_t i = 0; i < r->n; i++) {
+        size_t h = rslot(r, r->v[i].id);
+        while (r->slot[h])
+            h = (h + 1) & (r->cap - 1);
+        r->slot[h] = i + 1;
+    }
+}
+
+/* The certificate ID, read from the store the first time. */
+static size_t rget(struct reach *r, sqlite3_int64 id)
+{
+    if (r->cap) {
+        size_t h = rslot(r, id);
+        while (r->slot[h]) {
+            if (r->v[r->slot[h] - 1].id == id)
+                return r->slot[h] - 1;
+            h = (h + 1) & (r->cap - 1);
+        }
+    }
+    if (2 * (r->n + 1) > r->cap)
+        rgrow(r);
+    if (r->n == r->size && !(r->v = realloc(r->v, (r->size = r->size ? 2 * r->size : 256) * sizeof *r->v)))
+        abort();
+    struct rnode *x = &r->v[r->n];
+    memset(x, 0, sizeof *x);
+    x->id = id;
+    x->before = x->depth = -1;
+    sqlite3_reset(r->node);
+    sqlite3_bind_int64(r->node, 1, id);
+    if (sqlite3_step(r->node) == SQLITE_ROW) {
+        x->exists = true;
+        x->fpr_len = (uint8_t)sqlite3_column_bytes(r->node, 0);
+        memcpy(x->fpr, sqlite3_column_blob(r->node, 0), x->fpr_len);
+        x->n.state = sqlite3_column_int(r->node, 1);
+        x->n.expires = sqlite3_column_int64(r->node, 2);
+        if (x->n.state == FSQ_LIVE && x->n.expires > 0 && x->n.expires <= r->now)
+            x->n.state = FSQ_EXPIRED;
+        x->n.accepted = sqlite3_column_int(r->node, 3) == FK_ACCEPTED;
+        x->n.root = fk_is_root(r->rules, x->fpr, x->fpr_len);
+        x->before = x->depth = sqlite3_column_int(r->node, 4);
+        x->unset = sqlite3_column_int(r->node, 5);
+    }
+    size_t h = rslot(r, id);
+    while (r->slot[h])
+        h = (h + 1) & (r->cap - 1);
+    r->slot[h] = r->n + 1;
+    return r->n++;
+}
+
+static bool can_be_target(const struct rnode *x)
+{
+    return x->exists && x->n.accepted && (x->n.state == FSQ_LIVE || x->n.state == FSQ_EXPIRED);
+}
+
+static bool is_root(const struct rnode *x)
+{
+    return x->exists && x->n.root && x->n.accepted && x->n.state == FSQ_LIVE;
+}
+
+/* What X certifies (OUT) or who certifies X (IN), counted certifications. */
+static size_t redges(struct reach *r, size_t x, bool out, struct redge **e, size_t *size)
+{
+    sqlite3_stmt *st = out ? r->out : r->in;
+    const struct rnode *v = &r->v[x];
+    size_t n = 0;
+    if (!v->exists)
+        return 0;
+    sqlite3_reset(st);
+    if (out) {
+        sqlite3_bind_blob(st, 1, keyid_of(v->fpr, v->fpr_len), 8, SQLITE_TRANSIENT);
+        sqlite3_bind_blob(st, 2, v->fpr, v->fpr_len, SQLITE_TRANSIENT);
+    } else {
+        sqlite3_bind_int64(st, 1, v->id);
+    }
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        sqlite3_int64 id = sqlite3_column_int64(st, 0);
+        if (id == v->id)
+            continue;
+        if (n == *size && !(*e = realloc(*e, (*size = *size ? 2 * *size : 64) * sizeof **e)))
+            abort();
+        (*e)[n++] = (struct redge){ id, sqlite3_column_int64(st, 1) };
+    }
+    return n;
+}
+
+struct queue {
+    size_t *v;
+    size_t n, size;
+};
+
+static void qpush(struct queue *q, size_t x)
+{
+    if (q->n == q->size && !(q->v = realloc(q->v, (q->size = q->size ? 2 * q->size : 256) * sizeof *q->v)))
+        abort();
+    q->v[q->n++] = x;
+}
+
+static bool reach_incremental(struct fk_store *s, const struct fk_rules *rules, int64_t now)
+{
+    struct reach r = { .s = s, .rules = rules, .now = now };
+    r.node = prep(s, "SELECT fpr, state, expires, refusal, depth, unreachable_since IS NULL FROM cert WHERE id = ?");
+    r.out = prep(s, "SELECT target, created FROM certification"
+                    " WHERE issuer_keyid = ?1 AND keep = 1 AND (length(issuer) = 8 OR issuer = ?2)");
+    r.in = prep(s, "SELECT k.cert, x.created FROM certification x"
+                   " JOIN key k ON k.keyid = x.issuer_keyid AND k.is_primary = 1"
+                   " WHERE x.target = ?1 AND x.keep = 1 AND (length(x.issuer) = 8 OR k.fpr = x.issuer)");
+    if (!r.node || !r.out || !r.in) {
+        sqlite3_finalize(r.node);
+        sqlite3_finalize(r.out);
+        sqlite3_finalize(r.in);
+        return false;
+    }
+    struct queue d = { 0 };
+    struct redge *e = NULL;
+    size_t esize = 0;
+
+    /* The seeds. */
+    int64_t since = 0;
+    sqlite3_stmt *st = prep(s, "SELECT value FROM meta WHERE key = 'reach_at'");
+    if (st && sqlite3_step(st) == SQLITE_ROW)
+        since = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    st = prep(s, "SELECT cert FROM reach_dirty"
+                 " UNION SELECT target FROM certification WHERE keep = 1"
+                 "   AND issuer_keyid IN (SELECT keyid FROM reach_gone)"
+                 " UNION SELECT id FROM cert WHERE expires > ?1 AND expires <= ?2");
+    sqlite3_bind_int64(st, 1, since);
+    sqlite3_bind_int64(st, 2, now);
+    while (st && sqlite3_step(st) == SQLITE_ROW) {
+        size_t x = rget(&r, sqlite3_column_int64(st, 0));
+        if (!r.v[x].in_d) {
+            r.v[x].in_d = true;
+            qpush(&d, x);
         }
     }
     sqlite3_finalize(st);
 
-    collisions(s, now);
-    free(before);
-    free(unset);
-    free(edges);
-    free(nodes);
-    free(ids);
+    /* 1. Downstream of the seeds, what may have rested on them. */
+    for (size_t i = 0; i < d.n; i++) {
+        size_t u = d.v[i];
+        int du = r.v[u].before;
+        if (du < 0)
+            continue;
+        size_t n = redges(&r, u, true, &e, &esize);
+        for (size_t k = 0; k < n; k++) {
+            size_t w = rget(&r, e[k].id);
+            if (!r.v[w].in_d && r.v[w].before == du + 1) {
+                r.v[w].in_d = true;
+                qpush(&d, w);
+            }
+        }
+    }
+
+    /* 2. Each of D from its certifiers outside D. */
+    unsigned max = rules->max_depth;
+    struct queue *bucket = calloc(max + 1, sizeof *bucket);
+    if (!bucket)
+        abort();
+    for (size_t i = 0; i < d.n; i++) {
+        size_t v = d.v[i];
+        int best = -1;
+        if (is_root(&r.v[v])) {
+            best = 0;
+        } else if (can_be_target(&r.v[v])) {
+            size_t n = redges(&r, v, false, &e, &esize);
+            for (size_t k = 0; k < n; k++) {
+                size_t u = rget(&r, e[k].id);
+                const struct rnode *x = &r.v[u];
+                v = d.v[i]; /* rget may move r.v */
+                if (x->in_d || x->depth < 0 || (unsigned)x->depth >= max || !fk_carries(&x->n, e[k].created, rules))
+                    continue;
+                if (best < 0 || x->depth + 1 < best)
+                    best = x->depth + 1;
+            }
+        }
+        r.v[v].depth = best;
+        if (best >= 0)
+            qpush(&bucket[best], v);
+    }
+
+    /* 3. Depth by depth, what each passes on. */
+    for (unsigned depth = 0; depth < max; depth++) {
+        for (size_t i = 0; i < bucket[depth].n; i++) {
+            size_t u = bucket[depth].v[i];
+            if (r.v[u].depth != (int)depth)
+                continue; /* bettered since */
+            size_t n = redges(&r, u, true, &e, &esize);
+            for (size_t k = 0; k < n; k++) {
+                size_t w = rget(&r, e[k].id);
+                if (!fk_carries(&r.v[u].n, e[k].created, rules) || !can_be_target(&r.v[w]) || is_root(&r.v[w]))
+                    continue;
+                if (r.v[w].depth < 0 || (int)depth + 1 < r.v[w].depth) {
+                    r.v[w].depth = (int)depth + 1;
+                    qpush(&bucket[depth + 1], w);
+                }
+            }
+        }
+    }
+
+    st = prep(s, DEPTH_UPDATE);
+    for (size_t i = 0; st && i < r.n; i++)
+        if (r.v[i].exists)
+            depth_write(s, st, r.v[i].id, r.v[i].depth, r.v[i].before, r.v[i].unset, now);
+    sqlite3_finalize(st);
+
+    for (unsigned k = 0; k <= max; k++)
+        free(bucket[k].v);
+    free(bucket);
+    free(d.v);
+    free(e);
+    free(r.v);
+    free(r.slot);
+    sqlite3_finalize(r.node);
+    sqlite3_finalize(r.out);
+    sqlite3_finalize(r.in);
+    reach_done(s, now);
     return true;
+}
+
+bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t now)
+{
+    char hash[65];
+    reach_hash(rules, hash);
+    sqlite3_stmt *st = prep(s, "SELECT value FROM meta WHERE key = 'reach'");
+    bool same = st && sqlite3_step(st) == SQLITE_ROW && !strcmp((const char *)sqlite3_column_text(st, 0), hash);
+    sqlite3_finalize(st);
+    bool ok;
+    if (same) {
+        ok = reach_incremental(s, rules, now);
+    } else {
+        ok = reach_full(s, rules, now);
+        st = prep(s, "INSERT OR REPLACE INTO meta VALUES ('reach', ?)");
+        if (st) {
+            sqlite3_bind_text(st, 1, hash, -1, SQLITE_STATIC);
+            sqlite3_step(st);
+            sqlite3_finalize(st);
+        }
+    }
+    if (ok)
+        collisions(s, now);
+    return ok;
 }
 
 /* ----- propagation (§ 9.2) ----- */
@@ -1647,7 +2092,24 @@ void fk_store_set_followed(struct fk_store *s, const char *source, const char *j
 
 /* ----- reading ----- */
 
+static bool stats_read(struct fk_store *s, int64_t now, struct fk_stats *out);
+
 bool fk_store_stats(struct fk_store *s, int64_t now, struct fk_stats *out)
+{
+    if (s->stats_valid && (!s->stats_stale || (s->stats.certificates > 50000 && now - s->stats_at < 60))) {
+        *out = s->stats;
+        return true;
+    }
+    if (!stats_read(s, now, out))
+        return false;
+    s->stats = *out;
+    s->stats_at = now;
+    s->stats_valid = true;
+    s->stats_stale = false;
+    return true;
+}
+
+static bool stats_read(struct fk_store *s, int64_t now, struct fk_stats *out)
 {
     memset(out, 0, sizeof *out);
     sqlite3_stmt *st = prep(s, "SELECT state, refusal, expires, depth, version FROM cert");
@@ -1779,16 +2241,6 @@ static bool prefix_range(const char *prefix, uint8_t lo[3], int *lolen, uint8_t 
     return true;
 }
 
-static void hex_to(char *out, const uint8_t *b, size_t n, const char *digits)
-{
-    for (size_t i = 0; i < n; i++) {
-        out[2 * i] = digits[b[i] >> 4];
-        out[2 * i + 1] = digits[b[i] & 15];
-    }
-    out[2 * n] = 0;
-}
-#define UPPER "0123456789ABCDEF"
-#define LOWER "0123456789abcdef"
 
 /* The certificates below PREFIX, in fingerprint order, with their served
  * copy's SHA-256: ST, prepared by entries_stmt(), bound to PREFIX. */

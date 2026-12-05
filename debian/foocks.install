@@ -1,0 +1,5 @@
+usr/bin/foocks
+usr/sbin/foocksd
+etc/foocks/conf.d/000-default.conf
+usr/share/foocks
+usr/share/doc/foocks/examples

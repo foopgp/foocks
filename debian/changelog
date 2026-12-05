@@ -1,3 +1,15 @@
+foocks (0.0.3-1) UNRELEASED; urgency=medium
+
+  * New upstream release 0.0.3:
+    - Reachability kept up to date from what changed: a submission costs
+      what it touches, not the size of the store; the cleaning run reads
+      through indexes.
+    - foocks-sync, its journal to syslog; /pks/certs for a follower holding
+      nothing yet.
+  * New binary package foocks-sync, with an example for cron.
+
+ -- Jean-Jacques Brucker <jjbrucker@foopgp.org>  Sat, 05 Dec 2026 23:00:00 +0100
+
 foocks (0.0.2-1) unstable; urgency=medium
 
   * New upstream release 0.0.2:

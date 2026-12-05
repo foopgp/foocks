@@ -59,3 +59,22 @@ Description: certificate and key server for the PGP ID web of trust
  to put HTTPS in front of foocksd.
  .
  This package holds foocksd, the server, and foocks, its command line.
+
+Package: foocks-sync
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Suggests: gpg, sq
+Built-Using: ${cargo:Built-Using}
+Static-Built-Using: ${cargo:Static-Built-Using}
+Description: keep a keyring as a foocks key server serves it
+ foocks-sync follows a foocks key server -- its journal of changes and its
+ fingerprint tree, a Merkle tree it compares with its own copy -- and
+ brings a store of certificates up to date with it, under its own rules.
+ One run does it; a timer runs it as often as wanted.
+ .
+ By default it adds and merges only: a GnuPG keyring (pubring.kbx) or a
+ shared certificate directory (pgp.cert.d, as sq uses it) gets what the
+ server serves and keeps everything else, its own certificates and local
+ signatures included. As a mirror, the store becomes what the server
+ serves, deletions followed: with the server's rules, the same
+ certificates, byte for byte.

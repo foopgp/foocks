@@ -25,6 +25,8 @@ execute_after_dh_auto_build:
 	    --output debian/man/foocks.1 obj-$(DEB_HOST_GNU_TYPE)/foocks
 	help2man --no-info --section 8 --name "the foocks key server" \
 	    --output debian/man/foocksd.8 obj-$(DEB_HOST_GNU_TYPE)/foocksd
+	help2man --no-info --section 1 --name "keep a keyring as a foocks key server serves it" \
+	    --output debian/man/foocks-sync.1 obj-$(DEB_HOST_GNU_TYPE)/foocks-sync
 
 # Built-Using: dh-cargo-built-using reads target/<rust type>/release and
 # writes debian/foocks.substvars, which dh_prep empties: after it, then.
@@ -32,6 +34,7 @@ execute_after_dh_auto_install:
 	mkdir -p target/$(DEB_HOST_RUST_TYPE)
 	ln -sfn $(CURDIR)/obj-$(DEB_HOST_GNU_TYPE)/sq/release target/$(DEB_HOST_RUST_TYPE)/release
 	/usr/share/cargo/bin/dh-cargo-built-using foocks
+	/usr/share/cargo/bin/dh-cargo-built-using foocks-sync
 	# The reverse proxy sites, ready in sites-available, not enabled.
 	install -D -m 644 examples/apache2/foocks.conf debian/foocks/etc/apache2/sites-available/foocks.conf
 	install -D -m 644 examples/nginx/foocks debian/foocks/etc/nginx/sites-available/foocks

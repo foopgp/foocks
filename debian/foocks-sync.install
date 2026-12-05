@@ -1,0 +1,3 @@
+usr/bin/foocks-sync
+etc/foocks-sync/conf.d/000-default.conf
+usr/share/doc/foocks-sync/examples

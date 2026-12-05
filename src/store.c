@@ -390,10 +390,13 @@ static void collisions(struct fk_store *s, int64_t now)
         const char *kind;
         int ident;
     } kinds[] = { { "email", FK_IDENT_EMAIL }, { "eid", FK_IDENT_EID } };
-    /* Linked: live, not broken, not expired, depth >= 0. */
+    /* Linked: live, not broken, not expired, depth >= 0. CROSS JOIN keeps
+     * the order written: left to itself, SQLite read "o" first, by kind
+     * alone -- every email address of the store for each certificate
+     * changed, an import quadratic in the size of the store. */
     sqlite3_stmt *st = prep(s, "SELECT DISTINCT me.cert, mc.fpr, c.id, c.fpr FROM ident me"
-                               " JOIN cert mc ON mc.id = me.cert"
-                               " JOIN ident o ON o.kind = me.kind AND o.value = me.value AND o.cert != me.cert"
+                               " CROSS JOIN cert mc ON mc.id = me.cert"
+                               " CROSS JOIN ident o ON o.kind = me.kind AND o.value = me.value AND o.cert != me.cert"
                                " JOIN cert c ON c.id = o.cert"
                                " WHERE me.cert = ?1 AND me.kind = ?2"
                                " AND mc.depth >= 0 AND mc.refusal = 0 AND mc.state = 0"

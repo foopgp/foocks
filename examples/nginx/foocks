@@ -1,35 +1,24 @@
-# foocks behind nginx: HTTPS on 443 for browsers and hkps:// clients;
-# HKP in clear on 11371 (hkp://, what gpg asks by default) is foocksd's own.
+# foocks behind nginx, HTTPS by certbot.
 #
-# To be copied to /etc/nginx/sites-available/foocks (the Debian package
-# puts it there, not enabled). Then:
-#   1. replace keys.example.org, and the certificate paths if they are not
-#      Let's Encrypt's (certbot --nginx can also write them);
+#   1. cp /usr/share/doc/foocks/examples/nginx/foocks /etc/nginx/sites-available/
+#      and replace keys.example.org with the server's name;
 #   2. ln -s ../sites-available/foocks /etc/nginx/sites-enabled/;
 #      nginx -t && systemctl reload nginx
-#   3. in /etc/foocks/conf.d/50-local.conf:
+#   3. certbot --nginx (package python3-certbot-nginx): it adds HTTPS on
+#      443, its certificate, and the redirection from 80;
+#   4. in /etc/foocks/conf.d/50-local.conf:
 #        listen = *:11371          # hkp:// directly, and nginx's way in
 #        trusted_proxy = 127.0.0.1 # believe nginx's X-Forwarded-For
 #      then systemctl restart foocks. Without trusted_proxy, every client
 #      coming through nginx counts as one for the rate limits (SPEC § 12.2).
+#
+# HKP in clear on 11371 (hkp://, what gpg asks by default) is foocksd's
+# own: nginx must not listen on 11371 itself.
 
 server {
     listen 80;
     listen [::]:80;
     server_name keys.example.org;
-    # Browsers to HTTPS; HKP clients use 11371 or 443, not 80.
-    return 301 https://$host$request_uri;
-}
-
-server {
-    listen 443 ssl;
-    listen [::]:443 ssl;
-    http2 on;
-    server_name keys.example.org;
-
-    ssl_certificate     /etc/letsencrypt/live/keys.example.org/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/keys.example.org/privkey.pem;
-    add_header Strict-Transport-Security "max-age=31536000" always;
 
     # Everything to foocksd: HKP, foocks's /pks/log, /pks/stats, /pks/conf,
     # /pks/fingerprints, and the static pages (directive html).

@@ -20,6 +20,7 @@
 #include <curl/curl.h>
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <microhttpd.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -28,7 +29,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -187,6 +190,78 @@ static bool allowed(const struct who *w, bool post, int64_t now, int64_t *retry)
     return true;
 }
 
+/* ----- static pages ----- */
+
+/* The paths of HKP and of foocks' own operations; every other is a page. */
+static bool is_op(const char *url)
+{
+    return !strncmp(url, "/pks/", 5) && url[5];
+}
+
+static const char *mime(const char *path)
+{
+    static const char *const types[][2] = {
+        { ".html", "text/html; charset=utf-8" }, { ".js", "text/javascript; charset=utf-8" },
+        { ".css", "text/css; charset=utf-8" },   { ".png", "image/png" },
+        { ".jpg", "image/jpeg" },                { ".jpeg", "image/jpeg" },
+        { ".svg", "image/svg+xml" },             { ".ico", "image/vnd.microsoft.icon" },
+        { ".xml", "application/xml" },           { ".txt", "text/plain; charset=utf-8" },
+        { ".asc", "application/pgp-keys" },
+    };
+    const char *dot = strrchr(path, '.');
+    if (dot && !strchr(dot, '/'))
+        for (size_t i = 0; i < sizeof types / sizeof *types; i++)
+            if (!strcasecmp(dot, types[i][0]))
+                return types[i][1];
+    return "application/octet-stream";
+}
+
+static enum MHD_Result page_text(struct MHD_Connection *c, unsigned status, const char *text, const char *location)
+{
+    struct MHD_Response *r = MHD_create_response_from_buffer(strlen(text), (void *)text, MHD_RESPMEM_PERSISTENT);
+    MHD_add_response_header(r, "Content-Type", "text/plain");
+    MHD_add_response_header(r, "Server", "foocks");
+    if (location)
+        MHD_add_response_header(r, "Location", location);
+    enum MHD_Result ret = MHD_queue_response(c, status, r);
+    MHD_destroy_response(r);
+    return ret;
+}
+
+/* URL from the directory HTML: a file, or a directory's index.html. No
+ * component may start with a dot (no "..", no hidden file). */
+static enum MHD_Result page(struct MHD_Connection *c, const char *html, const char *url, const char *method)
+{
+    if (strcmp(method, "GET") && strcmp(method, "HEAD"))
+        return page_text(c, 405, "Method not allowed\n", NULL);
+    if (*url != '/' || strstr(url, "/.") || strlen(html) + strlen(url) + 12 > 4096)
+        return page_text(c, 404, "Not found\n", NULL);
+    char path[4096];
+    snprintf(path, sizeof path, "%s%s", html, url);
+    struct stat st;
+    if (!stat(path, &st) && S_ISDIR(st.st_mode)) {
+        if (url[strlen(url) - 1] != '/') { /* relative links need the slash */
+            char loc[4100];
+            snprintf(loc, sizeof loc, "%s/", url);
+            return page_text(c, 301, "Moved\n", loc);
+        }
+        strcat(path, "index.html");
+    }
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode)) {
+        if (fd >= 0)
+            close(fd);
+        return page_text(c, 404, "Not found\n", NULL);
+    }
+    struct MHD_Response *r = MHD_create_response_from_fd((uint64_t)st.st_size, fd);
+    MHD_add_response_header(r, "Content-Type", mime(path));
+    MHD_add_response_header(r, "Cache-Control", "max-age=3600");
+    MHD_add_response_header(r, "Server", "foocks");
+    enum MHD_Result ret = MHD_queue_response(c, MHD_HTTP_OK, r);
+    MHD_destroy_response(r);
+    return ret;
+}
+
 /* ----- requests ----- */
 
 struct body {
@@ -294,6 +369,12 @@ static enum MHD_Result handle(void *cls, struct MHD_Connection *c, const char *u
         rs.body = strdup("Too many requests\n");
         rs.len = strlen(rs.body);
         rs.content_type = "text/plain";
+    } else if (!is_op(url)) {
+        /* A page: read from the disk without the store's lock. */
+        char html[4096];
+        snprintf(html, sizeof html, "%s", conf.html); /* a reload replaces conf */
+        pthread_mutex_unlock(&lock);
+        return *html ? page(c, html, url, method) : page_text(c, 404, "Not found\n", NULL);
     } else {
         struct args a = { NULL, 0 };
         MHD_get_connection_values(c, MHD_GET_ARGUMENT_KIND, collect_arg, &a);
@@ -403,8 +484,9 @@ static void *propagation(void *arg)
 static void help(void)
 {
     printf("Usage: foocksd [OPTIONS]\n"
-           "The foocks key server: HKP and /pks/conf, /pks/stats, /pks/log, on the\n"
-           "address of the listen directive, behind a TLS reverse proxy. SIGHUP\n"
+           "The foocks key server: HKP, /pks/conf, /pks/stats, /pks/log and the\n"
+           "static pages, on the addresses of the listen directive, behind a TLS\n"
+           "reverse proxy for https. SIGHUP\n"
            "reloads the configuration, SIGTERM stops.\n"
            "\n"
            "OPTIONS:\n"

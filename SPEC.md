@@ -263,8 +263,10 @@ yellow, Expired orange, Revoked red, Broken deeper red -- and the name of
 each certifier the store holds. `op=photo&search=0x<fingerprint>&idx=N`
 serves the JPEG of the certificate's user attribute N, as onak-foopgp did.
 The rendering costs about 0.35 ms per certificate
-(docs/IMPLEMENTATION.md). The static pages (search, PGP → vCard, EID) are
-installed for the web server in front of foocksd to serve (§ 14).
+(docs/IMPLEMENTATION.md). foocksd also serves the static pages (search,
+PGP → vCard, EID; directive `html`) at every path outside `/pks/<op>`:
+`/pks/` is the search page, a directory answers its `index.html`, a path
+with a component starting with a dot is 404 (§ 14).
 
 Extension: **multi-search**, as deployed on keys.foopgp.org: up to 100
 `search=0x…` (key ID or fingerprint, not text) in one `op=get`, one armoured

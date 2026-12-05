@@ -103,7 +103,10 @@ photos come from `fsq_cert_attributes`. On five certificates, release
 build: 3.96 ms a request with the template, 2.23 ms in plain text. The
 static pages are onak-foopgp's (`html/`), without its trust-path form
 (foocks has no `/pks/gpgwww`); `openpgp.min.js` (OpenPGP.js 6.3.1, LGPL)
-comes with them, minified, as in onak-foopgp.
+comes with them, minified, as in onak-foopgp. foocksd serves them
+(0.0.3) so that the proxy in front only adds TLS: read from the disk
+outside the store's lock (a page does not wait behind a submission), by
+`MHD_create_response_from_fd`, after the rate limits.
 
 foocks-sync (`src/foocks-sync.c`, § 9.4) is `src/follow.c` with the
 local store: a submission under the local rules for what comes, and, in

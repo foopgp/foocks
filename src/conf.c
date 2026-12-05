@@ -64,7 +64,8 @@ static bool for_me(const struct directive *d)
 static const struct directive table[] = {
     { "name", STRING, AT(name), "", SERVER,
       "The server's own name, as its peers know it: a machine's name, not a\n"
-      "name several machines answer for (SPEC § 9.2). Default: the host name." },
+      "name several machines answer for (SPEC § 9.2). Default: the host's full\n"
+      "name, as hostname -f gives it." },
     { "listen", LISTENS, AT(listen), "127.0.0.1:11371", LOCAL | SERVER,
       "Where foocksd listens: ADDRESS:PORT, [IPv6]:PORT, or *:PORT for every\n"
       "address, IPv4 and IPv6; 'listen += ...' adds one. *:11371 serves hkp://\n"
@@ -487,6 +488,12 @@ static void default_name(struct fk_conf *c)
         return;
     char host[256] = "";
     gethostname(host, sizeof host - 1);
+    /* Its full name, as hostname -f gives it: what peers can reach. */
+    struct addrinfo *res = NULL, hints = { .ai_flags = AI_CANONNAME };
+    if (*host && !getaddrinfo(host, NULL, &hints, &res) && res->ai_canonname && strchr(res->ai_canonname, '.'))
+        snprintf(host, sizeof host, "%s", res->ai_canonname);
+    if (res)
+        freeaddrinfo(res);
     free(c->name);
     c->name = xstrdup(host);
 }

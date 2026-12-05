@@ -2,9 +2,8 @@ foocks for Debian
 =================
 
 foocksd runs as the foocks user (systemd: foocks.service) and listens on
-127.0.0.1:11371, to sit behind a TLS reverse proxy. Its store is
-/var/lib/foocks/pgp.cert.d (Sequoia's shared certificate directory, its
-index in _foocks.sqlite there).
+127.0.0.1:11371. Its store is /var/lib/foocks/foocks.db (SQLite: the
+certificates in the index itself, the fastest).
 
 Configuration
 -------------
@@ -17,24 +16,40 @@ its default; it changes nothing. Write your own file beside it, e.g.
   root = <the fingerprint of a trust root>
   peer = hkps://keys2.example.org
 
-then `systemctl reload foocks`. `foocks conf` prints the configuration in
-force; `foocks conf --reference` the reference.
+then `systemctl reload foocks` (listen and store need a restart).
+`foocks conf` prints the configuration in force; `foocks conf --reference`
+the reference.
 
 A store elsewhere than /var/lib/foocks (a keybox in a home directory, say)
 needs a systemd override: ReadWritePaths=<its directory>.
 
-Reverse proxy
--------------
+Serving it: hkp:// and HTTPS
+----------------------------
 
-Apache, with mod_proxy_http:
+foocksd speaks HTTP only. The usual setup:
 
-  <Location /pks/>
-      ProxyPass http://127.0.0.1:11371/pks/
-      ProxyPreserveHost On
-  </Location>
+ - foocksd serves hkp:// itself, on 11371 for every address, IPv4 and IPv6:
 
-and trusted_proxy = 127.0.0.1 in the configuration, so that the rate limits
-count the clients, not the proxy.
+     listen = *:11371
+     trusted_proxy = 127.0.0.1
+
+ - Apache or nginx serves HTTPS on 443: /pks/ passed to foocksd, the
+   static pages (/usr/share/foocks/html) served from disk. The sites are
+   ready, not enabled:
+
+     /etc/apache2/sites-available/foocks.conf
+       replace keys.example.org; a2enmod ssl proxy proxy_http headers;
+       a2ensite foocks; systemctl reload apache2
+     /etc/nginx/sites-available/foocks
+       replace keys.example.org; ln -s ../sites-available/foocks
+       /etc/nginx/sites-enabled/; systemctl reload nginx
+
+   trusted_proxy lets foocksd count the clients behind the proxy for its
+   rate limits, rather than the proxy itself.
+
+The page a browser gets for op=index and op=vindex comes from
+/usr/share/foocks/templates/key_index.html (directive templates; empty:
+plain text, the fastest). options=mr answers machines either way.
 
 The command line
 ----------------
@@ -46,4 +61,11 @@ foocks clean         a cleaning run (foocksd runs one every clean_period)
 foocks log           the journal, newest first
 
 Run them as the foocks user (sudo -u foocks foocks ...), so that the store
-keeps its owner.
+keeps its owner. After a bulk import, foocksd's first cleaning run judges
+everything once (about 4 ms a certificate).
+
+Upgrading from 0.0.1
+--------------------
+
+The index is migrated to schema 2 when foocksd opens it. The default store
+moved from /var/lib/foocks/pgp.cert.d to SQLite: see NEWS.Debian.

@@ -1,0 +1,22 @@
+#!/bin/sh
+set -e
+
+# 0.0.1 kept its store in /var/lib/foocks/pgp.cert.d by default; 0.0.2
+# defaults to SQLite (/var/lib/foocks/foocks.db). A server upgraded from
+# 0.0.1 that names no store keeps the one it has, through a file of its own
+# that the administrator may remove once moved (NEWS.Debian).
+keep=/etc/foocks/conf.d/010-store-from-0.0.1.conf
+if [ "$1" = configure ] && [ -n "$2" ] && dpkg --compare-versions "$2" lt 0.0.2 \
+    && [ -d /var/lib/foocks/pgp.cert.d ] \
+    && ! grep -qsE '^[[:space:]]*store[[:space:]]*=' /etc/foocks/conf.d/*.conf; then
+    cat > "$keep" <<'CONF'
+# Written by the foocks package on its upgrade from 0.0.1, whose store was
+# here by default: 0.0.2 defaults to sqlite:/var/lib/foocks/foocks.db. See
+# /usr/share/doc/foocks/NEWS.Debian.gz to move to it.
+store = certd:/var/lib/foocks/pgp.cert.d
+CONF
+fi
+
+#DEBHELPER#
+
+exit 0

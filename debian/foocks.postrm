@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = purge ]; then
+    rm -f /etc/foocks/conf.d/010-store-from-0.0.1.conf
+fi
+
+#DEBHELPER#
+
+exit 0

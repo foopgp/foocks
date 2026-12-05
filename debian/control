@@ -31,7 +31,7 @@ Rules-Requires-Root: no
 Package: foocks
 Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}
-Suggests: gpg, sq
+Suggests: apache2 | nginx, gpg, sq
 Built-Using: ${cargo:Built-Using}
 Static-Built-Using: ${cargo:Static-Built-Using}
 Description: certificate and key server for the PGP ID web of trust
@@ -48,7 +48,14 @@ Description: certificate and key server for the PGP ID web of trust
  their store on to their peers, each applying its own rules, and catch up
  through one another's journals.
  .
- The certificates can live in SQLite, in a shared certificate directory
- (pgp.cert.d, as sq uses it) or in a GnuPG keybox, read by sq or gpg.
+ The certificates live in SQLite, or in a shared certificate directory
+ (pgp.cert.d, as sq uses it) or a GnuPG keybox, read by sq or gpg. Other
+ servers and programs can follow one by its journal and its fingerprint
+ tree, a Merkle tree they compare with their own copy.
+ .
+ A browser gets a page for each certificate, its photo framed in the
+ colour of its status; the package also brings the static pages of a key
+ server (search, PGP certificate to vCard, EID) and Apache and nginx sites
+ to put HTTPS in front of foocksd.
  .
  This package holds foocksd, the server, and foocks, its command line.

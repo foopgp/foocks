@@ -32,6 +32,9 @@ execute_after_dh_auto_install:
 	mkdir -p target/$(DEB_HOST_RUST_TYPE)
 	ln -sfn $(CURDIR)/obj-$(DEB_HOST_GNU_TYPE)/sq/release target/$(DEB_HOST_RUST_TYPE)/release
 	/usr/share/cargo/bin/dh-cargo-built-using foocks
+	# The reverse proxy sites, ready in sites-available, not enabled.
+	install -D -m 644 examples/apache2/foocks.conf debian/foocks/etc/apache2/sites-available/foocks.conf
+	install -D -m 644 examples/nginx/foocks debian/foocks/etc/nginx/sites-available/foocks
 
 # The server tests listen on loopback addresses: one at a time.
 override_dh_auto_test:

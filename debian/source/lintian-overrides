@@ -1,0 +1,4 @@
+# OpenPGP.js 6.3.1, as its authors publish it, for the static pages: Debian
+# has no package of it (debian/copyright).
+foocks source: source-is-missing [html/openpgp.min.js]
+foocks source: source-contains-prebuilt-javascript-object [html/openpgp.min.js]

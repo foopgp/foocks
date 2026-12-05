@@ -1,3 +1,19 @@
+foocks (0.0.2-1) UNRELEASED; urgency=medium
+
+  * New upstream release 0.0.2:
+    - /pks/log in format 1, for other programs; /pks/fingerprints, a Merkle
+      tree of every certificate served; peers followed by both.
+    - An import no longer quadratic in the size of the store.
+    - listen is a list and takes *:PORT; op=index without revoked user IDs,
+      op=vindex with the certifications.
+    - The page for a browser (onak-foopgp's template, the photo framed in
+      the colour of the LUERB status), op=photo; the static pages.
+  * The default store is SQLite again; a server upgraded from 0.0.1 keeps
+    its pgp.cert.d (NEWS).
+  * Apache and nginx sites in sites-available, not enabled.
+
+ -- Jean-Jacques Brucker <jjbrucker@foopgp.org>  Sat, 05 Dec 2026 16:00:00 +0100
+
 foocks (0.0.1-1) unstable; urgency=medium
 
   [ Jean-Jacques Brucker ]

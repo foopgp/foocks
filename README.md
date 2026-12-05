@@ -59,5 +59,7 @@ timer:
     server = hkps://keys.foopgp.org
     store = keybox:/home/me/.gnupg/pubring.kbx
 
-`foocks-sync --reference` lists its directives.
+`foocks-sync --reference` lists its directives; `examples/cron/foocks-sync`
+has the lines for cron. What it does goes to syslog (`journalctl -t
+foocks-sync`).
 

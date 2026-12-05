@@ -123,6 +123,11 @@ bool fk_store_signer(struct fk_store *s, const uint8_t *issuer, size_t len, char
  * and what the rules keep, while the index keeps what the rules keep. */
 void fk_store_set_merge(struct fk_store *s, bool merge);
 
+/* The journal's entries to CB rather than to the index (foocks-sync: to
+ * syslog; nobody follows its journal). */
+typedef void (*fk_journal_cb)(void *ctx, const char *event, const struct fk_fpr *fpr, const char *detail);
+void fk_store_set_journal(struct fk_store *s, fk_journal_cb cb, void *ctx);
+
 /* FPR deleted, from the index and the backend (foocks-sync's mirror mode):
  * the journal says "deleted", reason CODE. False if it was not stored. */
 bool fk_store_forget(struct fk_store *s, const struct fk_rules *rules, const struct fk_fpr *fpr, int64_t now,

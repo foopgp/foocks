@@ -40,6 +40,9 @@ struct fk_store {
     /* foocks-sync's merge mode: the backend gets the union of its own copy
      * and what the rules keep, never less than it had. */
     bool merge;
+    /* foocks-sync's journal: syslog, not the index. */
+    fk_journal_cb jcb;
+    void *jctx;
 };
 
 static const char schema[] =
@@ -334,6 +337,10 @@ static const uint8_t *keyid_of(const uint8_t *fpr, size_t len)
 static void journal_x(struct fk_store *s, int64_t now, const char *event, const struct fk_fpr *fpr,
                       const char *detail, const char *extra)
 {
+    if (s->jcb) {
+        s->jcb(s->jctx, event, fpr, detail ? detail : "");
+        return;
+    }
     char status[2] = "";
     uint8_t served[32];
     bool have_served = false;
@@ -2483,6 +2490,12 @@ long fk_store_tree_entries(struct fk_store *s, const char *prefix, fk_entry_cb c
 void fk_store_set_merge(struct fk_store *s, bool merge)
 {
     s->merge = merge;
+}
+
+void fk_store_set_journal(struct fk_store *s, fk_journal_cb cb, void *ctx)
+{
+    s->jcb = cb;
+    s->jctx = ctx;
 }
 
 bool fk_store_forget(struct fk_store *s, const struct fk_rules *rules, const struct fk_fpr *fpr, int64_t now,

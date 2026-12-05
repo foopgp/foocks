@@ -502,7 +502,8 @@ most between tries.
 
 A command, in a package of its own, that keeps a store as a server serves
 it: one run follows the server (§ 9.3) from where the last one stopped and
-ends. Run as often as wanted, by a timer. Its configuration is its own
+ends. Run as often as wanted, from cron. Its journal goes to syslog, not
+to its store: nobody follows it. Its configuration is its own
 (`/etc/foocks-sync/conf.d/`, or `~/.config/foocks-sync/conf.d/` for a user),
 with the names of foocks's directives: `store` and the rules of § 3 and
 § 5.1 (`root`, `pgpid_only`, `accept_sha1`, the sizes, `blocklist`...);

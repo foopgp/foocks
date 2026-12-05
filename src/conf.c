@@ -70,6 +70,19 @@ static const struct directive table[] = {
       "address, IPv4 and IPv6; 'listen += ...' adds one. *:11371 serves hkp://\n"
       "directly and lets a TLS reverse proxy in on the loopback, as the sites\n"
       "in /usr/share/doc/foocks/examples do." },
+    { "trusted_proxy", ADDRS, AT(trusted_proxy), "", LOCAL | SERVER,
+      "The reverse proxies whose X-Forwarded-For is believed, by address;\n"
+      "'trusted_proxy += ADDRESS' adds one (SPEC § 12.2)." },
+    { "rate_post", UINT, AT(rate_post), "120", SERVER,
+      "POST requests per client address and per rate_window (SPEC § 12.2)." },
+    { "rate_get", UINT, AT(rate_get), "600", SERVER,
+      "GET requests per client address and per rate_window (SPEC § 12.2)." },
+    { "rate_window", DURATION, AT(rate_window), "15 minutes", SERVER,
+      "The window of rate_post and rate_get (SPEC § 12.2)." },
+    { "html", STRING, AT(html), FOOCKS_HTML, LOCAL | SERVER,
+      "Where the static pages are (index.html and what it links to): foocksd\n"
+      "serves them at every path outside /pks/<op>, so a reverse proxy only\n"
+      "adds TLS. Empty: none, 404." },
     { "templates", STRING, AT(templates), FOOCKS_TEMPLATES, LOCAL | SERVER,
       "Where the HTML template is (key_index.html): what op=index and\n"
       "op=vindex answer a browser, without options=mr. Empty: plain text, the\n"
@@ -103,22 +116,25 @@ static const struct directive table[] = {
     { "root", FPRS, AT(root), "", 0,
       "The trust roots, by fingerprint; 'root += FPR' adds one (SPEC § 5.1).\n"
       "Without any, nothing is linked." },
+    { "max_depth", UINT, AT(max_depth), "8", 0,
+      "How many certifications away from a root a certificate may be (SPEC § 5.1)." },
+    { "expired_certifiers_count", BOOL, AT(expired_certifiers_count), "false", 0,
+      "Let the certifications an expired certificate made before its expiry\n"
+      "still count for reachability (SPEC § 5.2)." },
     { "pgpid_only", BOOL, AT(pgpid_only), "false", 0,
       "Accept only certificates in PGP ID format (SPEC § 3.2)." },
     { "accept_sha1", BOOL, AT(accept_sha1), "false", 0,
       "Accept SHA-1 signatures, whatever their date (SPEC § 3.1)." },
-    { "expired_certifiers_count", BOOL, AT(expired_certifiers_count), "false", 0,
-      "Let the certifications an expired certificate made before its expiry\n"
-      "still count for reachability (SPEC § 5.2)." },
-    { "max_depth", UINT, AT(max_depth), "8", 0,
-      "How many certifications away from a root a certificate may be (SPEC § 5.1)." },
-    { "max_certs_per_uid", UINT, AT(max_certs_per_uid), "512", 0,
-      "Certifications kept per uid; past it, the oldest go (SPEC § 3.3)." },
+    { "blocklist", PATHS, AT(blocklist), "", LOCAL,
+      "Files of fingerprints refused whatever they carry, one per line;\n"
+      "'blocklist += FILE' adds one (SPEC § 3.4)." },
     { "max_uids_per_cert", UINT, AT(max_uids_per_cert), "32", 0,
       "User IDs kept per certificate; past it, the last go, never the eid\n"
       "uid (SPEC § 3.1: against user ID flooding). 0: no limit." },
     { "max_attributes_per_cert", UINT, AT(max_attributes_per_cert), "4", 0,
       "User attributes (photos) kept per certificate (SPEC § 3.1). 0: none." },
+    { "max_certs_per_uid", UINT, AT(max_certs_per_uid), "512", 0,
+      "Certifications kept per uid; past it, the oldest go (SPEC § 3.3)." },
     { "max_packet_size", UINT, AT(max_packet_size), "32768", 0,
       "Largest packet kept, in bytes (SPEC § 3.1, after\n"
       "draft-dkg-openpgp-abuse-resistant-keystore § 4.1, raised for the\n"
@@ -128,6 +144,8 @@ static const struct directive table[] = {
     { "max_submission", UINT, AT(max_submission), "4194304", 0,
       "Largest POST /pks/add body foocksd takes, in bytes; past it, 413\n"
       "(SPEC § 4). foocks import has no such limit." },
+    { "clean_period", DURATION, AT(clean_period), "1 hour", SERVER,
+      "Time between two cleaning runs of foocksd (SPEC § 5.2)." },
     { "unlinked_retention", DURATION, AT(unlinked_retention), "2 months", SERVER,
       "How long an Unlinked certificate, or a certification whose issuer\n"
       "is absent, is kept (SPEC § 3.3, § 5.2). Like every retention, applied\n"
@@ -139,26 +157,14 @@ static const struct directive table[] = {
     { "broken_retention", DURATION, AT(broken_retention), "3 months", SERVER,
       "How long a Broken certificate (no longer in PGP ID format, under\n"
       "pgpid_only) is kept, as it is (SPEC § 5.2)." },
-    { "blocklist", PATHS, AT(blocklist), "", LOCAL,
-      "Files of fingerprints refused whatever they carry, one per line;\n"
-      "'blocklist += FILE' adds one (SPEC § 3.4)." },
+    { "log_retention", DURATION, AT(log_retention), "3 years", 0,
+      "How long the journal keeps its entries (SPEC § 10)." },
     { "peer", PEERS, AT(peer), "", SERVER,
       "The peers, hkp://HOST[:PORT] or hkps://HOST[:PORT]; 'peer += URL' adds\n"
       "one. The submissions that change the store are passed on to them\n"
       "(SPEC § 9.2)." },
     { "peer_retry", DURATION, AT(peer_retry), "7 days", SERVER,
       "How long a submission a peer cannot take is retried (SPEC § 9.2)." },
-    { "rate_post", UINT, AT(rate_post), "120", SERVER,
-      "POST requests per client address and per rate_window (SPEC § 12.2)." },
-    { "rate_get", UINT, AT(rate_get), "600", SERVER,
-      "GET requests per client address and per rate_window (SPEC § 12.2)." },
-    { "rate_window", DURATION, AT(rate_window), "15 minutes", SERVER,
-      "The window of rate_post and rate_get (SPEC § 12.2)." },
-    { "trusted_proxy", ADDRS, AT(trusted_proxy), "", LOCAL | SERVER,
-      "The reverse proxies whose X-Forwarded-For is believed, by address;\n"
-      "'trusted_proxy += ADDRESS' adds one (SPEC § 12.2)." },
-    { "log_retention", DURATION, AT(log_retention), "3 years", 0,
-      "How long the journal keeps its entries (SPEC § 10)." },
     { "admin", FPRS, AT(admin), "", SERVER,
       "The admins, by the fingerprints of their certificates: mails are\n"
       "encrypted to them; 'admin += FPR' adds one (SPEC § 8)." },
@@ -169,13 +175,24 @@ static const struct directive table[] = {
       "with (SPEC § 8)." },
     { "mta", STRING, AT(mta), "/usr/sbin/sendmail -t -oi", LOCAL | SERVER,
       "The command mails are handed to (SPEC § 8)." },
-    { "clean_period", DURATION, AT(clean_period), "1 hour", SERVER,
-      "Time between two cleaning runs of foocksd (SPEC § 5.2)." },
     { "report_period", DURATION, AT(report_period), "7 days", SERVER,
       "Time between two summaries mailed to the admins (SPEC § 10)." },
 };
 
 #define N_TABLE (sizeof table / sizeof *table)
+
+/* The groups of the reference: the heading before the first directive of each. */
+static const struct {
+    const char *first, *title;
+} sections[] = {
+    { "name", "The server: where and to whom it answers" },
+    { "store", "The store" },
+    { "server", "Following a key server (foocks-sync)" },
+    { "root", "What is accepted" },
+    { "clean_period", "What is kept, and how long" },
+    { "peer", "The peers" },
+    { "admin", "Mail to the admins" },
+};
 
 static void *field(struct fk_conf *c, const struct directive *d)
 {
@@ -705,10 +722,18 @@ void fk_conf_reference(FILE *out)
             program == FK_PROGRAM_SYNC ? "foocks-sync" : "foocks",
             program == FK_PROGRAM_SYNC ? FK_SYNC_CONF_DIR : FK_CONF_DIR,
             program == FK_PROGRAM_SYNC ? "foocks-sync" : "foocks");
+    const char *section = NULL; /* the heading not printed yet */
     for (size_t i = 0; i < N_TABLE; i++) {
         const struct directive *d = &table[i];
+        for (size_t k = 0; k < sizeof sections / sizeof *sections; k++)
+            if (!strcmp(sections[k].first, d->name))
+                section = sections[k].title;
         if (!for_me(d))
             continue;
+        if (section) {
+            fprintf(out, "\n\n# ----- %s -----\n", section);
+            section = NULL;
+        }
         fputc('\n', out);
         for (const char *p = d->help; *p;) {
             const char *nl = strchr(p, '\n');

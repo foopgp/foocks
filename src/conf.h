@@ -40,6 +40,7 @@ struct fk_conf {
     struct fk_strlist listen;
     char *store;
     char *templates;
+    char *html;
     char *server; /* foocks-sync */
     char *mode;   /* foocks-sync: merge or mirror */
     /* what is kept (§ 3, § 5) */

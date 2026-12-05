@@ -6,6 +6,8 @@ project(foocks VERSION 0.0.3 LANGUAGES C)
 include(GNUInstallDirs)
 # Where the HTML template is read from by default (directive templates).
 add_compile_definitions(FOOCKS_TEMPLATES="${CMAKE_INSTALL_FULL_DATADIR}/foocks/templates")
+# Where the static pages are served from by default (directive html).
+add_compile_definitions(FOOCKS_HTML="${CMAKE_INSTALL_FULL_DATADIR}/foocks/html")
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -114,6 +116,9 @@ add_test(NAME sync
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/sync_test.sh $<TARGET_FILE:foocksd> $<TARGET_FILE:foocks>
           $<TARGET_FILE:foocks-sync> ${CMAKE_CURRENT_SOURCE_DIR}/tests/keyring)
 set_tests_properties(sync PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME pages
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/pages_test.sh $<TARGET_FILE:foocksd> ${CMAKE_CURRENT_SOURCE_DIR}/html)
+set_tests_properties(pages PROPERTIES SKIP_RETURN_CODE 77)
 add_custom_command(
   OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/sync-000-default.conf
   COMMAND foocks-sync --reference > ${CMAKE_CURRENT_BINARY_DIR}/sync-000-default.conf

@@ -33,16 +33,16 @@ foocksd speaks HTTP only. The usual setup:
      listen = *:11371
      trusted_proxy = 127.0.0.1
 
- - Apache or nginx serves HTTPS on 443: /pks/ passed to foocksd, the
-   static pages (/usr/share/foocks/html) served from disk. The sites are
-   ready, not enabled:
+ - Apache or nginx serves HTTPS on 443 and passes everything to foocksd,
+   the static pages included (/usr/share/foocks/html, directive html).
+   A site on port 80, to copy and name, then certbot adds HTTPS:
 
-     /etc/apache2/sites-available/foocks.conf
-       replace keys.example.org; a2enmod ssl proxy proxy_http headers;
-       a2ensite foocks; systemctl reload apache2
-     /etc/nginx/sites-available/foocks
+     cp /usr/share/doc/foocks/examples/apache2/foocks.conf /etc/apache2/sites-available/
+       replace keys.example.org; a2enmod proxy_http; a2ensite foocks;
+       systemctl reload apache2; certbot --apache
+     cp /usr/share/doc/foocks/examples/nginx/foocks /etc/nginx/sites-available/
        replace keys.example.org; ln -s ../sites-available/foocks
-       /etc/nginx/sites-enabled/; systemctl reload nginx
+       /etc/nginx/sites-enabled/; systemctl reload nginx; certbot --nginx
 
    trusted_proxy lets foocksd count the clients behind the proxy for its
    rate limits, rather than the proxy itself.

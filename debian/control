@@ -31,7 +31,7 @@ Rules-Requires-Root: no
 Package: foocks
 Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}
-Suggests: apache2 | nginx, gpg, sq
+Suggests: apache2 | nginx, python3-certbot-apache | python3-certbot-nginx, gpg, sq
 Built-Using: ${cargo:Built-Using}
 Static-Built-Using: ${cargo:Static-Built-Using}
 Description: certificate and key server for the PGP ID web of trust
@@ -55,8 +55,8 @@ Description: certificate and key server for the PGP ID web of trust
  .
  A browser gets a page for each certificate, its photo framed in the
  colour of its status; the package also brings the static pages of a key
- server (search, PGP certificate to vCard, EID) and Apache and nginx sites
- to put HTTPS in front of foocksd.
+ server (search, PGP certificate to vCard, EID), which foocksd serves, and
+ example Apache and nginx sites to put HTTPS in front of it with certbot.
  .
  This package holds foocksd, the server, and foocks, its command line.
 

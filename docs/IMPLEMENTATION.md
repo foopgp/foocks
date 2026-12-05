@@ -105,8 +105,22 @@ static pages are onak-foopgp's (`html/`), without its trust-path form
 (foocks has no `/pks/gpgwww`); `openpgp.min.js` (OpenPGP.js 6.3.1, LGPL)
 comes with them, minified, as in onak-foopgp.
 
-Not yet: foocks-sync (a keyring kept as a server serves it, its own binary
-package); the mail and the summaries (foocks-mail, reading the journal);
+foocks-sync (`src/foocks-sync.c`, § 9.4) is `src/follow.c` with the
+local store: a submission under the local rules for what comes, and, in
+mirror mode, `fk_store_forget` for what goes (the last journal entry of a
+fingerprint without `sha256`, or, walking the tree, what is here and not
+there). In merge mode the store writes to a shared backend the union of
+its copy and the rebuilt one (`fk_store_set_merge`), and never deletes from
+it, not even what the rules refuse. The configuration table knows which
+directives are foocksd's, which foocks-sync's (`fk_conf_program`).
+`tests/sync_test.sh`: a mirror in SQLite and in a pgp.cert.d ends with the
+server's own tree and follows its deletions; a merge into a GnuPG keyring
+keeps the keyring's own certificate and its local signatures, through the
+server's deletions; a mirror into a keyring deletes its own certificate.
+Run in mirror mode, the merge part fails as it should (39 certificates
+kept become 30, 3 local signatures 1).
+
+Not yet: the mail and the summaries (foocks-mail, reading the journal);
 an issuer found by a subkey.
 
 A cleaning run judges a certificate again only when needed: all of them

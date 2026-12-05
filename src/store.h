@@ -118,6 +118,16 @@ long fk_store_tree_entries(struct fk_store *s, const char *prefix, fk_entry_cb c
  * parsed. */
 bool fk_store_signer(struct fk_store *s, const uint8_t *issuer, size_t len, char *name, size_t namelen);
 
+/* foocks-sync's merge mode (SPEC § 9.4): what a shared backend (a keybox,
+ * a pgp.cert.d) holds is never taken away -- it gets the union of its copy
+ * and what the rules keep, while the index keeps what the rules keep. */
+void fk_store_set_merge(struct fk_store *s, bool merge);
+
+/* FPR deleted, from the index and the backend (foocks-sync's mirror mode):
+ * the journal says "deleted", reason CODE. False if it was not stored. */
+bool fk_store_forget(struct fk_store *s, const struct fk_rules *rules, const struct fk_fpr *fpr, int64_t now,
+                     const char *code);
+
 /* The SHA-256 of the copy of FPR served, if stored. */
 bool fk_store_served(struct fk_store *s, const struct fk_fpr *fpr, uint8_t out[32]);
 

@@ -37,6 +37,9 @@ struct fk_store {
     struct fk_stats stats;
     int64_t stats_at;
     bool stats_valid, stats_stale;
+    /* foocks-sync's merge mode: the backend gets the union of its own copy
+     * and what the rules keep, never less than it had. */
+    bool merge;
 };
 
 static const char schema[] =
@@ -712,7 +715,7 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
     if (refusal != FK_ACCEPTED) {
         snprintf(why, whylen, "%s", fk_refusal_name(refusal));
         if (!id) {
-            if (external)
+            if (external && !s->merge)
                 fk_backend_del(s->be, fpr); /* refused: not left where others read */
             goto out;
         }
@@ -893,7 +896,30 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
     if (fk_backend_separate(s->be) && (outcome != FK_UNCHANGED || external)) {
         uint8_t tag[64];
         size_t taglen = 0;
-        if (!fk_backend_put(s->be, fpr, data, dlen, tag, &taglen, why, whylen)) {
+        uint8_t *put = data, *united = NULL;
+        size_t putlen = dlen, ulen = 0;
+        if (s->merge) {
+            /* What the backend holds stays: its copy merged with the
+             * rebuilt one, nothing stripped. */
+            uint8_t *mine = NULL;
+            size_t mlen = 0;
+            if (fk_backend_get(s->be, fpr, &mine, &mlen)) {
+                struct one o = { NULL };
+                fsq_parse(mine, mlen, take_one, &o);
+                fsq_cert *u = o.cert ? fsq_cert_merge(o.cert, rebuilt) : NULL;
+                if (u && !fsq_cert_serialize(u, 0, &united, &ulen)) {
+                    put = united;
+                    putlen = ulen;
+                }
+                fsq_cert_free(u);
+                fsq_cert_free(o.cert);
+                free(mine);
+            }
+        }
+        bool written = fk_backend_put(s->be, fpr, put, putlen, tag, &taglen, why, whylen);
+        if (united)
+            fsq_bytes_free(united, ulen);
+        if (!written) {
             exec(s, "ROLLBACK TO one");
             exec(s, "RELEASE one");
             outcome = FK_FAILED;
@@ -2452,6 +2478,34 @@ long fk_store_tree_entries(struct fk_store *s, const char *prefix, fk_entry_cb c
     }
     sqlite3_finalize(st);
     return n;
+}
+
+void fk_store_set_merge(struct fk_store *s, bool merge)
+{
+    s->merge = merge;
+}
+
+bool fk_store_forget(struct fk_store *s, const struct fk_rules *rules, const struct fk_fpr *fpr, int64_t now,
+                     const char *code)
+{
+    s->now = now;
+    if (!begin(s))
+        return false;
+    sqlite3_stmt *st = prep(s, "DELETE FROM cert WHERE fpr = ?");
+    bool ok = st != NULL;
+    if (st) {
+        sqlite3_bind_blob(st, 1, fpr->b, fpr->len, SQLITE_STATIC);
+        ok = sqlite3_step(st) == SQLITE_DONE && sqlite3_changes(s->db) > 0;
+        sqlite3_finalize(st);
+    }
+    if (ok) {
+        fk_backend_del(s->be, fpr);
+        char extra[64];
+        reason(extra, sizeof extra, code);
+        journal_x(s, now, "deleted", fpr, code, extra);
+        ok = fk_store_reach(s, rules, now);
+    }
+    return end(s, ok) && ok;
 }
 
 bool fk_store_signer(struct fk_store *s, const uint8_t *issuer, size_t len, char *name, size_t namelen)

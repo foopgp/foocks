@@ -46,3 +46,18 @@ lets foocksd see the clients' addresses for its rate limits.
 The store is SQLite by default (`/var/lib/foocks/foocks.db`), the fastest
 and the one for a large store; it can be shared with sq (`certd:`) or gpg
 (`keybox:`) instead, at a cost measured in `docs/IMPLEMENTATION.md`.
+
+## foocks-sync
+
+`foocks-sync` keeps a store as a foocks server serves it, following its
+journal and its fingerprint tree: a GnuPG keyring of one's own, merged
+with what the server serves and never less than it had (`mode = merge`, the
+default), or an exact copy of the server (`mode = mirror`). One run, from a
+timer:
+
+    # ~/.config/foocks-sync/conf.d/50-mine.conf
+    server = hkps://keys.foopgp.org
+    store = keybox:/home/me/.gnupg/pubring.kbx
+
+`foocks-sync --reference` lists its directives.
+

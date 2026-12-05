@@ -64,15 +64,50 @@ long fk_store_clean(struct fk_store *s, const struct fk_rules *rules, const fsq_
 /* § 5.1 over the whole store, from the stored verdicts. */
 bool fk_store_reach(struct fk_store *s, const struct fk_rules *rules, int64_t now);
 
-/* The journal (§ 10), newest first: the entries from FROM back to TO
- * (seconds since the epoch), at most LIMIT. Events: the outcomes of
- * submissions (new, updated, unchanged, refused, failed), deleted,
- * removed, linked, unlinked, broken, mended, collision ("email: U, with
- * <FPR>: L", the LUERB statuses of both); DETAIL says why, never with a
- * user ID or an address. Returns how many, or -1. */
-typedef void (*fk_log_cb)(void *ctx, int64_t seq, int64_t time, const char *event, const struct fk_fpr *fpr,
-                          const char *detail);
+/* An entry of the journal (§ 10). EVENT: the outcomes of submissions
+ * (new, updated, unchanged, refused, failed), deleted, removed, linked,
+ * unlinked, broken, mended, collision, passed-on, dropped, caught-up.
+ * STATUS (LUERB, 0 when the certificate is not stored) and SERVED (the
+ * SHA-256 of the copy served, or NULL) are as they were after the event.
+ * DETAIL says why, for people, never with a user ID or an address; EXTRA
+ * holds the further members of the entry's JSON object ("reason", "kind",
+ * "with"...), already written, or "". */
+struct fk_log_entry {
+    int64_t seq, time;
+    const char *event;
+    const struct fk_fpr *fpr;
+    const char *detail;
+    char status;
+    const uint8_t *served;
+    const char *extra;
+};
+typedef void (*fk_log_cb)(void *ctx, const struct fk_log_entry *e);
+
+/* Newest first: the entries from FROM back to TO (seconds since the
+ * epoch), at most LIMIT. Returns how many, or -1. */
 long fk_store_log(struct fk_store *s, int64_t from, int64_t to, long limit, fk_log_cb cb, void *ctx);
+
+/* Oldest first: the entries after sequence number AFTER, at most LIMIT. */
+long fk_store_log_after(struct fk_store *s, int64_t after, long limit, fk_log_cb cb, void *ctx);
+
+/* The journal's identity (32 hex digits, drawn when the index was made: a
+ * new one means a new journal, its sequence numbers started again), its
+ * oldest entry still kept and its newest ever written (0 and 0: none). */
+bool fk_store_journal_id(struct fk_store *s, char id[33], int64_t *first_seq, int64_t *last_seq);
+
+/* The fingerprint tree (§ 6.2): a Merkle tree over every certificate
+ * served, by fingerprint, three levels of two hex digits. PREFIX is ""
+ * (the root) or 2, 4 or 6 upper-case hex digits. */
+bool fk_store_tree_node(struct fk_store *s, const char *prefix, long long *count, uint8_t hash[32]);
+/* The children of PREFIX that are not empty, in order. */
+typedef void (*fk_tree_cb)(void *ctx, const char *prefix, long long count, const uint8_t hash[32]);
+long fk_store_tree_children(struct fk_store *s, const char *prefix, fk_tree_cb cb, void *ctx);
+/* Every certificate below PREFIX, in fingerprint order, with the SHA-256
+ * of its served copy. */
+typedef void (*fk_entry_cb)(void *ctx, const struct fk_fpr *fpr, const uint8_t served[32]);
+long fk_store_tree_entries(struct fk_store *s, const char *prefix, fk_entry_cb cb, void *ctx);
+/* The SHA-256 of the copy of FPR served, if stored. */
+bool fk_store_served(struct fk_store *s, const struct fk_fpr *fpr, uint8_t out[32]);
 
 /* Statistics (/pks/stats, SPEC § 6.1). */
 struct fk_stats {
@@ -112,9 +147,11 @@ void fk_store_outbox_result(struct fk_store *s, const struct fk_outbox *o, bool 
                             int64_t now, int64_t retry_for);
 long fk_store_outbox_count(struct fk_store *s);
 
-/* The time of the newest entry of PEER's journal taken in (0: never). */
-int64_t fk_store_caught_up(struct fk_store *s, const char *peer);
-void fk_store_set_caught_up(struct fk_store *s, const char *peer, int64_t t);
+/* How far SOURCE's journal (a peer, or the server foocks-sync follows) has
+ * been taken in: its identity ("" never) and the last sequence number. */
+bool fk_store_followed(struct fk_store *s, const char *source, char journal[33], int64_t *seq);
+void fk_store_set_followed(struct fk_store *s, const char *source, const char *journal, int64_t seq,
+                           int64_t now);
 
 /* An entry of the journal, from outside the store (propagation). */
 void fk_store_journal(struct fk_store *s, int64_t now, const char *event, const struct fk_fpr *fpr,

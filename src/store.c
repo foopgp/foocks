@@ -17,6 +17,7 @@
 
 #include <openssl/evp.h>
 #include <sqlite3.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -105,7 +106,41 @@ static const char schema[] =
     "CREATE INDEX IF NOT EXISTS outbox_next ON outbox(next_try);"
     "CREATE TABLE IF NOT EXISTS peer (host TEXT PRIMARY KEY, caught_up INTEGER NOT NULL);";
 
+/* Schema 2 (foocks 0.0.2), over schema 1 -- a new index is made in schema 1
+ * and brought here at once, so that there is one path. What it adds:
+ *  - cert.served, the SHA-256 of the copy served (cert.data);
+ *  - the journal's identity (meta 'journal'), and per entry the status and
+ *    served copy after the event, and the members of its JSON that are
+ *    data (SPEC § 10);
+ *  - the fingerprint tree (SPEC § 6.2), a Merkle tree over (fingerprint,
+ *    served) with three levels of two hex digits: the triggers mark the
+ *    leaves a change touches, tree_refresh() recomputes them and their
+ *    ancestors when the tree is next read;
+ *  - a peer is followed by its journal's identity and sequence number. */
+static const char schema2[] =
+    "ALTER TABLE cert ADD COLUMN served BLOB;"
+    "ALTER TABLE journal ADD COLUMN status TEXT;"
+    "ALTER TABLE journal ADD COLUMN served BLOB;"
+    "ALTER TABLE journal ADD COLUMN extra TEXT NOT NULL DEFAULT '';"
+    "UPDATE journal SET event = 'caught-up' WHERE event = 'caught up';"
+    "UPDATE journal SET event = 'passed-on' WHERE event = 'passed on';"
+    "ALTER TABLE peer ADD COLUMN journal TEXT NOT NULL DEFAULT '';"
+    "ALTER TABLE peer ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;"
+    "CREATE TABLE tree (prefix TEXT PRIMARY KEY, count INTEGER NOT NULL, hash BLOB NOT NULL);"
+    "CREATE TABLE tree_dirty (prefix TEXT PRIMARY KEY);"
+    "CREATE TRIGGER cert_tree_insert AFTER INSERT ON cert BEGIN"
+    "  INSERT OR IGNORE INTO tree_dirty VALUES (hex(substr(new.fpr, 1, 3))); END;"
+    "CREATE TRIGGER cert_tree_delete AFTER DELETE ON cert BEGIN"
+    "  INSERT OR IGNORE INTO tree_dirty VALUES (hex(substr(old.fpr, 1, 3))); END;"
+    "CREATE TRIGGER cert_tree_update AFTER UPDATE OF served ON cert WHEN old.served IS NOT new.served BEGIN"
+    "  INSERT OR IGNORE INTO tree_dirty VALUES (hex(substr(new.fpr, 1, 3))); END;"
+    "INSERT INTO meta VALUES ('journal', lower(hex(randomblob(16))));"
+    "UPDATE meta SET value = '2' WHERE key = 'schema';";
+
 static sqlite3_stmt *prep(struct fk_store *s, const char *sql);
+static bool exec(struct fk_store *s, const char *sql);
+static bool migrate(struct fk_store *s, char *err, size_t errlen);
+static void tree_refresh(struct fk_store *s);
 static char letter(int state, int refusal, int64_t expires, int depth, int64_t now);
 
 const char *fk_outcome_name(enum fk_outcome o)
@@ -144,6 +179,12 @@ struct fk_store *fk_store_open(const char *location, char *err, size_t errlen)
         return NULL;
     }
     sqlite3_busy_timeout(s->db, 5000);
+    if (!migrate(s, err, errlen)) {
+        sqlite3_close(s->db);
+        fk_backend_close(be);
+        free(s);
+        return NULL;
+    }
     /* A new index knows its backend from the start: no first sync to
      * populate it, and what others remove is seen as removed. */
     sqlite3_stmt *st = prep(s, "INSERT INTO meta SELECT 'backend', ? WHERE NOT EXISTS (SELECT 1 FROM cert)"
@@ -188,16 +229,80 @@ static bool exec(struct fk_store *s, const char *sql)
     return false;
 }
 
+static void sha256(const uint8_t *p, size_t len, uint8_t out[32])
+{
+    unsigned n = 32;
+    EVP_Digest(p, len, out, &n, EVP_sha256(), NULL);
+}
+
+/* Bring the index to schema 2, in one transaction. */
+static bool migrate(struct fk_store *s, char *err, size_t errlen)
+{
+    sqlite3_stmt *st = prep(s, "SELECT value FROM meta WHERE key = 'schema'");
+    int v = st && sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int(st, 0) : 0;
+    sqlite3_finalize(st);
+    if (v == 2)
+        return true;
+    if (v != 1) {
+        snprintf(err, errlen, "index schema %d: not one this foocks knows", v);
+        return false;
+    }
+    char *msg = NULL;
+    if (sqlite3_exec(s->db, "BEGIN IMMEDIATE", NULL, NULL, &msg) != SQLITE_OK
+        || sqlite3_exec(s->db, schema2, NULL, NULL, &msg) != SQLITE_OK) {
+        snprintf(err, errlen, "index, to schema 2: %s", msg ? msg : sqlite3_errmsg(s->db));
+        sqlite3_free(msg);
+        exec(s, "ROLLBACK");
+        return false;
+    }
+    sqlite3_stmt *sel = prep(s, "SELECT id, data FROM cert");
+    sqlite3_stmt *up = prep(s, "UPDATE cert SET served = ? WHERE id = ?");
+    while (sel && up && sqlite3_step(sel) == SQLITE_ROW) {
+        uint8_t h[32];
+        sha256(sqlite3_column_blob(sel, 1), (size_t)sqlite3_column_bytes(sel, 1), h);
+        sqlite3_reset(up);
+        sqlite3_bind_blob(up, 1, h, 32, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(up, 2, sqlite3_column_int64(sel, 0));
+        sqlite3_step(up);
+    }
+    sqlite3_finalize(sel);
+    sqlite3_finalize(up);
+    tree_refresh(s);
+    return exec(s, "COMMIT");
+}
+
 static const uint8_t *keyid_of(const uint8_t *fpr, size_t len)
 {
     return len == 20 ? fpr + 12 : fpr;
 }
 
-/* One entry of the journal (§ 10). */
-static void journal(struct fk_store *s, int64_t now, const char *event, const struct fk_fpr *fpr,
-                    const char *detail)
+/* One entry of the journal (§ 10), with the certificate's status and
+ * served copy as they are after the event (none when it is not stored),
+ * and EXTRA: further members of the entry's JSON object, already written
+ * ("\"reason\": \"...\"", ...), or NULL. */
+static void journal_x(struct fk_store *s, int64_t now, const char *event, const struct fk_fpr *fpr,
+                      const char *detail, const char *extra)
 {
-    sqlite3_stmt *st = prep(s, "INSERT INTO journal (time, event, fpr, detail) VALUES (?, ?, ?, ?)");
+    char status[2] = "";
+    uint8_t served[32];
+    bool have_served = false;
+    if (fpr && fpr->len) {
+        sqlite3_stmt *q = prep(s, "SELECT state, refusal, expires, depth, served FROM cert WHERE fpr = ?");
+        if (q) {
+            sqlite3_bind_blob(q, 1, fpr->b, fpr->len, SQLITE_STATIC);
+            if (sqlite3_step(q) == SQLITE_ROW) {
+                status[0] = letter(sqlite3_column_int(q, 0), sqlite3_column_int(q, 1),
+                                   sqlite3_column_int64(q, 2), sqlite3_column_int(q, 3), now);
+                if (sqlite3_column_bytes(q, 4) == 32) {
+                    memcpy(served, sqlite3_column_blob(q, 4), 32);
+                    have_served = true;
+                }
+            }
+            sqlite3_finalize(q);
+        }
+    }
+    sqlite3_stmt *st = prep(s, "INSERT INTO journal (time, event, fpr, detail, status, served, extra)"
+                               " VALUES (?, ?, ?, ?, ?, ?, ?)");
     if (!st)
         return;
     sqlite3_bind_int64(st, 1, now);
@@ -205,8 +310,25 @@ static void journal(struct fk_store *s, int64_t now, const char *event, const st
     if (fpr && fpr->len)
         sqlite3_bind_blob(st, 3, fpr->b, fpr->len, SQLITE_STATIC);
     sqlite3_bind_text(st, 4, detail ? detail : "", -1, SQLITE_STATIC);
+    if (*status)
+        sqlite3_bind_text(st, 5, status, 1, SQLITE_STATIC);
+    if (have_served)
+        sqlite3_bind_blob(st, 6, served, 32, SQLITE_STATIC);
+    sqlite3_bind_text(st, 7, extra ? extra : "", -1, SQLITE_STATIC);
     sqlite3_step(st);
     sqlite3_finalize(st);
+}
+
+static void journal(struct fk_store *s, int64_t now, const char *event, const struct fk_fpr *fpr,
+                    const char *detail)
+{
+    journal_x(s, now, event, fpr, detail, NULL);
+}
+
+/* A "reason" member: a code that does not change, for programs. */
+static void reason(char *out, size_t len, const char *code)
+{
+    snprintf(out, len, "\"reason\": \"%s\"", code);
 }
 
 /* The stored copy of FPR: its row id and certificate, or 0. */
@@ -431,7 +553,12 @@ static void collisions(struct fk_store *s, int64_t now)
                 for (int x = 0; x < ol && n < (int)sizeof detail - 8; x++)
                     n += snprintf(detail + n, sizeof detail - n, "%02X", o[x]);
                 snprintf(detail + n, sizeof detail - n, " (L)");
-                journal(s, now, "collision", &me, detail);
+                char extra[200];
+                n = snprintf(extra, sizeof extra, "\"kind\": \"%s\", \"with\": \"", kinds[k].kind);
+                for (int x = 0; x < ol && n < (int)sizeof extra - 30; x++)
+                    n += snprintf(extra + n, sizeof extra - n, "%02X", o[x]);
+                snprintf(extra + n, sizeof extra - n, "\", \"with_status\": \"L\"");
+                journal_x(s, now, "collision", &me, detail, extra);
             }
         }
     }
@@ -546,8 +673,11 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
          * grace period (§ 3.2, § 5.2). Stored as it now is when it can be
          * rebuilt (a revoked eid uid must not be forgotten). */
         st_mark_refusal(s, id, refusal, now);
-        if (!s->prev_refusal)
-            journal(s, now, "broken", fpr, fk_refusal_name(refusal));
+        if (!s->prev_refusal) {
+            char extra[64];
+            reason(extra, sizeof extra, fk_refusal_code(refusal));
+            journal_x(s, now, "broken", fpr, fk_refusal_name(refusal), extra);
+        }
         if (refusal != FK_FORMAT)
             goto out;
     }
@@ -616,15 +746,19 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
     if (id) {
         st = prep(s, "UPDATE cert SET version = ?, state = ?, created = ?, expires = ?, pgpid = ?,"
                      " data = ?, updated = ?7, revoked_at = ?, refusal = ?9,"
-                     " refused_since = CASE WHEN ?9 = 0 THEN NULL ELSE coalesce(refused_since, ?7) END"
-                     " WHERE id = ?");
+                     " refused_since = CASE WHEN ?9 = 0 THEN NULL ELSE coalesce(refused_since, ?7) END,"
+                     " served = ?12 WHERE id = ?10");
         sqlite3_bind_int64(st, 10, id);
     } else {
         st = prep(s, "INSERT INTO cert (version, state, created, expires, pgpid, data, updated,"
-                     " revoked_at, refusal, fpr, first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                     " revoked_at, refusal, fpr, first_seen, served)"
+                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
         sqlite3_bind_blob(st, 10, rf->fpr, (int)rf->fpr_len, SQLITE_STATIC);
         sqlite3_bind_int64(st, 11, first_seen);
     }
+    uint8_t served[32];
+    sha256(data, dlen, served);
+    sqlite3_bind_blob(st, 12, served, 32, SQLITE_STATIC);
     sqlite3_bind_int64(st, 8, rf->revoked_at);
     sqlite3_bind_int(st, 9, refusal);
     sqlite3_bind_int(st, 1, rf->version);
@@ -737,6 +871,21 @@ out:
     fk_ring_free(&ring);
     free(old);
     return outcome;
+}
+
+/* FPR judged again, with nothing new: what changes the copy served is in
+ * the journal like any other change, so that a journal's follower misses
+ * none. */
+static void rejudge(struct fk_store *s, const struct fk_rules *rules, const fsq_policy *policy, int64_t now,
+                    const struct fk_fpr *fpr, const char *because)
+{
+    char why[256] = "";
+    enum fk_outcome o = process(s, rules, policy, now, NULL, NULL, 0, fpr, why, sizeof why);
+    if (o == FK_UPDATED || o == FK_FAILED) {
+        char extra[64];
+        reason(extra, sizeof extra, "rejudged");
+        journal_x(s, now, fk_outcome_name(o), fpr, o == FK_FAILED ? why : because, extra);
+    }
 }
 
 /* ----- submission ----- */
@@ -925,10 +1074,8 @@ static long run_batch(struct fk_store *s, const struct fk_rules *rules, const fs
     struct fk_fpr wait[256];
     for (size_t i = 0; i < n_arrived; i++) {
         size_t nw = waiting(s, keyid_of(arrived[i].b, arrived[i].len), wait, 256);
-        for (size_t k = 0; k < nw; k++) {
-            char why[256];
-            process(s, rules, policy, now, NULL, NULL, 0, &wait[k], why, sizeof why);
-        }
+        for (size_t k = 0; k < nw; k++)
+            rejudge(s, rules, policy, now, &wait[k], "an issuer arrived");
     }
     free(arrived);
     return fk_store_reach(s, rules, now) ? changed : -1;
@@ -956,6 +1103,8 @@ static bool end(struct fk_store *s, bool ok)
         fprintf(stderr, "foocks: store: %s\n", err);
         ok = false;
     }
+    if (ok)
+        tree_refresh(s); /* in the same transaction: a reader never waits for it */
     ok = ok && exec(s, "COMMIT");
     if (!ok)
         exec(s, "ROLLBACK");
@@ -1168,10 +1317,8 @@ static void judge_again(struct fk_store *s, const struct fk_rules *rules, const 
         n++;
     }
     sqlite3_finalize(st);
-    for (size_t i = 0; i < n; i++) {
-        char why[256];
-        process(s, rules, policy, now, NULL, NULL, 0, &list[i], why, sizeof why);
-    }
+    for (size_t i = 0; i < n; i++)
+        rejudge(s, rules, policy, now, &list[i], "the rules changed");
     free(list);
 }
 
@@ -1223,7 +1370,8 @@ long fk_store_clean(struct fk_store *s, const struct fk_rules *rules, const fsq_
         int depth = sqlite3_column_int(st, 5), refusal = sqlite3_column_int(st, 7);
         int64_t since = sqlite3_column_int64(st, 6), refused_since = sqlite3_column_int64(st, 8);
         char why[128] = "";
-        switch (letter(state, refusal, expires, depth, now)) {
+        char l = letter(state, refusal, expires, depth, now);
+        switch (l) {
         case 'R':
             if (revoked_at + rules->revoked_retention <= now)
                 snprintf(why, sizeof why, "revoked, its retention over");
@@ -1254,7 +1402,10 @@ long fk_store_clean(struct fk_store *s, const struct fk_rules *rules, const fsq_
         deleted++;
         if (cb)
             cb(ctx, &f, FK_DELETED, why);
-        journal(s, now, "deleted", &f, why);
+        char extra[64];
+        reason(extra, sizeof extra, l == 'R' ? "revoked-retention" : l == 'B' ? "broken-retention"
+                                    : l == 'E' ? "expired-retention" : "unlinked-retention");
+        journal_x(s, now, "deleted", &f, why, extra);
     }
     sqlite3_finalize(st);
     sqlite3_finalize(del);
@@ -1444,7 +1595,7 @@ void fk_store_outbox_result(struct fk_store *s, const struct fk_outbox *o, bool 
                      why && *why ? ")" : "");
         else
             snprintf(detail, sizeof detail, "to %s, after %d tries: %s", o->peer, o->tries + 1, why ? why : "");
-        journal(s, now, delivered ? "passed on" : "dropped", NULL, detail);
+        journal(s, now, delivered ? "passed-on" : "dropped", NULL, detail);
         return;
     }
     st = prep(s, "UPDATE outbox SET tries = tries + 1, next_try = ? WHERE id = ?");
@@ -1462,24 +1613,34 @@ long fk_store_outbox_count(struct fk_store *s)
     return n;
 }
 
-int64_t fk_store_caught_up(struct fk_store *s, const char *peer)
+bool fk_store_followed(struct fk_store *s, const char *source, char journal[33], int64_t *seq)
 {
-    sqlite3_stmt *st = prep(s, "SELECT caught_up FROM peer WHERE host = ?");
-    int64_t t = 0;
+    sqlite3_stmt *st = prep(s, "SELECT journal, seq FROM peer WHERE host = ?");
+    bool found = false;
+    *journal = 0;
+    *seq = 0;
     if (!st)
-        return 0;
-    sqlite3_bind_text(st, 1, peer, -1, SQLITE_STATIC);
-    if (sqlite3_step(st) == SQLITE_ROW)
-        t = sqlite3_column_int64(st, 0);
+        return false;
+    sqlite3_bind_text(st, 1, source, -1, SQLITE_STATIC);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        snprintf(journal, 33, "%s", sqlite3_column_text(st, 0));
+        *seq = sqlite3_column_int64(st, 1);
+        found = true;
+    }
     sqlite3_finalize(st);
-    return t;
+    return found;
 }
 
-void fk_store_set_caught_up(struct fk_store *s, const char *peer, int64_t t)
+void fk_store_set_followed(struct fk_store *s, const char *source, const char *journal, int64_t seq,
+                           int64_t now)
 {
-    sqlite3_stmt *st = prep(s, "INSERT OR REPLACE INTO peer VALUES (?, ?)");
-    sqlite3_bind_text(st, 1, peer, -1, SQLITE_STATIC);
-    sqlite3_bind_int64(st, 2, t);
+    sqlite3_stmt *st = prep(s, "INSERT OR REPLACE INTO peer (host, caught_up, journal, seq) VALUES (?, ?, ?, ?)");
+    if (!st)
+        return;
+    sqlite3_bind_text(st, 1, source, -1, SQLITE_STATIC);
+    sqlite3_bind_int64(st, 2, now);
+    sqlite3_bind_text(st, 3, journal, -1, SQLITE_STATIC);
+    sqlite3_bind_int64(st, 4, seq);
     sqlite3_step(st);
     sqlite3_finalize(st);
 }
@@ -1521,29 +1682,339 @@ bool fk_store_stats(struct fk_store *s, int64_t now, struct fk_stats *out)
     return true;
 }
 
-long fk_store_log(struct fk_store *s, int64_t from, int64_t to, long limit, fk_log_cb cb, void *ctx)
+static long log_rows(struct fk_store *s, sqlite3_stmt *st, fk_log_cb cb, void *ctx)
 {
-    sqlite3_stmt *st = prep(s, "SELECT seq, time, event, fpr, detail FROM journal"
-                               " WHERE time <= ?1 AND time >= ?2 ORDER BY seq DESC LIMIT ?3");
-    if (!st)
-        return -1;
-    sqlite3_bind_int64(st, 1, from);
-    sqlite3_bind_int64(st, 2, to);
-    sqlite3_bind_int64(st, 3, limit);
     long n = 0;
-    while (sqlite3_step(st) == SQLITE_ROW) {
+    while (st && sqlite3_step(st) == SQLITE_ROW) {
         struct fk_fpr f = { 0 };
         int len = sqlite3_column_bytes(st, 3);
         if (len == 20 || len == 32) {
             f.len = (uint8_t)len;
             memcpy(f.b, sqlite3_column_blob(st, 3), (size_t)len);
         }
-        cb(ctx, sqlite3_column_int64(st, 0), sqlite3_column_int64(st, 1), (const char *)sqlite3_column_text(st, 2),
-           f.len ? &f : NULL, (const char *)sqlite3_column_text(st, 4));
+        const unsigned char *status = sqlite3_column_text(st, 5);
+        struct fk_log_entry e = {
+            .seq = sqlite3_column_int64(st, 0),
+            .time = sqlite3_column_int64(st, 1),
+            .event = (const char *)sqlite3_column_text(st, 2),
+            .fpr = f.len ? &f : NULL,
+            .detail = (const char *)sqlite3_column_text(st, 4),
+            .status = status && *status ? (char)*status : 0,
+            .served = sqlite3_column_bytes(st, 6) == 32 ? sqlite3_column_blob(st, 6) : NULL,
+            .extra = (const char *)sqlite3_column_text(st, 7),
+        };
+        cb(ctx, &e);
+        n++;
+    }
+    sqlite3_finalize(st);
+    (void)s;
+    return n;
+}
+
+#define LOG_COLUMNS "SELECT seq, time, event, fpr, detail, status, served, extra FROM journal"
+
+long fk_store_log(struct fk_store *s, int64_t from, int64_t to, long limit, fk_log_cb cb, void *ctx)
+{
+    sqlite3_stmt *st = prep(s, LOG_COLUMNS " WHERE time <= ?1 AND time >= ?2 ORDER BY seq DESC LIMIT ?3");
+    if (!st)
+        return -1;
+    sqlite3_bind_int64(st, 1, from);
+    sqlite3_bind_int64(st, 2, to);
+    sqlite3_bind_int64(st, 3, limit);
+    return log_rows(s, st, cb, ctx);
+}
+
+long fk_store_log_after(struct fk_store *s, int64_t after, long limit, fk_log_cb cb, void *ctx)
+{
+    sqlite3_stmt *st = prep(s, LOG_COLUMNS " WHERE seq > ?1 ORDER BY seq LIMIT ?2");
+    if (!st)
+        return -1;
+    sqlite3_bind_int64(st, 1, after);
+    sqlite3_bind_int64(st, 2, limit);
+    return log_rows(s, st, cb, ctx);
+}
+
+bool fk_store_journal_id(struct fk_store *s, char id[33], int64_t *first_seq, int64_t *last_seq)
+{
+    sqlite3_stmt *st = prep(s, "SELECT (SELECT value FROM meta WHERE key = 'journal'),"
+                               " coalesce((SELECT min(seq) FROM journal), 0),"
+                               " coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'journal'), 0)");
+    bool ok = st && sqlite3_step(st) == SQLITE_ROW && sqlite3_column_bytes(st, 0) == 32;
+    if (ok) {
+        memcpy(id, sqlite3_column_text(st, 0), 32);
+        id[32] = 0;
+        *first_seq = sqlite3_column_int64(st, 1);
+        *last_seq = sqlite3_column_int64(st, 2);
+    }
+    sqlite3_finalize(st);
+    return ok;
+}
+
+/* ----- the fingerprint tree (SPEC § 6.2) ----- */
+
+/* The fingerprints that begin with PREFIX (0 to 6 hex digits, even): from
+ * LO, below HI unless the prefix is all F (no HI then). */
+static bool prefix_range(const char *prefix, uint8_t lo[3], int *lolen, uint8_t hi[3], bool *has_hi)
+{
+    size_t n = strlen(prefix);
+    if (n % 2 || n > 6)
+        return false;
+    for (size_t i = 0; i < n / 2; i++) {
+        unsigned v;
+        if (!isxdigit((unsigned char)prefix[2 * i]) || !isxdigit((unsigned char)prefix[2 * i + 1])
+            || sscanf(prefix + 2 * i, "%2x", &v) != 1)
+            return false;
+        lo[i] = hi[i] = (uint8_t)v;
+    }
+    *lolen = (int)(n / 2);
+    *has_hi = false;
+    for (int i = *lolen - 1; i >= 0; i--)
+        if (hi[i] != 0xFF) {
+            hi[i]++;
+            *has_hi = true;
+            for (int k = i + 1; k < *lolen; k++)
+                hi[k] = 0;
+            break;
+        }
+    return true;
+}
+
+static void hex_to(char *out, const uint8_t *b, size_t n, const char *digits)
+{
+    for (size_t i = 0; i < n; i++) {
+        out[2 * i] = digits[b[i] >> 4];
+        out[2 * i + 1] = digits[b[i] & 15];
+    }
+    out[2 * n] = 0;
+}
+#define UPPER "0123456789ABCDEF"
+#define LOWER "0123456789abcdef"
+
+/* The certificates below PREFIX, in fingerprint order, with their served
+ * copy's SHA-256: ST, prepared by entries_stmt(), bound to PREFIX. */
+static sqlite3_stmt *entries_stmt(struct fk_store *s)
+{
+    return prep(s, "SELECT fpr, served FROM cert WHERE fpr >= ?1 AND fpr < ?2"
+                   " AND length(served) = 32 ORDER BY fpr");
+}
+
+static bool entries_bind(sqlite3_stmt *st, const char *prefix)
+{
+    uint8_t lo[3], hi[3];
+    int lolen;
+    bool has_hi;
+    if (!st || !prefix_range(prefix, lo, &lolen, hi, &has_hi))
+        return false;
+    /* No upper bound (all F): 33 bytes FF, above any fingerprint. A bound
+     * that may be NULL would cost the index: a scan of every certificate
+     * for each leaf. */
+    static const uint8_t above[33] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                                       0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                                       0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+    sqlite3_reset(st);
+    sqlite3_bind_blob(st, 1, lo, lolen, SQLITE_TRANSIENT);
+    if (has_hi)
+        sqlite3_bind_blob(st, 2, hi, lolen, SQLITE_TRANSIENT);
+    else
+        sqlite3_bind_blob(st, 2, above, sizeof above, SQLITE_STATIC);
+    return true;
+}
+
+/* What a recomputation of the tree uses, prepared once. */
+struct tree_stmts {
+    sqlite3_stmt *entries, *children, *put, *del;
+    EVP_MD_CTX *md;
+};
+
+static void tree_put(struct tree_stmts *t, const char *prefix, long long count, const uint8_t h[32])
+{
+    sqlite3_stmt *st = count ? t->put : t->del;
+    sqlite3_reset(st);
+    sqlite3_bind_text(st, 1, prefix, -1, SQLITE_TRANSIENT);
+    if (count) {
+        sqlite3_bind_int64(st, 2, count);
+        sqlite3_bind_blob(st, 3, h, 32, SQLITE_TRANSIENT);
+    }
+    sqlite3_step(st);
+}
+
+/* A leaf: SHA-256 of "<FINGERPRINT> <sha256>\n" for each certificate,
+ * in fingerprint order (fingerprint in upper case, sha256 in lower). */
+static void tree_leaf(struct tree_stmts *t, const char *prefix)
+{
+    if (!entries_bind(t->entries, prefix))
+        return;
+    EVP_DigestInit_ex(t->md, EVP_sha256(), NULL);
+    long long count = 0;
+    while (sqlite3_step(t->entries) == SQLITE_ROW) {
+        char line[64 + 1 + 64 + 2];
+        int fl = sqlite3_column_bytes(t->entries, 0);
+        if (fl > 32)
+            continue;
+        hex_to(line, sqlite3_column_blob(t->entries, 0), (size_t)fl, UPPER);
+        line[2 * fl] = ' ';
+        hex_to(line + 2 * fl + 1, sqlite3_column_blob(t->entries, 1), 32, LOWER);
+        strcat(line, "\n");
+        EVP_DigestUpdate(t->md, line, strlen(line));
+        count++;
+    }
+    uint8_t h[32];
+    unsigned n = 32;
+    EVP_DigestFinal_ex(t->md, h, &n);
+    tree_put(t, prefix, count, h);
+}
+
+/* A node above: SHA-256 of "<PREFIX> <count> <sha256>\n" for each child
+ * not empty, in prefix order; its count is theirs. */
+static void tree_inner(struct tree_stmts *t, const char *prefix)
+{
+    sqlite3_stmt *st = t->children;
+    sqlite3_reset(st);
+    sqlite3_bind_text(st, 1, prefix, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(st, 2, (int)strlen(prefix) + 2);
+    EVP_DigestInit_ex(t->md, EVP_sha256(), NULL);
+    long long count = 0;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        char line[8 + 24 + 64 + 3], hash[65];
+        hex_to(hash, sqlite3_column_blob(st, 2), 32, LOWER);
+        snprintf(line, sizeof line, "%s %lld %s\n", sqlite3_column_text(st, 0), sqlite3_column_int64(st, 1), hash);
+        EVP_DigestUpdate(t->md, line, strlen(line));
+        count += sqlite3_column_int64(st, 1);
+    }
+    uint8_t h[32];
+    unsigned n = 32;
+    EVP_DigestFinal_ex(t->md, h, &n);
+    tree_put(t, prefix, count, h);
+}
+
+#define CHILDREN_SQL "SELECT prefix, count, hash FROM tree WHERE length(prefix) = ?2" \
+                     " AND prefix >= ?1 AND prefix < ?1 || 'G' ORDER BY prefix"
+
+static int by_prefix(const void *a, const void *b)
+{
+    return strcmp(a, b);
+}
+
+/* The leaves the triggers marked, then their ancestors, level by level.
+ * At the end of every write, and before every reading (nothing to do,
+ * then, but to see there is nothing). */
+static void tree_refresh(struct fk_store *s)
+{
+    sqlite3_stmt *st = prep(s, "SELECT prefix FROM tree_dirty WHERE length(prefix) = 6");
+    char (*p)[7] = NULL;
+    size_t n = 0, size = 0;
+    while (st && sqlite3_step(st) == SQLITE_ROW) {
+        if (n == size && !(p = realloc(p, (size = size ? 2 * size : 64) * sizeof *p)))
+            abort();
+        snprintf(p[n++], 7, "%s", sqlite3_column_text(st, 0));
+    }
+    sqlite3_finalize(st);
+    if (!n) {
+        free(p);
+        return;
+    }
+    struct tree_stmts t = {
+        entries_stmt(s),
+        prep(s, CHILDREN_SQL),
+        prep(s, "INSERT OR REPLACE INTO tree VALUES (?, ?, ?)"),
+        prep(s, "DELETE FROM tree WHERE prefix = ?"),
+        EVP_MD_CTX_new(),
+    };
+    if (!t.entries || !t.children || !t.put || !t.del || !t.md)
+        abort();
+    exec(s, "SAVEPOINT tree");
+    for (size_t i = 0; i < n; i++)
+        tree_leaf(&t, p[i]);
+    for (int level = 4; level >= 0; level -= 2) {
+        for (size_t i = 0; i < n; i++)
+            p[i][level] = 0;
+        qsort(p, n, sizeof *p, by_prefix);
+        size_t u = 0;
+        for (size_t i = 0; i < n; i++)
+            if (!u || strcmp(p[u - 1], p[i]))
+                memcpy(p[u++], p[i], sizeof *p);
+        n = u;
+        for (size_t i = 0; i < n; i++)
+            tree_inner(&t, p[i]);
+    }
+    exec(s, "DELETE FROM tree_dirty");
+    exec(s, "RELEASE tree");
+    sqlite3_finalize(t.entries);
+    sqlite3_finalize(t.children);
+    sqlite3_finalize(t.put);
+    sqlite3_finalize(t.del);
+    EVP_MD_CTX_free(t.md);
+    free(p);
+}
+
+bool fk_store_tree_node(struct fk_store *s, const char *prefix, long long *count, uint8_t hash[32])
+{
+    tree_refresh(s);
+    *count = 0;
+    sha256((const uint8_t *)"", 0, hash); /* empty */
+    sqlite3_stmt *st = prep(s, "SELECT count, hash FROM tree WHERE prefix = ?");
+    if (!st)
+        return false;
+    sqlite3_bind_text(st, 1, prefix, -1, SQLITE_STATIC);
+    if (sqlite3_step(st) == SQLITE_ROW && sqlite3_column_bytes(st, 1) == 32) {
+        *count = sqlite3_column_int64(st, 0);
+        memcpy(hash, sqlite3_column_blob(st, 1), 32);
+    }
+    sqlite3_finalize(st);
+    return true;
+}
+
+long fk_store_tree_children(struct fk_store *s, const char *prefix, fk_tree_cb cb, void *ctx)
+{
+    tree_refresh(s);
+    sqlite3_stmt *st = prep(s, CHILDREN_SQL);
+    if (!st)
+        return -1;
+    sqlite3_bind_text(st, 1, prefix, -1, SQLITE_STATIC);
+    sqlite3_bind_int(st, 2, (int)strlen(prefix) + 2);
+    long n = 0;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        cb(ctx, (const char *)sqlite3_column_text(st, 0), sqlite3_column_int64(st, 1), sqlite3_column_blob(st, 2));
         n++;
     }
     sqlite3_finalize(st);
     return n;
+}
+
+long fk_store_tree_entries(struct fk_store *s, const char *prefix, fk_entry_cb cb, void *ctx)
+{
+    sqlite3_stmt *st = entries_stmt(s);
+    if (!entries_bind(st, prefix)) {
+        sqlite3_finalize(st);
+        return -1;
+    }
+    long n = 0;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        struct fk_fpr f = { 0 };
+        f.len = (uint8_t)sqlite3_column_bytes(st, 0);
+        if (f.len != 20 && f.len != 32)
+            continue;
+        memcpy(f.b, sqlite3_column_blob(st, 0), f.len);
+        cb(ctx, &f, sqlite3_column_blob(st, 1));
+        n++;
+    }
+    sqlite3_finalize(st);
+    return n;
+}
+
+bool fk_store_served(struct fk_store *s, const struct fk_fpr *fpr, uint8_t out[32])
+{
+    sqlite3_stmt *st = prep(s, "SELECT served FROM cert WHERE fpr = ?");
+    bool ok = false;
+    if (!st)
+        return false;
+    sqlite3_bind_blob(st, 1, fpr->b, fpr->len, SQLITE_STATIC);
+    if (sqlite3_step(st) == SQLITE_ROW && sqlite3_column_bytes(st, 0) == 32) {
+        memcpy(out, sqlite3_column_blob(st, 0), 32);
+        ok = true;
+    }
+    sqlite3_finalize(st);
+    return ok;
 }
 
 /* LUERB (SPEC § 2): the first that applies of Broken, Revoked, Expired,

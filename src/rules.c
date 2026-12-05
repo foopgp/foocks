@@ -44,6 +44,19 @@ const char *fk_refusal_name(enum fk_refusal r)
     return "?";
 }
 
+/* The same, as a code that does not change: for /pks/log (SPEC § 10). */
+const char *fk_refusal_code(enum fk_refusal r)
+{
+    switch (r) {
+    case FK_ACCEPTED: return "accepted";
+    case FK_BLOCKED: return "blocked";
+    case FK_VERSION: return "version";
+    case FK_INVALID: return "invalid";
+    case FK_FORMAT: return "format";
+    }
+    return "?";
+}
+
 bool fk_fpr_parse(const char *hex, struct fk_fpr *out)
 {
     size_t n = 0;

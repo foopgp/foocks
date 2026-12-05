@@ -361,33 +361,73 @@ struct log_out {
     bool first;
 };
 
-static void log_entry(void *ctx, int64_t seq, int64_t t, const char *event, const struct fk_fpr *fpr,
-                      const char *detail)
+static void hex_lower(FILE *f, const uint8_t *b, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        fprintf(f, "%02x", b[i]);
+}
+
+/* An entry of /pks/log, format 1 (SPEC § 10). */
+static void log_entry(void *ctx, const struct fk_log_entry *e)
 {
     struct log_out *lo = ctx;
+    FILE *f = lo->f;
     char when[32];
-    fk_iso_time(t, when);
-    fprintf(lo->f, "%s\n  {\"seq\": %lld, \"time\": \"%s\", \"event\": ", lo->first ? "" : ",", (long long)seq, when);
-    fk_json_string(lo->f, event);
-    fputs(", \"fingerprint\": ", lo->f);
-    if (fpr) {
-        fputc('"', lo->f);
-        fk_hex(lo->f, fpr->b, fpr->len);
-        fputc('"', lo->f);
+    fk_iso_time(e->time, when);
+    fprintf(f, "%s\n  {\"seq\": %lld, \"time\": \"%s\", \"event\": ", lo->first ? "" : ",", (long long)e->seq, when);
+    fk_json_string(f, e->event);
+    fputs(", \"fingerprint\": ", f);
+    if (e->fpr) {
+        fputc('"', f);
+        fk_hex(f, e->fpr->b, e->fpr->len);
+        fputc('"', f);
     } else {
-        fputs("null", lo->f);
+        fputs("null", f);
     }
-    fputs(", \"detail\": ", lo->f);
-    fk_json_string(lo->f, detail);
-    fputc('}', lo->f);
+    if (e->status)
+        fprintf(f, ", \"status\": \"%c\"", e->status);
+    else
+        fputs(", \"status\": null", f);
+    fputs(", \"sha256\": ", f);
+    if (e->served) {
+        fputc('"', f);
+        hex_lower(f, e->served, 32);
+        fputc('"', f);
+    } else {
+        fputs("null", f);
+    }
+    if (e->extra && *e->extra)
+        fprintf(f, ", %s", e->extra);
+    fputs(", \"detail\": ", f);
+    fk_json_string(f, e->detail);
+    fputc('}', f);
     lo->first = false;
+}
+
+/* The identity and extent of the journal: the members every format-1
+ * answer about it begins with. */
+static void journal_head(struct fk_server *srv, FILE *f)
+{
+    char id[33] = "";
+    int64_t first = 0, last = 0;
+    fk_store_journal_id(srv->store, id, &first, &last);
+    fprintf(f, "{\"format\": 1, \"journal\": \"%s\", \"first_seq\": %lld, \"last_seq\": %lld", id,
+            (long long)first, (long long)last);
 }
 
 static void log_(struct fk_server *srv, const struct fk_request *rq, int64_t now, struct fk_response *rs)
 {
-    int64_t from = now, to = 0;
+    int64_t from = now, to = 0, after = -1;
     long limit = FK_LOG_LIMIT;
     const char *v;
+    if ((v = arg(rq, "after"))) {
+        char *end;
+        after = strtoll(v, &end, 10);
+        if (*end || after < 0 || !*v)
+            return text(rs, 400, "after: not a sequence number");
+        if (arg(rq, "from") || arg(rq, "to"))
+            return text(rs, 400, "after: not with from or to");
+    }
     if ((v = arg(rq, "from")) && !fk_parse_date(v, true, &from))
         return text(rs, 400, "from: not a date (now, YYYY-MM-DD, YYYY-MM-DDTHH:MM:SSZ)");
     if ((v = arg(rq, "to")) && !fk_parse_date(v, false, &to))
@@ -402,9 +442,81 @@ static void log_(struct fk_server *srv, const struct fk_request *rq, int64_t now
     }
     struct out o;
     struct log_out lo = { open_out(&o), true };
-    fputc('[', lo.f);
-    fk_store_log(srv->store, from, to, limit, log_entry, &lo);
-    fputs(lo.first ? "]\n" : "\n]\n", lo.f);
+    journal_head(srv, lo.f);
+    fputs(", \"entries\": [", lo.f);
+    if (after >= 0)
+        fk_store_log_after(srv->store, after, limit, log_entry, &lo);
+    else
+        fk_store_log(srv->store, from, to, limit, log_entry, &lo);
+    fputs(lo.first ? "]}\n" : "\n]}\n", lo.f);
+    finish(rs, &o, 200, "application/json");
+}
+
+/* ----- the fingerprint tree ----- */
+
+struct tree_out {
+    FILE *f;
+    bool first;
+};
+
+static void tree_child(void *ctx, const char *prefix, long long count, const uint8_t hash[32])
+{
+    struct tree_out *to = ctx;
+    fprintf(to->f, "%s\n  {\"prefix\": \"%s\", \"count\": %lld, \"sha256\": \"", to->first ? "" : ",", prefix, count);
+    hex_lower(to->f, hash, 32);
+    fputs("\"}", to->f);
+    to->first = false;
+}
+
+static void tree_entry(void *ctx, const struct fk_fpr *fpr, const uint8_t served[32])
+{
+    struct tree_out *to = ctx;
+    fprintf(to->f, "%s\n  {\"fingerprint\": \"", to->first ? "" : ",");
+    fk_hex(to->f, fpr->b, fpr->len);
+    fputs("\", \"sha256\": \"", to->f);
+    hex_lower(to->f, served, 32);
+    fputs("\"}", to->f);
+    to->first = false;
+}
+
+/* /pks/fingerprints[/AB[/CD[/EF]]] (SPEC § 6.2): a node of the tree, with
+ * its children -- or, at a leaf or when it holds no more than
+ * FK_TREE_PAGE certificates, every certificate below it. */
+static void fingerprints(struct fk_server *srv, const struct fk_request *rq, struct fk_response *rs)
+{
+    const char *p = rq->path + strlen("/pks/fingerprints");
+    char prefix[7] = "";
+    size_t n = 0;
+    while (*p) {
+        if (*p == '/') {
+            p++;
+            continue;
+        }
+        if (n == 6 || !isxdigit((unsigned char)p[0]) || !isxdigit((unsigned char)p[1])
+            || (p[2] && p[2] != '/'))
+            return text(rs, 404, "Not found: /pks/fingerprints/XX/XX/XX, two hex digits a level");
+        prefix[n++] = (char)toupper((unsigned char)p[0]);
+        prefix[n++] = (char)toupper((unsigned char)p[1]);
+        prefix[n] = 0;
+        p += 2;
+    }
+    long long count;
+    uint8_t hash[32];
+    if (!fk_store_tree_node(srv->store, prefix, &count, hash))
+        return text(rs, 500, "the tree cannot be read");
+    struct out o;
+    struct tree_out to = { open_out(&o), true };
+    journal_head(srv, to.f);
+    fprintf(to.f, ", \"prefix\": \"%s\", \"count\": %lld, \"sha256\": \"", prefix, count);
+    hex_lower(to.f, hash, 32);
+    if (n == 6 || count <= FK_TREE_PAGE) {
+        fputs("\", \"entries\": [", to.f);
+        fk_store_tree_entries(srv->store, prefix, tree_entry, &to);
+    } else {
+        fputs("\", \"children\": [", to.f);
+        fk_store_tree_children(srv->store, prefix, tree_child, &to);
+    }
+    fputs(to.first ? "]}\n" : "\n]}\n", to.f);
     finish(rs, &o, 200, "application/json");
 }
 
@@ -552,5 +664,7 @@ void fk_hkp_handle(struct fk_server *srv, const struct fk_request *rq, int64_t n
         return conf(srv, rq, rs);
     if (!strcmp(rq->path, "/pks/log"))
         return log_(srv, rq, now, rs);
+    if (!strcmp(rq->path, "/pks/fingerprints") || !strncmp(rq->path, "/pks/fingerprints/", 18))
+        return fingerprints(srv, rq, rs);
     text(rs, 404, "Not found");
 }

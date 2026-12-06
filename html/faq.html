@@ -53,7 +53,8 @@
      defaults below until it answers, or if it does not). */
   var CONF = { name: "", unlinked_retention: 5184000, revoked_retention: 31536000,
                expired_retention: 63072000, broken_retention: 7776000,
-               assumed_validity: 157680000, log_retention: 7776000, max_depth: 8 };
+               assumed_validity: 157680000, log_retention: 7776000, max_depth: 8,
+               pgpid_only: false };
   var STRINGS = {
     en: {
       page_title: "FAQ — foocks", h1: "Questions and answers",
@@ -76,8 +77,15 @@
          "<ul><li><b>unlinked</b>: kept {unlinked_retention}, then deleted;</li>" +
          "<li><b>expired</b>: kept {expired_retention} after the expiry, then deleted. A certificate that names no expiry is taken as expired {assumed_validity} after its creation: give yours an expiry, and renew it, to keep it alive;</li>" +
          "<li><b>refused</b> from the start: a weak key (DSA, RSA under 2048 bits), no valid self-signature, no user ID left, or a fingerprint on the block list.</li></ul>"],
+        ["What is PGP ID?",
+         "<p>A way of shaping a PGP certificate so that it says, without ambiguity, whose it is. A certificate in PGP ID format has, among its user IDs neither revoked nor expired:</p>" +
+         "<ul><li>exactly one <b>entity identifier</b>: <code>UID:urn:eid:</code> followed by the identifier, <code>u4…</code> made from a civil status or <code>u5…</code> from a place and an instant (<a href=\"/eid/\">create yours</a>);</li>" +
+         "<li>at least one user ID carrying an <b>email address</b>, such as <code>Ada Lovelace &lt;ada@example.org&gt;</code>;</li>" +
+         "<li>a user ID <code>FN:</code> followed by the <b>name</b>, as in a vCard: <code>FN:Ada Lovelace</code>.</li></ul>" +
+         "<p>The identifier tells apart two people of the same name, and one person's certificate from someone else's: two certificates carrying the same one are a collision. It is the identifier user ID that people certify, since it is the one that says who: on a certificate in PGP ID format, certifications on its other user IDs are not kept. The user IDs follow the vCard properties (<code>FN:</code>, <code>UID:</code>), so that a certificate becomes a contact card as it is (<a href=\"/pgp2vcard.html\">PGP → vCard</a>).</p>" +
+         "<p>This server {pgpid_only}.</p>"],
         ["How does my certificate become linked?",
-         "<p>Have someone whose certificate is linked certify one of your user IDs, after checking that it is yours, then publish your certificate with that certification. It is linked one step further than its certifier.</p>"],
+         "<p>Have someone whose certificate is linked certify one of your user IDs (your entity identifier, if your certificate is in PGP ID format), after checking that it is yours, then publish your certificate with that certification. It is linked one step further than its certifier.</p>"],
         ["What do the letters and colours mean?",
          "<p><span class=\"st st-L\">L</span> linked to a trust root · <span class=\"st st-U\">U</span> unlinked · <span class=\"st st-E\">E</span> expired · <span class=\"st st-R\">R</span> revoked by its holder · <span class=\"st st-B\">B</span> broken: no user ID left, for instance, until its holder mends it.</p>"],
         ["What is a collision?",
@@ -86,7 +94,8 @@
          "<p>In the <a href=\"/spec.html\">specification</a>: the lookups and the paths <code>/pks/*</code> (<a href=\"/spec.html#6\">§ 6</a>, <a href=\"/spec.html#6.1\">§ 6.1</a>), the fingerprint tree (<a href=\"/spec.html#6.2\">§ 6.2</a>), the journal (<a href=\"/spec.html#10.1\">§ 10.1</a>), the configuration (<a href=\"/spec.html#11\">§ 11</a>). This server's configuration: <a href=\"/pks/conf\">/pks/conf</a>.</p>"]
       ],
       units: { year: ["year", "years"], month: ["month", "months"], day: ["day", "days"], hour: ["hour", "hours"] },
-      none: "never", unnamed: "whoever runs it"
+      none: "never", unnamed: "whoever runs it",
+      pgpid_yes: "keeps certificates in PGP ID format only", pgpid_no: "accepts other certificates as well"
     },
     fr: {
       page_title: "FAQ — foocks", h1: "Questions et réponses",
@@ -109,8 +118,15 @@
          "<ul><li><b>non liés</b> : gardés {unlinked_retention}, puis supprimés ;</li>" +
          "<li><b>expirés</b> : gardés {expired_retention} après l'expiration, puis supprimés. Un certificat qui ne fixe aucune expiration est tenu pour expiré {assumed_validity} après sa création : donnez une expiration au vôtre, et renouvelez-la, pour le garder en vie ;</li>" +
          "<li><b>refusés</b> d'emblée : une clé faible (DSA, RSA de moins de 2048 bits), aucune auto-signature valide, plus aucune identité, ou une empreinte sur la liste de blocage.</li></ul>"],
+        ["Qu'est-ce que PGP ID ?",
+         "<p>Une façon de former un certificat PGP pour qu'il dise sans ambiguïté à qui il appartient. Un certificat au format PGP ID a, parmi ses identités ni révoquées ni expirées :</p>" +
+         "<ul><li>exactement un <b>identifiant d'entité</b> : <code>UID:urn:eid:</code> suivi de l'identifiant, <code>u4…</code> fabriqué depuis un état civil ou <code>u5…</code> depuis un lieu et un instant (<a href=\"/eid/\">créez le vôtre</a>) ;</li>" +
+         "<li>au moins une identité portant une <b>adresse courriel</b>, comme <code>Ada Lovelace &lt;ada@example.org&gt;</code> ;</li>" +
+         "<li>une identité <code>FN:</code> suivie du <b>nom</b>, comme dans une vCard : <code>FN:Ada Lovelace</code>.</li></ul>" +
+         "<p>L'identifiant distingue deux homonymes, et le certificat d'une personne de celui de quelqu'un d'autre : deux certificats qui portent le même sont en collision. C'est l'identité de l'identifiant que l'on certifie, puisque c'est elle qui dit qui : sur un certificat au format PGP ID, les certifications de ses autres identités ne sont pas gardées. Les identités suivent les propriétés vCard (<code>FN:</code>, <code>UID:</code>), si bien qu'un certificat devient tel quel une carte de contact (<a href=\"/pgp2vcard.html\">PGP → vCard</a>).</p>" +
+         "<p>Ce serveur {pgpid_only}.</p>"],
         ["Comment mon certificat devient-il lié ?",
-         "<p>Faites certifier l'une de vos identités par quelqu'un dont le certificat est lié, après qu'il a vérifié qu'elle est bien la vôtre, puis publiez votre certificat avec cette certification. Il est lié une étape plus loin que son certificateur.</p>"],
+         "<p>Faites certifier l'une de vos identités (votre identifiant d'entité, si votre certificat est au format PGP ID) par quelqu'un dont le certificat est lié, après qu'il a vérifié qu'elle est bien la vôtre, puis publiez votre certificat avec cette certification. Il est lié une étape plus loin que son certificateur.</p>"],
         ["Que veulent dire les lettres et les couleurs ?",
          "<p><span class=\"st st-L\">L</span> lié à une racine de confiance · <span class=\"st st-U\">U</span> non lié · <span class=\"st st-E\">E</span> expiré · <span class=\"st st-R\">R</span> révoqué par son détenteur · <span class=\"st st-B\">B</span> cassé : plus aucune identité, par exemple, jusqu'à ce que son détenteur le répare.</p>"],
         ["Qu'est-ce qu'une collision ?",
@@ -119,7 +135,8 @@
          "<p>Dans la <a href=\"/spec.html\">spécification</a> (en anglais) : les recherches et les chemins <code>/pks/*</code> (<a href=\"/spec.html#6\">§ 6</a>, <a href=\"/spec.html#6.1\">§ 6.1</a>), l'arbre des empreintes (<a href=\"/spec.html#6.2\">§ 6.2</a>), le journal (<a href=\"/spec.html#10.1\">§ 10.1</a>), la configuration (<a href=\"/spec.html#11\">§ 11</a>). La configuration de ce serveur : <a href=\"/pks/conf\">/pks/conf</a>.</p>"]
       ],
       units: { year: ["an", "ans"], month: ["mois", "mois"], day: ["jour", "jours"], hour: ["heure", "heures"] },
-      none: "jamais", unnamed: "celui qui l'exploite"
+      none: "jamais", unnamed: "celui qui l'exploite",
+      pgpid_yes: "ne garde que des certificats au format PGP ID", pgpid_no: "accepte aussi les autres certificats"
     }
   };
   function escape(s) {
@@ -143,6 +160,7 @@
     return html.replace(/\{(\w+)\}/g, function (m, k) {
       if (k === "name") return CONF.name ? "<b>" + escape(CONF.name) + "</b>" : dict.unnamed;
       if (k === "max_depth") return escape(CONF.max_depth);
+      if (k === "pgpid_only") return CONF.pgpid_only ? dict.pgpid_yes : dict.pgpid_no;
       return k in CONF ? duration(CONF[k], dict) : m;
     });
   }

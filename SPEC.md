@@ -547,7 +547,7 @@ deletes nothing by itself.
 
 foocks keeps its own journal, in the store, not through syslog: it serves it
 (`/pks/log`, § 6.1) and deletes its entries after `log_retention` (default 3
-years). One entry per event: submission (new / updated / unchanged / refused
+months). One entry per event: submission (new / updated / unchanged / refused
 + reason / failed + the backend's message); collision, `email` or `eid`,
 on two certificates whatever their status, with both of them and their
 status (`email: <fingerprint> (L) with <fingerprint> (R)`), looked for
@@ -556,17 +556,20 @@ the mail a collision of two Linked certificates calls for (§ 8) can be
 sent to all of them; linked at depth N, unlinked; broken
 (+ reason), mended; deletion by the rules (+ reason); removal from the
 backend by another program; mail sent (kind, recipient fingerprint);
-submission passed on to a peer; catching up with a peer. Certificates are named by their fingerprints (v4 or v6) only:
-no user ID, no email address, no client IP address. A forgotten certificate
+submission passed on to a peer; catching up with a peer; at `debug` only,
+each certificate a lookup (`op=get`, `op=index`, `op=vindex`) found, or
+that it found none -- never what was searched. Certificates are named by
+their fingerprints (v4 or v6) only: no user ID, no email address, no client
+IP address. A forgotten certificate
 (§ 5.2) loses its packets, not the trace of its fingerprint in the journal.
 
 A fingerprint names a person's certificate: the journal is personal data
 under the GDPR. The CNIL recommends keeping logs 6 months to 1 year, and up
 to 3 years where it is justified and documented (deliberation 2021-122 of
-2021-10-14). The 3 years are justified here: the journal is how peers catch
-up, a new server included (§ 9.2), and a web of trust is audited over years
-(who certified whom, when a collision arose, when a certificate went out);
-it holds fingerprints and events only, nothing else of the person.
+2021-10-14). 3 months are enough here: a follower further behind, or a new
+server, walks the fingerprint tree (§ 6.2, § 9.3), which lists every
+certificate served, and needs no older entry. The journal holds
+fingerprints and events only, nothing else of the person.
 
 A summary to the admins every `report_period` (default 7 days).
 
@@ -581,6 +584,7 @@ the lower, the more serious. `error` and `warn` are taken for `err` and
 | `warning` | `collision` of two Linked certificates; `broken`; `dropped` |
 | `notice` | `new`, `updated`, `refused`, `deleted`, `removed`, `linked`, `unlinked`, `mended`; any other `collision` |
 | `info` | `unchanged`, `passed-on`, `caught-up` |
+| `debug` | `looked-up` |
 
 An `info` or `debug` entry never changes the copy served. `log_level`
 (default `info`) is the least serious level kept: `notice` leaves out the
@@ -616,7 +620,8 @@ not know**. A change that would break a reader gets another format number.
 - Events: `new`, `updated`, `unchanged`, `refused`, `failed` (a
   submission); `deleted` (by the rules), `removed` (from the backend, by
   another program); `linked`, `unlinked`; `broken`, `mended`; `collision`;
-  `passed-on`, `dropped` (§ 9.2); `caught-up` (§ 9.3).
+  `passed-on`, `dropped` (§ 9.2); `caught-up` (§ 9.3); `looked-up`
+  (`debug`, § 10).
 - Members of some events, as data: `reason`, a code -- `blocked`,
   `version`, `invalid`, `format`, `no-uid` (`broken`); `revoked-retention`,
   `broken-retention`, `expired-retention`, `unlinked-retention`

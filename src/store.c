@@ -356,6 +356,8 @@ static int event_level(const char *event)
         return FK_WARNING;
     if (!strcmp(event, "unchanged") || !strcmp(event, "passed-on") || !strcmp(event, "caught-up"))
         return FK_INFO;
+    if (!strcmp(event, "looked-up"))
+        return FK_DEBUG;
     return FK_NOTICE;
 }
 

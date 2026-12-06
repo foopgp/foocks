@@ -164,14 +164,15 @@ static const struct directive table[] = {
       "How long a Broken certificate (every user ID revoked, or no longer in\n"
       "PGP ID format under pgpid_only) is kept, as it is, for its holder to\n"
       "mend (SPEC § 5.2)." },
-    { "log_retention", DURATION, AT(log_retention), "3 years", 0,
+    { "log_retention", DURATION, AT(log_retention), "3 months", 0,
       "How long the journal keeps its entries (SPEC § 10)." },
     { "log_level", LEVEL, AT(log_level), "info", 0,
       "The least serious entries the journal keeps (SPEC § 10), by syslog's\n"
-      "levels: err, warning, notice, info or debug, or 0 to 7. notice leaves\n"
-      "out the unchanged submissions, the passed-on and the caught-up; the\n"
-      "entries at notice or above are kept whatever it says, as a follower\n"
-      "needs every change. foocks-sync: what it sends to syslog." },
+      "levels: err, warning, notice, info or debug, or 0 to 7. debug adds\n"
+      "each certificate a lookup found; notice leaves out the unchanged\n"
+      "submissions, the passed-on and the caught-up; the entries at notice\n"
+      "or above are kept whatever it says, as a follower needs every\n"
+      "change. foocks-sync: what it sends to syslog." },
     { "peer", PEERS, AT(peer), "", SERVER,
       "The peers, hkp://HOST[:PORT] or hkps://HOST[:PORT]; 'peer += URL' adds\n"
       "one. The submissions that change the store are passed on to them\n"

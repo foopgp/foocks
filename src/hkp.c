@@ -168,7 +168,19 @@ static int searches(struct fk_server *srv, const struct fk_request *rq, struct f
 
 /* ----- lookups ----- */
 
-static void op_get(struct fk_server *srv, const struct fk_request *rq, struct fk_response *rs)
+/* The journal, at debug (§ 10): one entry per certificate a lookup found,
+ * one without when it found none. Never what was searched. */
+static void looked_up(struct fk_server *srv, int64_t now, const char *op, const struct fk_fpr *all, size_t n)
+{
+    char detail[32];
+    snprintf(detail, sizeof detail, "op=%s%s", op, n ? "" : ", nothing found");
+    if (!n)
+        fk_store_journal(srv->store, now, "looked-up", NULL, detail);
+    for (size_t i = 0; i < n; i++)
+        fk_store_journal(srv->store, now, "looked-up", &all[i], detail);
+}
+
+static void op_get(struct fk_server *srv, const struct fk_request *rq, int64_t now, struct fk_response *rs)
 {
     struct fk_fpr all[FK_MULTI_SEARCH * 4];
     size_t n;
@@ -177,6 +189,7 @@ static void op_get(struct fk_server *srv, const struct fk_request *rq, struct fk
     rs->multi_search = true;
     if (bad)
         return text(rs, bad, why);
+    looked_up(srv, now, "get", all, n);
     if (!n)
         return text(rs, 404, "No certificate found");
     struct out o;
@@ -486,6 +499,7 @@ static void op_index(struct fk_server *srv, const struct fk_request *rq, int64_t
     int bad = searches(srv, rq, all, &n, sizeof all / sizeof *all, &why);
     if (bad)
         return text(rs, bad, why);
+    looked_up(srv, now, arg(rq, "op"), all, n);
     if (!n)
         return text(rs, 404, "No certificate found");
     const char *options = arg(rq, "options");
@@ -989,7 +1003,7 @@ void fk_hkp_handle(struct fk_server *srv, const struct fk_request *rq, int64_t n
         if (!op)
             return text(rs, 400, "no op");
         if (!strcmp(op, "get"))
-            return op_get(srv, rq, rs);
+            return op_get(srv, rq, now, rs);
         if (!strcmp(op, "index") || !strcmp(op, "vindex"))
             return op_index(srv, rq, now, rs);
         if (!strcmp(op, "photo"))

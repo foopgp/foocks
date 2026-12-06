@@ -264,7 +264,9 @@ int main(int argc, char **argv)
     CHECK(depth(s, "H8") == 8 && depth(s, "COLL2") == 1, "the linked stay, years later");
     CHECK(tree_consistent(s), "the fingerprint tree, years later");
     /* Three years of journal: the submission's entries are gone. */
+    rules.log_retention = 3 * 365 * DAY;
     fk_store_clean(s, &rules, policy, t0 + 3 * 365 * DAY + DAY, NULL, NULL);
+    rules.log_retention = 90 * DAY;
     struct count all = { NULL, 0, 0 };
     fk_store_log(s, t0 + 4 * 365 * DAY, 0, FK_DEBUG, 1000000, counting, &all);
     CHECK(all.n > 0 && all.oldest >= t0 + DAY, "journal: entries older than log_retention go");

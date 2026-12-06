@@ -1,3 +1,16 @@
+foocks (0.0.4-1) unstable; urgency=medium
+
+  [ Mnêmê ]
+  * index.html: the language switch works again; name: the full host name
+  * debian: Depends libjs-milligram, served by foocksd under /javascript/
+  * journal: syslog's levels, log_level, /pks/log?minlvl=
+  * rules: no live user ID, Broken whatever pgpid_only
+  * assumed_validity: an expiry lent to certificates without one
+  * pages: the FAQ and the specification, served by foocksd
+  * debian: Build-Depends cmark-gfm, for spec.html
+
+ -- jjbrucker <jjbrucker@foopgp.org>  Sun, 06 Dec 2026 08:46:35 +0100
+
 foocks (0.0.3-1) unstable; urgency=medium
 
   * New upstream release 0.0.3:

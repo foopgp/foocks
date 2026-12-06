@@ -139,6 +139,9 @@ is written, never above `notice`: what changes the copy served stays in
 the journal. foocks-sync sends each entry to syslog at its level and
 masks the rest (`setlogmask`); its run summary is a notice when something
 changed, info otherwise.
+foocksd's own messages go to stderr; under systemd (`JOURNAL_STREAM`
+set) each line begins with `<N>`, its level (sd-daemon(3)), so that
+`journalctl -p warning -u foocks` shows the warnings and errors only.
 
 Reachability (0.0.2, schema 3) is kept up to date from what changed, as
 breadth-first distances under changes (Ramalingam and Reps): triggers note

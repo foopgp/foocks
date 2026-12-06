@@ -116,3 +116,12 @@ const char *fk_level_name(int level)
 {
     return level >= FK_EMERG && level <= FK_DEBUG ? levels[level] : "?";
 }
+
+const char *fk_prio(int level)
+{
+    static const char *const prio[] = { "<0>", "<1>", "<2>", "<3>", "<4>", "<5>", "<6>", "<7>" };
+    static int journal = -1;
+    if (journal < 0)
+        journal = getenv("JOURNAL_STREAM") != NULL;
+    return journal && level >= FK_EMERG && level <= FK_DEBUG ? prio[level] : "";
+}

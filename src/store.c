@@ -267,7 +267,7 @@ static sqlite3_stmt *prep(struct fk_store *s, const char *sql)
 {
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(s->db, sql, -1, &st, NULL) != SQLITE_OK) {
-        fprintf(stderr, "foocks: store: %s: %s\n", sql, sqlite3_errmsg(s->db));
+        fprintf(stderr, "%sfoocks: store: %s: %s\n", fk_prio(FK_ERR), sql, sqlite3_errmsg(s->db));
         return NULL;
     }
     return st;
@@ -278,7 +278,7 @@ static bool exec(struct fk_store *s, const char *sql)
     char *msg = NULL;
     if (sqlite3_exec(s->db, sql, NULL, NULL, &msg) == SQLITE_OK)
         return true;
-    fprintf(stderr, "foocks: store: %s: %s\n", sql, msg ? msg : "?");
+    fprintf(stderr, "%sfoocks: store: %s: %s\n", fk_prio(FK_ERR), sql, msg ? msg : "?");
     sqlite3_free(msg);
     return false;
 }
@@ -1210,7 +1210,7 @@ static bool begin(struct fk_store *s)
     if (!exec(s, "BEGIN IMMEDIATE"))
         return false;
     if (!fk_backend_lock(s->be, err, sizeof err)) {
-        fprintf(stderr, "foocks: store: %s\n", err);
+        fprintf(stderr, "%sfoocks: store: %s\n", fk_prio(FK_ERR), err);
         exec(s, "ROLLBACK");
         return false;
     }
@@ -1223,7 +1223,7 @@ static bool end(struct fk_store *s, bool ok)
 {
     char err[512];
     if (ok && !fk_backend_commit(s->be, err, sizeof err)) {
-        fprintf(stderr, "foocks: store: %s\n", err);
+        fprintf(stderr, "%sfoocks: store: %s\n", fk_prio(FK_ERR), err);
         ok = false;
     }
     if (ok)

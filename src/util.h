@@ -40,4 +40,8 @@ enum { FK_EMERG, FK_ALERT, FK_CRIT, FK_ERR, FK_WARNING, FK_NOTICE, FK_INFO, FK_D
 int fk_level_parse(const char *s);
 const char *fk_level_name(int level);
 
+/* "<N>" to begin a line to stderr at LEVEL when stderr is the systemd
+ * journal (sd-daemon(3)): journalctl -p sorts it then. "" otherwise. */
+const char *fk_prio(int level);
+
 #endif /* FOOCKS_UTIL_H */

@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "template.h"
+#include "util.h"
 
 /* ---------- value construction --------------------------------------- */
 
@@ -542,13 +543,13 @@ static int render_range(const char *begin, const char *end,
 		if (raw) {
 			if (p + 2 >= end || p[0] != '}' || p[1] != '}' ||
 					p[2] != '}') {
-				fprintf(stderr, "foocks: template: malformed {{{...}}} tag\n");
+				fprintf(stderr, "%sfoocks: template: malformed {{{...}}} tag\n", fk_prio(FK_WARNING));
 				return -1;
 			}
 			p += 3;
 		} else {
 			if (p + 1 >= end || p[0] != '}' || p[1] != '}') {
-				fprintf(stderr, "foocks: template: malformed {{...}} tag\n");
+				fprintf(stderr, "%sfoocks: template: malformed {{...}} tag\n", fk_prio(FK_WARNING));
 				return -1;
 			}
 			p += 2;
@@ -560,7 +561,7 @@ static int render_range(const char *begin, const char *end,
 			const char *body_end = find_section_end(p, name,
 					name_len);
 			if (body_end == NULL) {
-				fprintf(stderr, "foocks: template: unmatched section %.*s\n",
+				fprintf(stderr, "%sfoocks: template: unmatched section %.*s\n", fk_prio(FK_WARNING),
 					(int) name_len, name);
 				return -1;
 			}
@@ -615,7 +616,7 @@ char *tmpl_load_file(const char *path)
 	}
 	f = fopen(path, "r");
 	if (f == NULL) {
-		fprintf(stderr, "foocks: template: could not open %s\n", path);
+		fprintf(stderr, "%sfoocks: template: could not open %s\n", fk_prio(FK_WARNING), path);
 		return NULL;
 	}
 	if (fseek(f, 0, SEEK_END) != 0) {

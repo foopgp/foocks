@@ -124,7 +124,10 @@ live uid, and any of them counts for reachability.
 
 A certification is kept when its issuer's certificate is on the server and
 the signature verifies. One certification per issuer and uid: the latest
-(a later revocation of it replaces it).
+(a later revocation of it replaces it). A certification dated more than
+four hours ahead of the server's clock is not kept: dated in the future,
+it would always pass for the latest. Once its date has come, it can be
+submitted again.
 
 A certification whose issuer is not on the server is kept **unverified** and
 not counted for reachability. It is verified when the issuer's certificate
@@ -133,8 +136,19 @@ arrives, and dropped if it fails. If the issuer does not arrive within
 dropped.
 
 The number of certifications per uid has a ceiling (`max_certs_per_uid`,
-512 as in onak-foopgp); past it, the oldest go first. There is **no** ceiling
-on the size of a submission: the rules above bound a certificate's size.
+255). Past it, those whose issuer has the worst status go first: Broken,
+Revoked, Expired (§ 2), then those whose issuer is absent, then
+Unlinked, and Linked last; the oldest first among equals. A certification
+that arrives is ranked with the others, so it may not be kept at all.
+Certifications from throwaway keys are absent or Unlinked: however many
+they are, they never push out the certifications of Linked issuers. A
+revocation of a certification ranks as its issuer, like the certification
+it replaces.
+
+The ranking uses the statuses known when the certificate is judged; a
+certification dropped is gone from the stored copy, until it is submitted
+again. There is **no** ceiling on the size of a submission: the rules above
+bound a certificate's size.
 
 ### 3.4 Block list
 

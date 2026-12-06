@@ -132,9 +132,18 @@ an issuer found by a subkey.
 A cleaning run judges a certificate again only when needed: all of them
 when the rules that decide what is kept change (their hash is in the
 index, with `FK_RULES_VERSION`, raised when the code's own rules change:
-2 for `no-uid`, in 0.0.4), otherwise those holding a certification whose issuer has not come
+2 for `no-uid`, in 0.0.4; 3 for the ranked ceiling and the clock skew,
+in 0.0.5), otherwise those holding a certification whose issuer has not come
 within the grace period. The certificates whose retention may be over come
 through indexes on their dates (schema 3), not by reading them all.
+
+The ceiling per uid (SPEC § 3.3) ranks a certification by its issuer's
+status. Linked or not comes from the walk, which itself rests on the
+certifications kept: rather than iterate, a submission reads the issuers'
+depth as stored (`bring_issuers`), from the last walk. A status that
+changes later does not bring back what was dropped; the next submission of
+the certificate ranks again. `fk_rules_apply` on a ring alone takes the
+depths the caller left in it (-1 at first: everything Unlinked).
 
 The journal's entries carry their level (schema 4, SPEC § 10), so that
 `/pks/log?minlvl=` is a condition on a column; the entries from before

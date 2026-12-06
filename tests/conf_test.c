@@ -60,7 +60,7 @@ int main(void)
     /* Defaults, and a missing directory. */
     fk_conf_init(&c);
     CHECK(fk_conf_load_dir(&c, "/nonexistent/foocks", err, sizeof err), "missing directory is no error");
-    CHECK(c.max_depth == 8 && c.max_certs_per_uid == 512, "numeric defaults");
+    CHECK(c.max_depth == 8 && c.max_certs_per_uid == 255, "numeric defaults");
     CHECK(c.unlinked_retention == 60 * 86400, "unlinked_retention 2 months");
     CHECK(c.expired_retention == 2 * 365 * 86400 && c.revoked_retention == 365 * 86400, "retentions");
     CHECK(c.log_retention == 90 * 86400, "log retention");

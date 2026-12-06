@@ -139,8 +139,9 @@ static const struct directive table[] = {
       "uid (SPEC § 3.1: against user ID flooding). 0: no limit." },
     { "max_attributes_per_cert", UINT, AT(max_attributes_per_cert), "4", 0,
       "User attributes (photos) kept per certificate (SPEC § 3.1). 0: none." },
-    { "max_certs_per_uid", UINT, AT(max_certs_per_uid), "512", 0,
-      "Certifications kept per uid; past it, the oldest go (SPEC § 3.3)." },
+    { "max_certs_per_uid", UINT, AT(max_certs_per_uid), "255", 0,
+      "Certifications kept per uid; past it, those of the worst issuers go\n"
+      "(Broken, Revoked, Expired, absent, Unlinked), the oldest first (SPEC § 3.3)." },
     { "max_packet_size", UINT, AT(max_packet_size), "32768", 0,
       "Largest packet kept, in bytes (SPEC § 3.1, after\n"
       "draft-dkg-openpgp-abuse-resistant-keystore § 4.1, raised for the\n"

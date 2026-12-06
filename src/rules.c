@@ -20,7 +20,7 @@ void fk_rules_default(struct fk_rules *r)
 {
     memset(r, 0, sizeof *r);
     r->max_depth = 8;
-    r->max_certs_per_uid = 512;
+    r->max_certs_per_uid = 255;
     r->max_uids = 32;
     r->max_attributes = 4;
     r->max_packet_size = 32768;
@@ -371,11 +371,36 @@ static bool same_issuer(const struct fk_entry *e, size_t a, size_t b)
     return x->issuer_len == y->issuer_len && !memcmp(x->issuer, y->issuer, x->issuer_len);
 }
 
+/* The status of a certification's issuer (§ 2), worst first: what goes first
+ * past the ceiling per uid (§ 3.3). */
+enum issuer_class { IC_BROKEN, IC_REVOKED, IC_EXPIRED, IC_ABSENT, IC_UNLINKED, IC_LINKED };
+
+static enum issuer_class issuer_class(const struct fk_ring *ring, size_t j, const struct fk_rules *rules,
+                                      int64_t now)
+{
+    if (j == FK_NONE)
+        return IC_ABSENT;
+    const struct fk_entry *x = &ring->e[j];
+    if (x->refusal != FK_ACCEPTED)
+        return IC_BROKEN;
+    if (x->facts->state == FSQ_REVOKED)
+        return IC_REVOKED;
+    int64_t expires = x->facts->expires;
+    if (!expires && rules->assumed_validity) /* the expiry lent (§ 5.2) */
+        expires = x->facts->created + rules->assumed_validity;
+    if (x->facts->state == FSQ_EXPIRED || (expires > 0 && expires <= now))
+        return IC_EXPIRED;
+    return x->depth >= 0 ? IC_LINKED : IC_UNLINKED;
+}
+
 static void judge_certifications(struct fk_ring *ring, size_t i, const fsq_policy *policy, int64_t now,
                                  const struct fk_rules *rules)
 {
     struct fk_entry *e = &ring->e[i];
     const struct fsq_facts *f = e->facts;
+    uint8_t *class = calloc(f->n_certifications ? f->n_certifications : 1, 1);
+    if (!class)
+        abort();
 
     for (size_t n = 0; n < f->n_certifications; n++) {
         const struct fsq_certification *c = &f->certifications[n];
@@ -385,11 +410,15 @@ static void judge_certifications(struct fk_ring *ring, size_t i, const fsq_polic
          * uid of another. */
         if (!e->keep_uid[c->uid] || f->uids[c->uid].revoked)
             continue;
+        /* § 3.3: not dated in the future, past the clock skew allowed. */
+        if (c->created > now + FK_CLOCK_SKEW)
+            continue;
         if (e->pgpid && c->uid != e->eid_uid)
             continue;
         size_t j = fk_ring_find(ring, c->issuer, c->issuer_len);
         if (j == i)
             continue;
+        class[n] = (uint8_t)issuer_class(ring, j, rules, now);
         if (j == FK_NONE || ring->e[j].refusal != FK_ACCEPTED) {
             e->keep[n] = FK_UNVERIFIED; /* issuer absent: § 3.3 */
             continue;
@@ -424,22 +453,26 @@ static void judge_certifications(struct fk_ring *ring, size_t i, const fsq_polic
         }
     }
 
-    /* The ceiling per uid: the oldest go first. */
+    /* The ceiling per uid: the worst issuer first (Broken, Revoked,
+     * Expired, absent, Unlinked, Linked), the oldest first among equals. */
     for (size_t u = 0; u < f->n_uids; u++) {
         for (;;) {
-            size_t count = 0, oldest = FK_NONE;
+            size_t count = 0, worst = FK_NONE;
             for (size_t n = 0; n < f->n_certifications; n++) {
                 if (e->keep[n] == FK_DROP || f->certifications[n].uid != u)
                     continue;
                 count++;
-                if (oldest == FK_NONE || f->certifications[n].created < f->certifications[oldest].created)
-                    oldest = n;
+                if (worst == FK_NONE || class[n] < class[worst]
+                    || (class[n] == class[worst]
+                        && f->certifications[n].created < f->certifications[worst].created))
+                    worst = n;
             }
             if (count <= rules->max_certs_per_uid)
                 break;
-            e->keep[oldest] = FK_DROP;
+            e->keep[worst] = FK_DROP;
         }
     }
+    free(class);
 }
 
 void fk_rules_apply(struct fk_ring *ring, const struct fk_rules *rules,
@@ -455,7 +488,7 @@ void fk_rules_apply_to(struct fk_ring *ring, const struct fk_rules *rules,
         struct fk_entry *e = &ring->e[i];
         entry_clear(e);
         e->facts = fsq_cert_facts(e->cert, policy, now);
-        e->depth = -1;
+        /* depth stays: the issuers' Linked or Unlinked, for the ceiling. */
     }
     index_build(ring);
     for (size_t i = 0; i < ring->n; i++) {

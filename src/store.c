@@ -490,7 +490,7 @@ static sqlite3_int64 load(struct fk_store *s, const uint8_t *fpr, size_t len, fs
  * FACTS, from the store, each once. */
 static void bring_issuers(struct fk_store *s, struct fk_ring *ring, const struct fsq_facts *f)
 {
-    sqlite3_stmt *st = prep(s, "SELECT c.id, c.data FROM key k JOIN cert c ON c.id = k.cert"
+    sqlite3_stmt *st = prep(s, "SELECT c.id, c.data, coalesce(c.depth, -1) FROM key k JOIN cert c ON c.id = k.cert"
                                " WHERE k.keyid = ? AND k.is_primary = 1");
     if (!st)
         return;
@@ -515,8 +515,10 @@ static void bring_issuers(struct fk_store *s, struct fk_ring *ring, const struct
             seen[n_seen++] = id;
             struct one o = { NULL };
             fsq_parse(sqlite3_column_blob(st, 1), (size_t)sqlite3_column_bytes(st, 1), take_one, &o);
-            if (o.cert)
-                fk_ring_take(ring, o.cert);
+            if (!o.cert)
+                continue;
+            fk_ring_take(ring, o.cert);
+            ring->e[ring->n - 1].depth = sqlite3_column_int(st, 2); /* Linked or not, for § 3.3 */
         }
     }
     free(seen);

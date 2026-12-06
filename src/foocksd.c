@@ -410,12 +410,12 @@ static bool load(void)
     struct fk_fprlist bl;
     fk_conf_init(&c);
     if (!fk_conf_load_dir(&c, conf_dir, err, sizeof err) || !fk_conf_blocklist(&c, &bl, err, sizeof err)) {
-        fprintf(stderr, "foocksd: Error: %s\n", err);
+        fprintf(stderr, "%sfoocksd: Error: %s\n", fk_prio(FK_ERR), err);
         fk_conf_free(&c);
         return false;
     }
     if (conf.store && strcmp(conf.store, c.store))
-        fprintf(stderr, "foocksd: Warning: store changed: restart to use it\n");
+        fprintf(stderr, "%sfoocksd: Warning: store changed: restart to use it\n", fk_prio(FK_WARNING));
     fk_conf_free(&conf);
     free(blocked.v);
     conf = c;
@@ -432,12 +432,15 @@ static bool load(void)
         char path[4200];
         snprintf(path, sizeof path, "%s/key_index.html", conf.templates);
         if (!(index_template = tmpl_load_file(path)))
-            fprintf(stderr, "foocksd: Warning: %s unreadable: op=index answers plain text\n", path);
+            fprintf(stderr, "%sfoocksd: Warning: %s unreadable: op=index answers plain text\n",
+                    fk_prio(FK_WARNING), path);
     }
     server.index_template = index_template;
     server.conf = &conf;
     server.rules = &rules;
     server.policy = policy;
+    if (server.store)
+        fk_store_set_log_level(server.store, conf.log_level);
     resolve_peers();
     return true;
 }
@@ -459,7 +462,7 @@ static void cleaning_run(void)
     resolve_peers();
     pthread_mutex_unlock(&lock);
     if (synced < 0 || deleted < 0)
-        fprintf(stderr, "foocksd: Error: the cleaning run failed\n");
+        fprintf(stderr, "%sfoocksd: Error: the cleaning run failed\n", fk_prio(FK_ERR));
 }
 
 /* Propagation (§ 9.2): the outbox delivered every 2 seconds; the peers
@@ -508,7 +511,8 @@ int main(int argc, char **argv)
             printf("foocksd %s\n", FOOCKS_VERSION);
             return 0;
         } else {
-            fprintf(stderr, "foocksd: Error: Unrecognized option '%s'.\nTry 'foocksd --help'.\n", argv[i]);
+            fprintf(stderr, "%sfoocksd: Error: Unrecognized option '%s'.\nTry 'foocksd --help'.\n",
+                    fk_prio(FK_ERR), argv[i]);
             return 2;
         }
     }
@@ -516,11 +520,12 @@ int main(int argc, char **argv)
         return 1;
     char err[1024];
     if (!(server.store = fk_store_open(conf.store, err, sizeof err))) {
-        fprintf(stderr, "foocksd: Error: %s\n", err);
+        fprintf(stderr, "%sfoocksd: Error: %s\n", fk_prio(FK_ERR), err);
         return 1;
     }
+    fk_store_set_log_level(server.store, conf.log_level);
     if (!conf.listen.n) {
-        fprintf(stderr, "foocksd: Error: listen: no address\n");
+        fprintf(stderr, "%sfoocksd: Error: listen: no address\n", fk_prio(FK_ERR));
         return 1;
     }
     cleaning_run(); /* sync with the backend, and clean, before serving */
@@ -549,10 +554,10 @@ int main(int argc, char **argv)
                                 MHD_OPTION_NOTIFY_COMPLETED, done, NULL, MHD_OPTION_CONNECTION_TIMEOUT, 30u,
                                 MHD_OPTION_END);
         if (!d[i]) {
-            fprintf(stderr, "foocksd: Error: cannot listen on %s\n", conf.listen.v[i]);
+            fprintf(stderr, "%sfoocksd: Error: cannot listen on %s\n", fk_prio(FK_ERR), conf.listen.v[i]);
             return 1;
         }
-        fprintf(stderr, "foocksd: listening on %s\n", conf.listen.v[i]);
+        fprintf(stderr, "%sfoocksd: listening on %s\n", fk_prio(FK_NOTICE), conf.listen.v[i]);
     }
     curl_global_init(CURL_GLOBAL_DEFAULT);
     pthread_t prop;
@@ -566,7 +571,8 @@ int main(int argc, char **argv)
             pthread_mutex_lock(&lock);
             bool ok = load();
             pthread_mutex_unlock(&lock);
-            fprintf(stderr, "foocksd: configuration %s\n", ok ? "reloaded" : "kept: the new one has an error");
+            fprintf(stderr, "%sfoocksd: configuration %s\n", fk_prio(ok ? FK_NOTICE : FK_WARNING),
+                    ok ? "reloaded" : "kept: the new one has an error");
             next = time(NULL);
             catch_up = 1;
         }
@@ -586,6 +592,6 @@ int main(int argc, char **argv)
     free(peers);
     fk_conf_free(&conf);
     free(index_template);
-    fprintf(stderr, "foocksd: stopped\n");
+    fprintf(stderr, "%sfoocksd: stopped\n", fk_prio(FK_NOTICE));
     return 0;
 }

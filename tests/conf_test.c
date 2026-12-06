@@ -63,7 +63,7 @@ int main(void)
     CHECK(c.max_depth == 8 && c.max_certs_per_uid == 512, "numeric defaults");
     CHECK(c.unlinked_retention == 60 * 86400, "unlinked_retention 2 months");
     CHECK(c.expired_retention == 2 * 365 * 86400 && c.revoked_retention == 365 * 86400, "retentions");
-    CHECK(c.log_retention == 3 * 365 * 86400, "log retention");
+    CHECK(c.log_retention == 90 * 86400, "log retention");
     CHECK(c.rate_post == 120 && c.rate_get == 600 && c.rate_window == 900, "rates");
     CHECK(!c.pgpid_only && !c.accept_sha1 && !c.expired_certifiers_count, "booleans false");
     CHECK(c.name && *c.name, "name defaults to the host name");

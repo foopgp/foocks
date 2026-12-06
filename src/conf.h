@@ -48,6 +48,7 @@ struct fk_conf {
     bool pgpid_only;
     bool accept_sha1;
     bool expired_certifiers_count;
+    int64_t assumed_validity;
     unsigned max_depth;
     unsigned max_certs_per_uid;
     unsigned max_uids_per_cert;
@@ -70,6 +71,7 @@ struct fk_conf {
     struct fk_strlist trusted_proxy;
     /* journal and mail (§ 8, § 10) */
     int64_t log_retention;
+    int log_level;
     struct fk_fprlist admin;
     char *mail_from;
     char *mail_sign_key;

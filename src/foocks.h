@@ -46,7 +46,9 @@ struct fk_rules {
     int64_t revoked_retention;     /* default 1 year */
     int64_t expired_retention;     /* default 2 years */
     int64_t broken_retention;      /* default 3 months */
-    int64_t log_retention;         /* the journal, § 10: default 3 years */
+    int64_t log_retention;         /* the journal, § 10: default 3 months */
+    int64_t assumed_validity;      /* § 5.2: the expiry lent to a certificate without one,
+                                    * from its creation; default 5 years, 0 none */
 };
 
 void fk_rules_default(struct fk_rules *r);
@@ -58,10 +60,21 @@ enum fk_refusal {
     FK_VERSION,  /* not version 4 (§ 3.5) */
     FK_INVALID,  /* no valid self-signature under the policy: weak keys too */
     FK_FORMAT,   /* not in PGP ID format, under pgpid_only */
+    FK_NOUID,    /* no live user ID: every one revoked */
 };
+#define FK_N_REFUSALS 6
 
 const char *fk_refusal_name(enum fk_refusal r);
 const char *fk_refusal_code(enum fk_refusal r);
+
+/* A stored certificate refused for R is Broken and kept as it is,
+ * broken_retention, for its holder to mend (§ 5.2); refused for another
+ * reason, it goes after unlinked_retention. */
+bool fk_refusal_mendable(enum fk_refusal r);
+
+/* Raised when the code's own rules change: a store judges every
+ * certificate again, as when the configured rules change. */
+#define FK_RULES_VERSION 2
 
 /* What becomes of one certification (§ 3.3). */
 enum fk_keep {

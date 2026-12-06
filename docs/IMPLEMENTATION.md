@@ -101,7 +101,10 @@ once at start and at each reload. Certifiers are named from the index
 (`fk_store_signer`: FN:, else email, else eid), no certificate parsed;
 photos come from `fsq_cert_attributes`. On five certificates, release
 build: 3.96 ms a request with the template, 2.23 ms in plain text. The
-static pages are onak-foopgp's (`html/`), without its trust-path form
+static pages are onak-foopgp's (`html/`), plus `faq.html` (English and
+French; the others fall back to English) and `spec.html`, made from
+SPEC.md at the build by `tools/spec2html.sh` (cmark-gfm, or pandoc;
+neither: no page), without onak-foopgp's trust-path form
 (foocks has no `/pks/gpgwww`); `openpgp.min.js` (OpenPGP.js 6.3.1, LGPL)
 comes with them, minified, as in onak-foopgp. foocksd serves them
 (0.0.3) so that the proxy in front only adds TLS: read from the disk
@@ -128,9 +131,21 @@ an issuer found by a subkey.
 
 A cleaning run judges a certificate again only when needed: all of them
 when the rules that decide what is kept change (their hash is in the
-index), otherwise those holding a certification whose issuer has not come
+index, with `FK_RULES_VERSION`, raised when the code's own rules change:
+2 for `no-uid`, in 0.0.4), otherwise those holding a certification whose issuer has not come
 within the grace period. The certificates whose retention may be over come
 through indexes on their dates (schema 3), not by reading them all.
+
+The journal's entries carry their level (schema 4, SPEC § 10), so that
+`/pks/log?minlvl=` is a condition on a column; the entries from before
+were given the level of their event. `log_level` is applied when an entry
+is written, never above `notice`: what changes the copy served stays in
+the journal. foocks-sync sends each entry to syslog at its level and
+masks the rest (`setlogmask`); its run summary is a notice when something
+changed, info otherwise.
+foocksd's own messages go to stderr; under systemd (`JOURNAL_STREAM`
+set) each line begins with `<N>`, its level (sd-daemon(3)), so that
+`journalctl -p warning -u foocks` shows the warnings and errors only.
 
 Reachability (0.0.2, schema 3) is kept up to date from what changed, as
 breadth-first distances under changes (Ramalingam and Reps): triggers note

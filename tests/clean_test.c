@@ -11,6 +11,7 @@
  * SPDX-License-Identifier: GPL-2.0-only
  */
 #include "store.h"
+#include "util.h"
 #include "testlib.h"
 
 #include <stdio.h>
@@ -83,6 +84,31 @@ static void collision_detail(void *ctx, const struct fk_log_entry *e)
         snprintf(ctx, 200, "%s", e->detail);
 }
 
+/* The levels of the journal's entries (§ 10). */
+struct levels {
+    int collision;   /* the collision's, -1 without one */
+    long by[8];      /* entries per level */
+    long unchanged;
+};
+
+static void leveling(void *ctx, const struct fk_log_entry *e)
+{
+    struct levels *l = ctx;
+    if (!strcmp(e->event, "collision"))
+        l->collision = e->level;
+    if (!strcmp(e->event, "unchanged"))
+        l->unchanged++;
+    if (e->level >= 0 && e->level < 8)
+        l->by[e->level]++;
+}
+
+static struct levels levels_of(struct fk_store *s, int64_t now, int min_level)
+{
+    struct levels l = { .collision = -1 };
+    fk_store_log(s, now, 0, min_level, 1000000, leveling, &l);
+    return l;
+}
+
 /* The tree's root counts every certificate, and its children add up to
  * it (SPEC § 6.2). */
 static void add_child(void *ctx, const char *prefix, long long count, const uint8_t hash[32])
@@ -111,7 +137,7 @@ static bool tree_consistent(struct fk_store *s)
 static long events(struct fk_store *s, const char *event, int64_t now)
 {
     struct count c = { event, 0, 0 };
-    fk_store_log(s, now, 0, 1000000, counting, &c);
+    fk_store_log(s, now, 0, FK_DEBUG, 1000000, counting, &c);
     return c.n;
 }
 
@@ -155,6 +181,7 @@ static void done(struct fk_store *s)
 static void rules_of(struct fk_rules *r, bool pgpid_only)
 {
     fk_rules_default(r);
+    r->assumed_validity = 0; /* the years travelled here would expire them all */
     r->pgpid_only = pgpid_only;
     r->roots = roots;
     r->n_roots = nroots;
@@ -197,7 +224,7 @@ int main(int argc, char **argv)
     CHECK(events(s, "collision", t0) == 1, "journal: the collision of COLL1 and COLL2, once");
     CHECK(tree_consistent(s), "the fingerprint tree follows the deletions");
     char detail[200] = "";
-    fk_store_log(s, t0, 0, 1000000, collision_detail, detail);
+    fk_store_log(s, t0, 0, FK_DEBUG, 1000000, collision_detail, detail);
     char want[200];
     int k = snprintf(want, sizeof want, "email: ");
     for (size_t i = 0; i < by("COLL1")->fpr.len; i++)
@@ -207,6 +234,9 @@ int main(int argc, char **argv)
         k += snprintf(want + k, sizeof want - k, "%02X", by("COLL2")->fpr.b[i]);
     snprintf(want + k, sizeof want - k, " (L)");
     CHECK(!strcmp(detail, want), "journal: an email collision of two Linked certificates, once");
+    struct levels lv = levels_of(s, t0, FK_DEBUG);
+    CHECK(lv.collision == FK_WARNING, "journal: a collision of two Linked certificates, a warning");
+    CHECK(lv.by[FK_NOTICE] > 0 && lv.by[FK_INFO] == 0 && lv.by[FK_ERR] == 0, "journal: new and refused, notices");
     CHECK(events(s, "new", t0) > 0 && events(s, "refused", t0) == 4, "journal: the submission");
 
     /* The revoked certificate, stripped: one uid (its eid), no subkey. */
@@ -234,10 +264,92 @@ int main(int argc, char **argv)
     CHECK(depth(s, "H8") == 8 && depth(s, "COLL2") == 1, "the linked stay, years later");
     CHECK(tree_consistent(s), "the fingerprint tree, years later");
     /* Three years of journal: the submission's entries are gone. */
+    rules.log_retention = 3 * 365 * DAY;
     fk_store_clean(s, &rules, policy, t0 + 3 * 365 * DAY + DAY, NULL, NULL);
+    rules.log_retention = 90 * DAY;
     struct count all = { NULL, 0, 0 };
-    fk_store_log(s, t0 + 4 * 365 * DAY, 0, 1000000, counting, &all);
+    fk_store_log(s, t0 + 4 * 365 * DAY, 0, FK_DEBUG, 1000000, counting, &all);
     CHECK(all.n > 0 && all.oldest >= t0 + DAY, "journal: entries older than log_retention go");
+    done(s);
+
+    /* Submitted again: unchanged, info; left out from notice up. */
+    s = fresh();
+    fk_store_submit(s, &rules, policy, t0, kdata, klen, NULL, NULL);
+    fk_store_submit(s, &rules, policy, t0, kdata, klen, NULL, NULL);
+    lv = levels_of(s, t0, FK_DEBUG);
+    CHECK(lv.unchanged > 0 && lv.by[FK_INFO] == lv.unchanged, "journal: unchanged, info");
+    lv = levels_of(s, t0, FK_NOTICE);
+    CHECK(lv.unchanged == 0 && lv.by[FK_NOTICE] > 0 && lv.collision == FK_WARNING,
+          "journal: from notice up, unchanged left out");
+    lv = levels_of(s, t0, FK_WARNING);
+    CHECK(lv.by[FK_NOTICE] == 0 && lv.by[FK_WARNING] == 1, "journal: from warning up, the collision alone");
+    done(s);
+
+    /* log_level notice: the unchanged are not kept; warning keeps notice
+     * all the same, as a follower needs every change. */
+    s = fresh();
+    fk_store_set_log_level(s, FK_NOTICE);
+    fk_store_submit(s, &rules, policy, t0, kdata, klen, NULL, NULL);
+    fk_store_submit(s, &rules, policy, t0, kdata, klen, NULL, NULL);
+    lv = levels_of(s, t0, FK_DEBUG);
+    CHECK(lv.unchanged == 0 && lv.by[FK_NOTICE] > 0, "log_level notice: no unchanged kept");
+    done(s);
+    s = fresh();
+    fk_store_set_log_level(s, FK_ERR);
+    fk_store_submit(s, &rules, policy, t0, kdata, klen, NULL, NULL);
+    CHECK(events(s, "new", t0) > 0, "log_level err: the new kept all the same");
+    done(s);
+
+    /* No root: COLL1 and COLL2 both Unlinked, their collision a notice. */
+    s = fresh();
+    struct fk_rules rootless;
+    rules_of(&rootless, false);
+    rootless.n_roots = 0;
+    fk_store_submit(s, &rootless, policy, t0, kdata, klen, NULL, NULL);
+    fk_store_log(s, t0, 0, FK_DEBUG, 1000000, collision_detail, detail);
+    lv = levels_of(s, t0, FK_DEBUG);
+    CHECK(lv.collision == FK_NOTICE && strstr(detail, " (U) with ") && strstr(detail, " (U)"),
+          "a collision of two Unlinked certificates, a notice");
+    done(s);
+
+    /* ISO's user IDs all revoked: Broken (no-uid), kept as it is
+     * broken_retention, whatever pgpid_only; mended by a new user ID. As
+     * a new certificate, refused. */
+    size_t rlen, mlen;
+    uint8_t *rdata = tl_slurp(dir, "nouid/1-revoked.pgp", &rlen);
+    uint8_t *mdata = tl_slurp(dir, "nouid/2-mended.pgp", &mlen);
+    s = fresh();
+    fk_store_submit(s, &rules, policy, t0, kdata, klen, NULL, NULL);
+    CHECK(status(s, "ISO") == 'U', "ISO unlinked first");
+    fk_store_submit(s, &rules, policy, t0 + DAY, rdata, rlen, NULL, NULL);
+    CHECK(status(s, "ISO") == 'B' && events(s, "broken", t0 + DAY) == 1, "every user ID revoked: Broken");
+    fk_store_clean(s, &rules, policy, t0 + 62 * DAY, NULL, NULL);
+    CHECK(status(s, "ISO") == 'B', "no-uid: kept past unlinked_retention");
+    fk_store_submit(s, &rules, policy, t0 + 63 * DAY, mdata, mlen, NULL, NULL);
+    CHECK(status(s, "ISO") == 'U' && events(s, "mended", t0 + 63 * DAY) == 1, "a new user ID: mended");
+    done(s);
+    s = fresh();
+    fk_store_submit(s, &rules, policy, t0, rdata, rlen, NULL, NULL);
+    CHECK(!present(s, "ISO") && events(s, "refused", t0) == 1, "no live user ID, new: refused");
+    done(s);
+    free(rdata);
+    free(mdata);
+
+    /* assumed_validity: the keyring's certificates without an expiry,
+     * made 2026-01-01, expire 5 years later as if they had said so; the
+     * stored ones get it when the rules change. */
+    s = fresh();
+    fk_store_submit(s, &rules, policy, t0, kdata, klen, NULL, NULL);
+    struct fk_rules lent;
+    rules_of(&lent, false);
+    lent.assumed_validity = 5 * 365 * DAY;
+    fk_store_clean(s, &lent, policy, t0 + DAY, NULL, NULL);
+    CHECK(status(s, "A") == 'L' && depth(s, "H8") == 8, "assumed_validity: within it, nothing changes");
+    fk_store_clean(s, &lent, policy, t0 + 5 * 365 * DAY, NULL, NULL);
+    CHECK(status(s, "A") == 'E' && status(s, "R1") == 'E' && depth(s, "A") == -1,
+          "assumed_validity: past it, Expired, out of the web");
+    fk_store_clean(s, &lent, policy, t0 + 7 * 365 * DAY + DAY, NULL, NULL);
+    CHECK(!present(s, "A"), "assumed_validity: gone after expired_retention");
     done(s);
 
     /* An issuer that comes within the grace period saves what it certified. */

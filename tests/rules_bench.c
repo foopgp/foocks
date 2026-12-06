@@ -78,7 +78,7 @@ int main(int argc, char **argv)
     fk_reach(&ring, &rules);
     double t_reach = since(&t0);
 
-    size_t refused[5] = { 0 }, pgpid = 0, depth[64] = { 0 }, unlinked = 0, certs = 0, counted = 0;
+    size_t refused[FK_N_REFUSALS] = { 0 }, pgpid = 0, depth[64] = { 0 }, unlinked = 0, certs = 0, counted = 0;
     for (size_t i = 0; i < ring.n; i++) {
         const struct fk_entry *e = &ring.e[i];
         refused[e->refusal]++;
@@ -94,7 +94,7 @@ int main(int argc, char **argv)
             counted += e->keep[k] == FK_COUNTED;
     }
     printf("certificates %ld (%zu bytes), pgpid_only %d\n", n, len, rules.pgpid_only);
-    for (int r = 0; r < 5; r++)
+    for (int r = 0; r < FK_N_REFUSALS; r++)
         if (refused[r])
             printf("  %-24s %zu\n", fk_refusal_name(r), refused[r]);
     printf("  in PGP ID format         %zu\n", pgpid);

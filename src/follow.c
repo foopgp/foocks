@@ -165,8 +165,8 @@ static long fetch_url(struct run *r, const char *path, char **out, size_t *len)
         if (status != 429 || !r->f->patient || waited >= 5400)
             return status;
         free(*out);
-        fprintf(stderr, "%s: Notice: %s asks to slow down: waiting %u s\n", r->f->who ? r->f->who : "foocks",
-                r->f->source, wait);
+        fprintf(stderr, "%s%s: Notice: %s asks to slow down: waiting %u s\n", fk_prio(FK_NOTICE),
+                r->f->who ? r->f->who : "foocks", r->f->source, wait);
         sleep(wait);
         waited += wait;
         wait = wait * 2 > 900 ? 900 : wait * 2;

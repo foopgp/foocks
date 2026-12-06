@@ -43,10 +43,12 @@ foocks:
   there. There may be several.
 - **Status** of a stored certificate, one letter, **LUERB**, the first that
   applies in this order (B > R > E > U > L):
-  - **B**roken: no longer in PGP ID format under `pgpid_only` (§ 3.2), e.g.
-    its email uids all revoked;
+  - **B**roken: no live uid left, every one revoked by its holder (§ 3.1),
+    or no longer in PGP ID format under `pgpid_only` (§ 3.2), e.g. its
+    email uids all revoked;
   - **R**evoked by its holder (§ 5.2);
-  - **E**xpired;
+  - **E**xpired, by its own expiry or, without one, past `assumed_validity`
+    (§ 5.2);
   - **U**nlinked: not linked to a trust root;
   - **L**inked to a trust root by a chain of at most `max_depth` valid
     certifications (§ 5.1).
@@ -64,7 +66,11 @@ foocks:
   revocations).
 - A certificate whose fingerprint is on the **block list** (§ 3.4) is refused.
 - A user ID holding a control character (U+0000 to U+001F, U+007F) is
-  dropped, as one that is not UTF-8.
+  dropped, as one that is not UTF-8: it has no way into the store.
+- A live certificate needs at least one live uid. Without one it is
+  refused; a stored one whose holder revokes every uid becomes **Broken**
+  (§ 2), whatever `pgpid_only`: kept as it is for `broken_retention`, a new
+  uid mends it (§ 5.2).
 - Sizes and counts, against flooding
   ([draft-dkg-openpgp-abuse-resistant-keystore-06] § 2.1, § 2.2, § 4.1):
   - `max_packet_size` (default 32 768 bytes): a larger signature is
@@ -221,6 +227,14 @@ next cleaning run.
   stripped to its primary key, its revocation and the live uids that make
   the PGP ID format (eid, `FN:`, those carrying an address): no subkey, no
   attribute, no certification. Stripping does not break it.
+- A certificate that names **no expiry** is lent one: `assumed_validity`
+  (default 5 years, `0` none) from its creation. Past it, the certificate
+  is Expired as if it had said so itself: out of the web, then deleted
+  after `expired_retention`. Its holder renews it by giving it an expiry.
+  A key server that never lets these go keeps strangers for ever: a key
+  met once in 2009 still served in 2026, indistinguishable from the people
+  the web vouches for today. What is served is the certificate as it is;
+  only its status says Expired.
 - **Expired certificates** are kept as they are, and served like any other,
   for `expired_retention` (default 2 years) after their expiry, linked or
   not; then deleted. A new self-signature that extends the expiry makes the
@@ -228,9 +242,10 @@ next cleaning run.
   reachability (§ 5.1 asks a live issuer), unless
   `expired_certifiers_count` (default `false`) is set: then the
   certifications it made before its expiry still count.
-- **Broken certificates** (§ 3.2) are kept as they are for
-  `broken_retention` (default 3 months) after they broke, then deleted; mending one (a new email uid, say) makes it Linked
-  or Unlinked again.
+- **Broken certificates** (§ 3.1, § 3.2) are kept as they are for
+  `broken_retention` (default 3 months) after they broke, then deleted;
+  mending one (a new uid, a new email uid under `pgpid_only`, say) makes it
+  Linked or Unlinked again.
 - A deleted certificate is **forgotten**: no list of deleted fingerprints is
   kept. It may come back legitimately (a test entity put to use later, a
   holder who gets certified at last), and comes back as a new certificate,
@@ -240,7 +255,7 @@ next cleaning run.
 
 There is no request to delete a certificate (HKP has none, and foocks
 adds none). A holder who wants theirs forgotten revokes it, or breaks it
-(revokes its email uids), or both, and publishes that: it is then deleted
+(revokes every uid, § 3.1), or both, and publishes that: it is then deleted
 at the end of `revoked_retention` or `broken_retention` (§ 5.2), here and
 on every server that applies the same rules. The revocation is served in
 the meantime, which is the point: it must reach those who hold the
@@ -264,7 +279,10 @@ each certifier the store holds. `op=photo&search=0x<fingerprint>&idx=N`
 serves the JPEG of the certificate's user attribute N, as onak-foopgp did.
 The rendering costs about 0.35 ms per certificate
 (docs/IMPLEMENTATION.md). foocksd also serves the static pages (search,
-PGP → vCard, EID; directive `html`) at every path outside `/pks/<op>`:
+PGP → vCard, EID; the questions people ask, the GDPR and how to have one's
+data deleted among them, at `/faq.html`, with this server's durations read
+from `/pks/conf`; this specification at `/spec.html`, its sections at
+`#N.N`; directive `html`) at every path outside `/pks/<op>`:
 `/pks/` is the search page, a directory answers its `index.html`, a path
 with a component starting with a dot is 404 (§ 14).
 
@@ -295,6 +313,8 @@ Three paths outside the HKP ones ([draft-ietf-openpgp-hkp-01] § 4.1 leaves
   entries after sequence number N, oldest first -- what a program that
   follows the server asks. Otherwise newest first: `?from=` (default: now)
   and `?to=` (default: none), ISO 8601 dates, going back in time.
+  `?minlvl=` (default `debug`: all): only the entries at that level or
+  more serious (§ 10), by name or digit, `?minlvl=warning` or `?minlvl=4`.
   `?limit=` (default 500, also the maximum).
 - `GET /pks/fingerprints`: the fingerprint tree (§ 6.2).
 
@@ -505,7 +525,8 @@ most between tries.
 A command, in a package of its own, that keeps a store as a server serves
 it: one run follows the server (§ 9.3) from where the last one stopped and
 ends. Run as often as wanted, from cron. Its journal goes to syslog, not
-to its store: nobody follows it. Its configuration is its own
+to its store: nobody follows it; each entry at its level (§ 10), those
+less serious than `log_level` left out. Its configuration is its own
 (`/etc/foocks-sync/conf.d/`, or `~/.config/foocks-sync/conf.d/` for a user),
 with the names of foocks's directives: `store` and the rules of § 3 and
 § 5.1 (`root`, `pgpid_only`, `accept_sha1`, the sizes, `blocklist`...);
@@ -529,27 +550,48 @@ deletes nothing by itself.
 
 foocks keeps its own journal, in the store, not through syslog: it serves it
 (`/pks/log`, § 6.1) and deletes its entries after `log_retention` (default 3
-years). One entry per event: submission (new / updated / unchanged / refused
-+ reason / failed + the backend's message); collision (§ 8), `email` or `eid`,
-with both certificates and their status (`email: <fingerprint> (L) with
-<fingerprint> (L)`),
-looked for when a certificate changes or becomes Linked, one entry per
-pair, so that the mail it calls for can be sent to all of them; linked at depth N, unlinked; broken
+months). One entry per event: submission (new / updated / unchanged / refused
++ reason / failed + the backend's message); collision, `email` or `eid`,
+on two certificates whatever their status, with both of them and their
+status (`email: <fingerprint> (L) with <fingerprint> (R)`), looked for
+when a certificate changes or becomes Linked, one entry per pair, so that
+the mail a collision of two Linked certificates calls for (§ 8) can be
+sent to all of them; linked at depth N, unlinked; broken
 (+ reason), mended; deletion by the rules (+ reason); removal from the
 backend by another program; mail sent (kind, recipient fingerprint);
-submission passed on to a peer; catching up with a peer. Certificates are named by their fingerprints (v4 or v6) only:
-no user ID, no email address, no client IP address. A forgotten certificate
+submission passed on to a peer; catching up with a peer. Lookups are
+not journaled: the reverse proxy's access log has them. Certificates are
+named by their fingerprints (v4 or v6) only: no user ID, no email address,
+no client IP address. A forgotten certificate
 (§ 5.2) loses its packets, not the trace of its fingerprint in the journal.
 
 A fingerprint names a person's certificate: the journal is personal data
 under the GDPR. The CNIL recommends keeping logs 6 months to 1 year, and up
 to 3 years where it is justified and documented (deliberation 2021-122 of
-2021-10-14). The 3 years are justified here: the journal is how peers catch
-up, a new server included (§ 9.2), and a web of trust is audited over years
-(who certified whom, when a collision arose, when a certificate went out);
-it holds fingerprints and events only, nothing else of the person.
+2021-10-14). 3 months are enough here: a follower further behind, or a new
+server, walks the fingerprint tree (§ 6.2, § 9.3), which lists every
+certificate served, and needs no older entry. The journal holds
+fingerprints and events only, nothing else of the person.
 
 A summary to the admins every `report_period` (default 7 days).
+
+Every entry has a **level**, syslog's (RFC 5424 § 6.2.1): 0 `emerg`,
+1 `alert`, 2 `crit`, 3 `err`, 4 `warning`, 5 `notice`, 6 `info`, 7 `debug`;
+the lower, the more serious. `error` and `warn` are taken for `err` and
+`warning`.
+
+| Level | Events |
+|---|---|
+| `err` | `failed` (the backend did not take the change) |
+| `warning` | `collision` of two Linked certificates; `broken`; `dropped` |
+| `notice` | `new`, `updated`, `refused`, `deleted`, `removed`, `linked`, `unlinked`, `mended`; any other `collision` |
+| `info` | `unchanged`, `passed-on`, `caught-up` |
+
+An `info` or `debug` entry never changes the copy served. `log_level`
+(default `info`) is the least serious level kept: `notice` leaves out the
+unchanged submissions, which make most of a busy server's journal. The
+entries at `notice` or above are kept whatever it says: a follower needs
+every change (§ 9.3).
 
 ### 10.1 Format of /pks/log
 
@@ -559,9 +601,9 @@ not know**. A change that would break a reader gets another format number.
 
 ```json
 {"format": 1, "journal": "5f0c…", "first_seq": 1, "last_seq": 1093, "entries": [
-  {"seq": 1092, "time": "2026-12-05T10:12:03Z", "event": "updated",
+  {"seq": 1092, "time": "2026-12-05T10:12:03Z", "event": "updated", "level": "notice",
    "fingerprint": "07B9…79F6", "status": "L", "sha256": "3055…aa9806", "detail": "…"},
-  {"seq": 1093, "time": "2026-12-05T10:12:03Z", "event": "collision",
+  {"seq": 1093, "time": "2026-12-05T10:12:03Z", "event": "collision", "level": "warning",
    "fingerprint": "0BED…88F2", "status": "L", "sha256": "5731…d550",
    "kind": "email", "with": "0D39…489D", "with_status": "L", "detail": "email: …"}
 ]}
@@ -572,7 +614,7 @@ not know**. A change that would break a reader gets another format number.
 - `first_seq`: the oldest entry still kept (older ones are deleted after
   `log_retention`); `last_seq`: the newest ever written. 0 and 0: none.
 - An entry: `seq` (increasing, never reused in a journal), `time` (UTC),
-  `event`, `fingerprint` (or `null`: an event about no one certificate),
+  `event`, `level` (its name, § 10), `fingerprint` (or `null`: an event about no one certificate),
   `status` (LUERB, § 2, after the event; `null` when the certificate is
   not stored), `sha256` (of the copy served after the event, as in § 6.2;
   `null` when it is not served), `detail` (for people: never to be parsed).
@@ -581,11 +623,16 @@ not know**. A change that would break a reader gets another format number.
   another program); `linked`, `unlinked`; `broken`, `mended`; `collision`;
   `passed-on`, `dropped` (§ 9.2); `caught-up` (§ 9.3).
 - Members of some events, as data: `reason`, a code -- `blocked`,
-  `version`, `invalid`, `format` (`broken`); `revoked-retention`,
+  `version`, `invalid`, `format`, `no-uid` (`broken`); `revoked-retention`,
   `broken-retention`, `expired-retention`, `unlinked-retention`
   (`deleted`); `rejudged` (`updated` or `failed` with nothing submitted:
   an issuer arrived, or the rules changed). `kind` (`email` or `eid`),
   `with` and `with_status` (`collision`).
+- With `?minlvl=`, or under a `log_level` above `info`, the sequence
+  numbers of the entries returned have gaps; `first_seq` and `last_seq`
+  are the journal's still. Entries written before foocks 0.0.4 got the
+  level of their event; their collisions were all between Linked
+  certificates.
 - Every change of the copy served has its entry: the journal's last entry
   on a certificate carries its copy now. Entries written before foocks
   0.0.2 have no `status` nor `sha256`; a follower walks the tree first

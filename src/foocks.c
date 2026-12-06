@@ -134,6 +134,7 @@ static bool open_all(struct ctx *x)
         fk_conf_free(&x->conf);
         return false;
     }
+    fk_store_set_log_level(x->store, x->conf.log_level);
     return true;
 }
 
@@ -324,7 +325,7 @@ static void print_entry(void *ctx, const struct fk_log_entry *e)
     (void)ctx;
     char when[32];
     fk_iso_time(e->time, when);
-    printf("%s\t%s\t", when, e->event);
+    printf("%s\t%s\t%s\t", when, fk_level_name(e->level), e->event);
     if (e->fpr)
         print_fpr(stdout, e->fpr);
     else
@@ -335,7 +336,7 @@ static void print_entry(void *ctx, const struct fk_log_entry *e)
 static void log_help(void)
 {
     printf("Usage: foocks log [OPTIONS]\n"
-           "Print the journal (SPEC § 10), newest first: time (UTC), event,\n"
+           "Print the journal (SPEC § 10), newest first: time (UTC), level, event,\n"
            "fingerprint, status after the event (LUERB, - when not stored), detail.\n"
            "Certificates are named by fingerprint only.\n"
            "\n"
@@ -343,6 +344,9 @@ static void log_help(void)
            "  -f, --from DATE   Newest entry: now, YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ - Default: now\n"
            "  -t, --to DATE     Oldest entry - Default: none\n"
            "  -n, --limit N     At most N entries - Default: 500\n"
+           "  -l, --min-level LEVEL\n"
+           "                    Only the entries at LEVEL or more serious: err, warning,\n"
+           "                    notice, info, debug, or 0 to 7 - Default: debug (all)\n"
            "  -h, --help        Print this help\n");
 }
 
@@ -350,14 +354,18 @@ static int act_log(int argc, char **argv)
 {
     int64_t from = time(NULL), to = 0;
     long limit = 500;
+    int min_level = FK_DEBUG;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         bool f = !strcmp(a, "-f") || !strcmp(a, "--from"), t = !strcmp(a, "-t") || !strcmp(a, "--to");
         bool n = !strcmp(a, "-n") || !strcmp(a, "--limit");
-        if (f || t || n) {
+        bool l = !strcmp(a, "-l") || !strcmp(a, "--min-level");
+        if (f || t || n || l) {
             if (++i == argc)
                 return usage_error("log", "Option '%s' needs a value.", a);
             char *end;
+            if (l && (min_level = fk_level_parse(argv[i])) < 0)
+                return usage_error("log", "'%s' is not a level.", argv[i]);
             if (n && ((limit = strtol(argv[i], &end, 10)) <= 0 || *end))
                 return usage_error("log", "'%s' is not a number of entries.", argv[i]);
             if ((f || t) && !fk_parse_date(argv[i], f, f ? &from : &to))
@@ -371,7 +379,7 @@ static int act_log(int argc, char **argv)
     struct ctx x;
     if (!open_all(&x))
         return 1;
-    long n = fk_store_log(x.store, from, to, limit, print_entry, NULL);
+    long n = fk_store_log(x.store, from, to, min_level, limit, print_entry, NULL);
     close_all(&x);
     return n < 0;
 }

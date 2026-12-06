@@ -651,7 +651,7 @@ static void log_entry(void *ctx, const struct fk_log_entry *e)
     fk_iso_time(e->time, when);
     fprintf(f, "%s\n  {\"seq\": %lld, \"time\": \"%s\", \"event\": ", lo->first ? "" : ",", (long long)e->seq, when);
     fk_json_string(f, e->event);
-    fputs(", \"fingerprint\": ", f);
+    fprintf(f, ", \"level\": \"%s\", \"fingerprint\": ", fk_level_name(e->level));
     if (e->fpr) {
         fputc('"', f);
         fk_hex(f, e->fpr->b, e->fpr->len);
@@ -694,7 +694,10 @@ static void log_(struct fk_server *srv, const struct fk_request *rq, int64_t now
 {
     int64_t from = now, to = 0, after = -1;
     long limit = FK_LOG_LIMIT;
+    int min_level = FK_DEBUG;
     const char *v;
+    if ((v = arg(rq, "minlvl")) && (min_level = fk_level_parse(v)) < 0)
+        return text(rs, 400, "minlvl: not a level (err, warning, notice, info, debug, or 0 to 7)");
     if ((v = arg(rq, "after"))) {
         char *end;
         after = strtoll(v, &end, 10);
@@ -720,9 +723,9 @@ static void log_(struct fk_server *srv, const struct fk_request *rq, int64_t now
     journal_head(srv, lo.f);
     fputs(", \"entries\": [", lo.f);
     if (after >= 0)
-        fk_store_log_after(srv->store, after, limit, log_entry, &lo);
+        fk_store_log_after(srv->store, after, min_level, limit, log_entry, &lo);
     else
-        fk_store_log(srv->store, from, to, limit, log_entry, &lo);
+        fk_store_log(srv->store, from, to, min_level, limit, log_entry, &lo);
     fputs(lo.first ? "]}\n" : "\n]}\n", lo.f);
     finish(rs, &o, 200, "application/json");
 }

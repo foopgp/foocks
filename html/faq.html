@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<link rel="icon" href="/favicon.ico" type="image/x-icon">
+<link rel="stylesheet" href="/javascript/milligram/milligram.min.css">
+<style>
+  body          { font-size: 1.5em; line-height: 1.5; }
+  h1            { font-size: 2.6rem; margin-bottom: 1rem; }
+  h2            { font-size: 1.7rem; margin: 2.2rem 0 .6rem; }
+  .container    { max-width: 90rem; padding: 0 2rem; }
+  .lang-bar     { display: flex; justify-content: flex-end; padding-top: .5rem; }
+  #lang-select  { appearance: none; -webkit-appearance: none;
+                  width: auto; padding: .2rem .6rem; font-size: .85rem; height: auto; margin: 0; }
+  .note         { font-size: .85em; opacity: .75; }
+  .st           { display: inline-block; min-width: 1.6em; text-align: center; font-weight: 600;
+                  border-radius: .3rem; padding: 0 .3em; }
+  .st-L { background: #87ceeb; } .st-U { background: #ffe066; } .st-E { background: #ffa94d; }
+  .st-R { background: #ff6b6b; } .st-B { background: #c92a2a; color: #fff; }
+  .site-footer  { margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid #ddd;
+                  text-align: center; font-size: .85em; }
+  .site-footer a, .site-footer span { margin: 0 .35em; }
+  .site-footer .here { opacity: .55; }
+  @media (min-width: 1200px) { .container { max-width: 110rem; } }
+  @media (max-width: 600px)  { body { font-size: 1.4em; } h1 { font-size: 2.2rem; }
+                               .container { padding: 0 1rem; } }
+</style>
+<title>FAQ — foocks</title>
+</head>
+
+<body>
+<div class="container">
+  <div class="lang-bar">
+    <select id="lang-select" title="Language">
+      <option value="en">🇬🇧 English</option>
+      <option value="fr">🇫🇷 Français</option>
+    </select>
+  </div>
+  <h1 data-i18n="h1">Questions and answers</h1>
+  <p class="note" data-i18n="note">The durations below are this server's, read from its configuration.</p>
+  <div id="faq"></div>
+  <footer class="site-footer">
+    <a href="/" data-i18n="footer_home">🏠 Home</a>·
+    <a href="/pks/" data-i18n="footer_search">🔍 Search</a>·
+    <span class="here" data-i18n="footer_faq">❓ FAQ</span>·
+    <a href="/spec.html" data-i18n="footer_spec">📄 Specification</a>
+  </footer>
+</div>
+<script>
+(function () {
+  /* Each answer is HTML of ours; {name} is filled from /pks/conf (the
+     defaults below until it answers, or if it does not). */
+  var CONF = { name: "", unlinked_retention: 5184000, revoked_retention: 31536000,
+               expired_retention: 63072000, broken_retention: 7776000,
+               assumed_validity: 157680000, log_retention: 7776000, max_depth: 8 };
+  var STRINGS = {
+    en: {
+      page_title: "FAQ — foocks", h1: "Questions and answers",
+      note: "The durations below are this server's, read from its configuration.",
+      footer_home: "🏠 Home", footer_search: "🔍 Search", footer_faq: "❓ FAQ", footer_spec: "📄 Specification",
+      faq: [
+        ["What does this server keep about me?",
+         "<p>Your certificate, as you or someone else published it: your public key, its user IDs (your name, your email addresses, your entity identifier, your photos) and the certifications other people made on them. Publishing it is the point of a key server: anyone can look it up.</p>" +
+         "<p>Beside it, a journal of what happened to each certificate (published, updated, linked, deleted…), which names certificates by their fingerprint only: no name, no address, no IP address. It is kept {log_retention}. The web server in front of this one may keep its own access log; ask its operator.</p>"],
+        ["Who is responsible for my data?",
+         "<p>The operator of this server, {name}, for the copy it holds. Each key server that holds your certificate answers for its own copy, and you can address your rights (access, rectification, erasure) to each of them. How erasure works is the next answer.</p>"],
+        ["How do I have my data deleted?",
+         "<p>No form deletes a certificate: anyone could then delete yours. Delete it the way only you can, with your key:</p>" +
+         "<ul><li><b>revoke</b> your certificate, and publish the revocation: it is kept {revoked_retention}, stripped to the key and the revocation, then deleted;</li>" +
+         "<li>or <b>break</b> it: revoke all its user IDs, and publish that: it is kept as it is {broken_retention}, then deleted.</li></ul>" +
+         "<p>The delay is not a whim: while it lasts, the revocation reaches those who hold a copy of your certificate, so that nobody goes on encrypting to a key you gave up. A certificate deleted at once would leave their copies valid in their eyes. Every server that applies the same rules deletes it too.</p>" +
+         "<p>A certificate that nobody links to the web of trust goes by itself after {unlinked_retention}.</p>"],
+        ["Why is my certificate not here, or no longer here?",
+         "<p>This server keeps the certificates bound to its web of trust: those certified, at most {max_depth} steps away, from one of its trust roots. The others:</p>" +
+         "<ul><li><b>unlinked</b>: kept {unlinked_retention}, then deleted;</li>" +
+         "<li><b>expired</b>: kept {expired_retention} after the expiry, then deleted. A certificate that names no expiry is taken as expired {assumed_validity} after its creation: give yours an expiry, and renew it, to keep it alive;</li>" +
+         "<li><b>refused</b> from the start: a weak key (DSA, RSA under 2048 bits), no valid self-signature, no user ID left, or a fingerprint on the block list.</li></ul>"],
+        ["How does my certificate become linked?",
+         "<p>Have someone whose certificate is linked certify one of your user IDs, after checking that it is yours, then publish your certificate with that certification. It is linked one step further than its certifier.</p>"],
+        ["What do the letters and colours mean?",
+         "<p><span class=\"st st-L\">L</span> linked to a trust root · <span class=\"st st-U\">U</span> unlinked · <span class=\"st st-E\">E</span> expired · <span class=\"st st-R\">R</span> revoked by its holder · <span class=\"st st-B\">B</span> broken: no user ID left, for instance, until its holder mends it.</p>"],
+        ["What is a collision?",
+         "<p>One email address, or one entity identifier, on two different certificates. Between two linked certificates it is serious: one of them may be someone else's. Most often it is a new key beside an old one: revoke the old one.</p>"],
+        ["Where is the technical documentation?",
+         "<p>In the <a href=\"/spec.html\">specification</a>: the lookups and the paths <code>/pks/*</code> (<a href=\"/spec.html#6\">§ 6</a>, <a href=\"/spec.html#6.1\">§ 6.1</a>), the fingerprint tree (<a href=\"/spec.html#6.2\">§ 6.2</a>), the journal (<a href=\"/spec.html#10.1\">§ 10.1</a>), the configuration (<a href=\"/spec.html#11\">§ 11</a>). This server's configuration: <a href=\"/pks/conf\">/pks/conf</a>.</p>"]
+      ],
+      units: { year: ["year", "years"], month: ["month", "months"], day: ["day", "days"], hour: ["hour", "hours"] },
+      none: "never", unnamed: "whoever runs it"
+    },
+    fr: {
+      page_title: "FAQ — foocks", h1: "Questions et réponses",
+      note: "Les durées ci-dessous sont celles de ce serveur, lues dans sa configuration.",
+      footer_home: "🏠 Accueil", footer_search: "🔍 Rechercher", footer_faq: "❓ FAQ", footer_spec: "📄 Spécification",
+      faq: [
+        ["Que garde ce serveur à mon sujet ?",
+         "<p>Votre certificat, tel que vous ou quelqu'un d'autre l'avez publié : votre clé publique, ses identités (votre nom, vos adresses courriel, votre identifiant d'entité, vos photos) et les certifications que d'autres personnes y ont apposées. Le publier est la raison d'être d'un serveur de clés : chacun peut le consulter.</p>" +
+         "<p>À côté, un journal de ce qui est arrivé à chaque certificat (publié, mis à jour, lié, supprimé…), qui ne désigne les certificats que par leur empreinte : ni nom, ni adresse courriel, ni adresse IP. Il est gardé {log_retention}. Le serveur web placé devant celui-ci peut tenir son propre journal d'accès : demandez à son exploitant.</p>"],
+        ["Qui est responsable de mes données ?",
+         "<p>L'exploitant de ce serveur, {name}, pour la copie qu'il détient. Chaque serveur de clés qui détient votre certificat répond de sa propre copie, et vous pouvez exercer vos droits (accès, rectification, effacement) auprès de chacun. L'effacement se fait comme le dit la réponse suivante.</p>"],
+        ["Comment faire supprimer mes données ?",
+         "<p>Aucun formulaire ne supprime un certificat : n'importe qui pourrait alors supprimer le vôtre. Supprimez-le comme vous seul le pouvez, avec votre clé :</p>" +
+         "<ul><li><b>révoquez</b> votre certificat et publiez la révocation : il est gardé {revoked_retention}, réduit à la clé et à sa révocation, puis supprimé ;</li>" +
+         "<li>ou <b>cassez-le</b> : révoquez toutes ses identités et publiez-le : il est gardé tel quel {broken_retention}, puis supprimé.</li></ul>" +
+         "<p>Ce délai n'est pas un caprice : pendant qu'il court, la révocation parvient à ceux qui détiennent une copie de votre certificat, pour que personne ne continue à chiffrer pour une clé que vous avez abandonnée. Un certificat supprimé sur-le-champ laisserait leurs copies valides à leurs yeux. Tout serveur qui applique les mêmes règles le supprime aussi.</p>" +
+         "<p>Un certificat que personne ne relie à la toile de confiance s'en va de lui-même au bout de {unlinked_retention}.</p>"],
+        ["Pourquoi mon certificat n'est-il pas ici, ou plus ici ?",
+         "<p>Ce serveur garde les certificats reliés à sa toile de confiance : ceux certifiés, en {max_depth} étapes au plus, depuis l'une de ses racines de confiance. Les autres :</p>" +
+         "<ul><li><b>non liés</b> : gardés {unlinked_retention}, puis supprimés ;</li>" +
+         "<li><b>expirés</b> : gardés {expired_retention} après l'expiration, puis supprimés. Un certificat qui ne fixe aucune expiration est tenu pour expiré {assumed_validity} après sa création : donnez une expiration au vôtre, et renouvelez-la, pour le garder en vie ;</li>" +
+         "<li><b>refusés</b> d'emblée : une clé faible (DSA, RSA de moins de 2048 bits), aucune auto-signature valide, plus aucune identité, ou une empreinte sur la liste de blocage.</li></ul>"],
+        ["Comment mon certificat devient-il lié ?",
+         "<p>Faites certifier l'une de vos identités par quelqu'un dont le certificat est lié, après qu'il a vérifié qu'elle est bien la vôtre, puis publiez votre certificat avec cette certification. Il est lié une étape plus loin que son certificateur.</p>"],
+        ["Que veulent dire les lettres et les couleurs ?",
+         "<p><span class=\"st st-L\">L</span> lié à une racine de confiance · <span class=\"st st-U\">U</span> non lié · <span class=\"st st-E\">E</span> expiré · <span class=\"st st-R\">R</span> révoqué par son détenteur · <span class=\"st st-B\">B</span> cassé : plus aucune identité, par exemple, jusqu'à ce que son détenteur le répare.</p>"],
+        ["Qu'est-ce qu'une collision ?",
+         "<p>Une même adresse courriel, ou un même identifiant d'entité, sur deux certificats différents. Entre deux certificats liés, c'est sérieux : l'un d'eux peut appartenir à quelqu'un d'autre. Le plus souvent, c'est une nouvelle clé à côté d'une ancienne : révoquez l'ancienne.</p>"],
+        ["Où est la documentation technique ?",
+         "<p>Dans la <a href=\"/spec.html\">spécification</a> (en anglais) : les recherches et les chemins <code>/pks/*</code> (<a href=\"/spec.html#6\">§ 6</a>, <a href=\"/spec.html#6.1\">§ 6.1</a>), l'arbre des empreintes (<a href=\"/spec.html#6.2\">§ 6.2</a>), le journal (<a href=\"/spec.html#10.1\">§ 10.1</a>), la configuration (<a href=\"/spec.html#11\">§ 11</a>). La configuration de ce serveur : <a href=\"/pks/conf\">/pks/conf</a>.</p>"]
+      ],
+      units: { year: ["an", "ans"], month: ["mois", "mois"], day: ["jour", "jours"], hour: ["heure", "heures"] },
+      none: "jamais", unnamed: "celui qui l'exploite"
+    }
+  };
+  function escape(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  /* Seconds as the configuration writes them: years of 365 days, months
+     of 30. */
+  function duration(sec, dict) {
+    if (!sec) return dict.none;
+    var steps = [["year", 31536000], ["month", 2592000], ["day", 86400], ["hour", 3600]];
+    for (var i = 0; i < steps.length; i++) {
+      var n = sec / steps[i][1];
+      if (n >= 1 && n === Math.floor(n)) return n + " " + dict.units[steps[i][0]][n > 1 ? 1 : 0];
+    }
+    var h = Math.round(sec / 3600);
+    return h + " " + dict.units.hour[h > 1 ? 1 : 0];
+  }
+  function fill(html, dict) {
+    return html.replace(/\{(\w+)\}/g, function (m, k) {
+      if (k === "name") return CONF.name ? "<b>" + escape(CONF.name) + "</b>" : dict.unnamed;
+      if (k === "max_depth") return escape(CONF.max_depth);
+      return k in CONF ? duration(CONF[k], dict) : m;
+    });
+  }
+  function pickLang() {
+    var q = new URLSearchParams(location.search).get("lang");
+    if (q && STRINGS[q.slice(0, 2).toLowerCase()]) return q.slice(0, 2).toLowerCase();
+    try {
+      var kept = sessionStorage.getItem("foocks-lang");
+      if (kept && STRINGS[kept]) return kept;
+    } catch (e) {}
+    var nav = (navigator.language || "en").slice(0, 2).toLowerCase();
+    return STRINGS[nav] ? nav : "en";
+  }
+  var lang = pickLang();
+  function apply() {
+    var dict = STRINGS[lang];
+    document.documentElement.setAttribute("lang", lang);
+    document.title = dict.page_title;
+    var nodes = document.querySelectorAll("[data-i18n]");
+    for (var i = 0; i < nodes.length; i++) {
+      var k = nodes[i].getAttribute("data-i18n");
+      if (dict[k]) nodes[i].textContent = dict[k];
+    }
+    var out = "";
+    for (var q = 0; q < dict.faq.length; q++)
+      out += "<h2 id=\"q" + (q + 1) + "\">" + dict.faq[q][0] + "</h2>" + fill(dict.faq[q][1], dict);
+    document.getElementById("faq").innerHTML = out;
+  }
+  var sel = document.getElementById("lang-select");
+  sel.value = lang;
+  apply();
+  sel.addEventListener("change", function () {
+    lang = sel.value;
+    try { sessionStorage.setItem("foocks-lang", lang); } catch (e) {}
+    apply();
+  });
+  fetch("/pks/conf").then(function (r) { return r.json(); }).then(function (c) {
+    for (var k in CONF) if (k in c) CONF[k] = c[k];
+    apply();
+  }).catch(function () {});
+})();
+</script>
+</body>
+</html>

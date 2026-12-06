@@ -150,10 +150,23 @@ install(DIRECTORY examples/ DESTINATION ${CMAKE_INSTALL_DOCDIR}/examples PATTERN
 # foocks-sync from cron.
 install(FILES examples/cron/foocks-sync DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/foocks-sync/examples
         RENAME cron)
-# The HTML of op=index without options=mr, and the static pages a web
-# server in front of foocksd serves (examples/).
+# The HTML of op=index without options=mr, and the static pages foocksd
+# serves (directive html).
 install(DIRECTORY templates/ DESTINATION ${CMAKE_INSTALL_DATADIR}/foocks/templates)
 install(DIRECTORY html/ DESTINATION ${CMAKE_INSTALL_DATADIR}/foocks/html)
+# The specification among them, as a page: cmark-gfm, or pandoc.
+find_program(CMARK_GFM cmark-gfm)
+find_program(PANDOC pandoc)
+if(CMARK_GFM OR PANDOC)
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/spec.html
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/spec2html.sh ${CMAKE_CURRENT_SOURCE_DIR}/SPEC.md
+            ${CMAKE_CURRENT_BINARY_DIR}/spec.html
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/SPEC.md ${CMAKE_CURRENT_SOURCE_DIR}/tools/spec2html.sh)
+  add_custom_target(spec_html ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/spec.html)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/spec.html DESTINATION ${CMAKE_INSTALL_DATADIR}/foocks/html)
+else()
+  message(WARNING "neither cmark-gfm nor pandoc: no spec.html")
+endif()
 
 add_executable(conf_test tests/conf_test.c)
 target_link_libraries(conf_test foocks_core)

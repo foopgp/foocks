@@ -98,7 +98,7 @@ static void catch_up_one(struct fk_server *srv, pthread_mutex_t *lock, const cha
     struct fk_follow_result r;
     char why[512];
     if (!fk_follow(&f, &r, why, sizeof why))
-        fprintf(stderr, "foocksd: Notice: %s not followed: %s\n", host, why);
+        fprintf(stderr, "%sfoocksd: Notice: %s not followed: %s\n", fk_prio(FK_NOTICE), host, why);
 }
 
 void fk_peers_catch_up(struct fk_server *srv, pthread_mutex_t *lock)

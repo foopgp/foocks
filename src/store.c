@@ -14,6 +14,7 @@
  */
 #include "store.h"
 #include "backend.h"
+#include "util.h"
 
 #include <openssl/evp.h>
 #include <sqlite3.h>
@@ -43,6 +44,7 @@ struct fk_store {
     /* foocks-sync's journal: syslog, not the index. */
     fk_journal_cb jcb;
     void *jctx;
+    int log_level; /* the least serious entries kept (§ 10) */
 };
 
 static const char schema[] =
@@ -176,6 +178,18 @@ static const char schema3[] =
     "  INSERT OR IGNORE INTO reach_dirty VALUES (old.target); END;"
     "UPDATE meta SET value = '3' WHERE key = 'schema';";
 
+/* Schema 4 (foocks 0.0.4): the journal's entries by syslog's levels
+ * (§ 10). The entries already written get the level of their event; the
+ * collisions written so far were all between Linked certificates. */
+static const char schema4[] =
+    "ALTER TABLE journal ADD COLUMN level INTEGER NOT NULL DEFAULT 5;"
+    "UPDATE journal SET level = CASE"
+    "  WHEN event = 'failed' THEN 3"
+    "  WHEN event IN ('collision', 'broken', 'dropped') THEN 4"
+    "  WHEN event IN ('unchanged', 'passed-on', 'caught-up') THEN 6"
+    "  ELSE 5 END;"
+    "UPDATE meta SET value = '4' WHERE key = 'schema';";
+
 static sqlite3_stmt *prep(struct fk_store *s, const char *sql);
 static bool exec(struct fk_store *s, const char *sql);
 static bool migrate(struct fk_store *s, char *err, size_t errlen);
@@ -206,6 +220,7 @@ struct fk_store *fk_store_open(const char *location, char *err, size_t errlen)
     if (!s)
         abort();
     s->be = be;
+    s->log_level = FK_INFO;
     snprintf(s->location, sizeof s->location, "%s", location);
     char *msg = NULL;
     if (sqlite3_open_v2(index, &s->db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) != SQLITE_OK
@@ -252,7 +267,7 @@ static sqlite3_stmt *prep(struct fk_store *s, const char *sql)
 {
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(s->db, sql, -1, &st, NULL) != SQLITE_OK) {
-        fprintf(stderr, "foocks: store: %s: %s\n", sql, sqlite3_errmsg(s->db));
+        fprintf(stderr, "%sfoocks: store: %s: %s\n", fk_prio(FK_ERR), sql, sqlite3_errmsg(s->db));
         return NULL;
     }
     return st;
@@ -263,7 +278,7 @@ static bool exec(struct fk_store *s, const char *sql)
     char *msg = NULL;
     if (sqlite3_exec(s->db, sql, NULL, NULL, &msg) == SQLITE_OK)
         return true;
-    fprintf(stderr, "foocks: store: %s: %s\n", sql, msg ? msg : "?");
+    fprintf(stderr, "%sfoocks: store: %s: %s\n", fk_prio(FK_ERR), sql, msg ? msg : "?");
     sqlite3_free(msg);
     return false;
 }
@@ -285,23 +300,24 @@ static void hex_to(char *out, const uint8_t *b, size_t n, const char *digits)
 #define UPPER "0123456789ABCDEF"
 #define LOWER "0123456789abcdef"
 
-/* Bring the index to schema 2, in one transaction. */
+/* Bring the index to schema 4, in one transaction. */
 static bool migrate(struct fk_store *s, char *err, size_t errlen)
 {
     sqlite3_stmt *st = prep(s, "SELECT value FROM meta WHERE key = 'schema'");
     int v = st && sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int(st, 0) : 0;
     sqlite3_finalize(st);
-    if (v == 3)
+    if (v == 4)
         return true;
-    if (v != 1 && v != 2) {
+    if (v < 1 || v > 3) {
         snprintf(err, errlen, "index schema %d: not one this foocks knows", v);
         return false;
     }
     char *msg = NULL;
     if (sqlite3_exec(s->db, "BEGIN IMMEDIATE", NULL, NULL, &msg) != SQLITE_OK
         || (v == 1 && sqlite3_exec(s->db, schema2, NULL, NULL, &msg) != SQLITE_OK)
-        || sqlite3_exec(s->db, schema3, NULL, NULL, &msg) != SQLITE_OK) {
-        snprintf(err, errlen, "index, to schema 3: %s", msg ? msg : sqlite3_errmsg(s->db));
+        || (v <= 2 && sqlite3_exec(s->db, schema3, NULL, NULL, &msg) != SQLITE_OK)
+        || sqlite3_exec(s->db, schema4, NULL, NULL, &msg) != SQLITE_OK) {
+        snprintf(err, errlen, "index, to schema 4: %s", msg ? msg : sqlite3_errmsg(s->db));
         sqlite3_free(msg);
         exec(s, "ROLLBACK");
         return false;
@@ -330,15 +346,32 @@ static const uint8_t *keyid_of(const uint8_t *fpr, size_t len)
     return len == 20 ? fpr + 12 : fpr;
 }
 
-/* One entry of the journal (§ 10), with the certificate's status and
- * served copy as they are after the event (none when it is not stored),
- * and EXTRA: further members of the entry's JSON object, already written
- * ("\"reason\": \"...\"", ...), or NULL. */
-static void journal_x(struct fk_store *s, int64_t now, const char *event, const struct fk_fpr *fpr,
+/* The level of EVENT (§ 10): info never changes the copy served. A
+ * collision's depends on the statuses: collisions() says it. */
+static int event_level(const char *event)
+{
+    if (!strcmp(event, "failed"))
+        return FK_ERR;
+    if (!strcmp(event, "broken") || !strcmp(event, "dropped") || !strcmp(event, "collision"))
+        return FK_WARNING;
+    if (!strcmp(event, "unchanged") || !strcmp(event, "passed-on") || !strcmp(event, "caught-up"))
+        return FK_INFO;
+    return FK_NOTICE;
+}
+
+/* One entry of the journal (§ 10) at LEVEL, with the certificate's status
+ * and served copy as they are after the event (none when it is not
+ * stored), and EXTRA: further members of the entry's JSON object, already
+ * written ("\"reason\": \"...\"", ...), or NULL. Below log_level, not
+ * kept -- never what is notice or above, as a follower needs every
+ * change. */
+static void journal_l(struct fk_store *s, int64_t now, int level, const char *event, const struct fk_fpr *fpr,
                       const char *detail, const char *extra)
 {
+    if (level > s->log_level && level > FK_NOTICE)
+        return;
     if (s->jcb) {
-        s->jcb(s->jctx, event, fpr, detail ? detail : "");
+        s->jcb(s->jctx, level, event, fpr, detail ? detail : "");
         return;
     }
     char status[2] = "";
@@ -359,8 +392,8 @@ static void journal_x(struct fk_store *s, int64_t now, const char *event, const 
             sqlite3_finalize(q);
         }
     }
-    sqlite3_stmt *st = prep(s, "INSERT INTO journal (time, event, fpr, detail, status, served, extra)"
-                               " VALUES (?, ?, ?, ?, ?, ?, ?)");
+    sqlite3_stmt *st = prep(s, "INSERT INTO journal (time, event, fpr, detail, status, served, extra, level)"
+                               " VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
     if (!st)
         return;
     sqlite3_bind_int64(st, 1, now);
@@ -373,8 +406,15 @@ static void journal_x(struct fk_store *s, int64_t now, const char *event, const 
     if (have_served)
         sqlite3_bind_blob(st, 6, served, 32, SQLITE_STATIC);
     sqlite3_bind_text(st, 7, extra ? extra : "", -1, SQLITE_STATIC);
+    sqlite3_bind_int(st, 8, level);
     sqlite3_step(st);
     sqlite3_finalize(st);
+}
+
+static void journal_x(struct fk_store *s, int64_t now, const char *event, const struct fk_fpr *fpr,
+                      const char *detail, const char *extra)
+{
+    journal_l(s, now, event_level(event), event, fpr, detail, extra);
 }
 
 static void journal(struct fk_store *s, int64_t now, const char *event, const struct fk_fpr *fpr,
@@ -559,8 +599,9 @@ static int by_id(const void *a, const void *b)
 }
 
 /* Collisions (§ 8) of the certificates changed or newly linked in this
- * run: an email address, or an eid, on two different certificates both
- * Linked. One entry per pair. */
+ * run: an email address, or an eid, on two different certificates. One
+ * entry per pair: a warning when both are Linked, a notice otherwise (a
+ * new certificate beside the revoked or expired one it follows, say). */
 static void collisions(struct fk_store *s, int64_t now)
 {
     if (!s->n_pending)
@@ -570,19 +611,16 @@ static void collisions(struct fk_store *s, int64_t now)
         const char *kind;
         int ident;
     } kinds[] = { { "email", FK_IDENT_EMAIL }, { "eid", FK_IDENT_EID } };
-    /* Linked: live, not broken, not expired, depth >= 0. CROSS JOIN keeps
-     * the order written: left to itself, SQLite read "o" first, by kind
-     * alone -- every email address of the store for each certificate
-     * changed, an import quadratic in the size of the store. */
-    sqlite3_stmt *st = prep(s, "SELECT DISTINCT me.cert, mc.fpr, c.id, c.fpr FROM ident me"
+    /* CROSS JOIN keeps the order written: left to itself, SQLite read "o"
+     * first, by kind alone -- every email address of the store for each
+     * certificate changed, an import quadratic in the size of the store. */
+    sqlite3_stmt *st = prep(s, "SELECT DISTINCT me.cert, mc.fpr, c.id, c.fpr,"
+                               " mc.state, mc.refusal, mc.expires, mc.depth,"
+                               " c.state, c.refusal, c.expires, c.depth FROM ident me"
                                " CROSS JOIN cert mc ON mc.id = me.cert"
                                " CROSS JOIN ident o ON o.kind = me.kind AND o.value = me.value AND o.cert != me.cert"
                                " JOIN cert c ON c.id = o.cert"
-                               " WHERE me.cert = ?1 AND me.kind = ?2"
-                               " AND mc.depth >= 0 AND mc.refusal = 0 AND mc.state = 0"
-                               " AND (mc.expires = 0 OR mc.expires > ?3)"
-                               " AND c.depth >= 0 AND c.refusal = 0 AND c.state = 0"
-                               " AND (c.expires = 0 OR c.expires > ?3)");
+                               " WHERE me.cert = ?1 AND me.kind = ?2");
     for (size_t i = 0; i < s->n_pending; i++) {
         if (i && s->pending[i] == s->pending[i - 1])
             continue;
@@ -590,33 +628,37 @@ static void collisions(struct fk_store *s, int64_t now)
             sqlite3_reset(st);
             sqlite3_bind_int64(st, 1, s->pending[i]);
             sqlite3_bind_int(st, 2, kinds[k].ident);
-            sqlite3_bind_int64(st, 3, now);
             while (sqlite3_step(st) == SQLITE_ROW) {
                 sqlite3_int64 other = sqlite3_column_int64(st, 2);
                 /* Both changed in this run: written once, by the first. */
                 if (other < s->pending[i]
                     && bsearch(&other, s->pending, s->n_pending, sizeof *s->pending, by_id))
                     continue;
+                char ml = letter(sqlite3_column_int(st, 4), sqlite3_column_int(st, 5),
+                                 sqlite3_column_int64(st, 6), sqlite3_column_int(st, 7), now);
+                char ol = letter(sqlite3_column_int(st, 8), sqlite3_column_int(st, 9),
+                                 sqlite3_column_int64(st, 10), sqlite3_column_int(st, 11), now);
                 struct fk_fpr me = { 0 };
                 me.len = (uint8_t)sqlite3_column_bytes(st, 1);
                 memcpy(me.b, sqlite3_column_blob(st, 1), me.len);
                 const uint8_t *o = sqlite3_column_blob(st, 3);
-                int ol = sqlite3_column_bytes(st, 3);
-                /* "email: <FPR> (L) with <FPR> (L)" */
+                int olen = sqlite3_column_bytes(st, 3);
+                /* "email: <FPR> (L) with <FPR> (U)" */
                 char detail[200];
                 int n = snprintf(detail, sizeof detail, "%s: ", kinds[k].kind);
                 for (size_t x = 0; x < me.len; x++)
                     n += snprintf(detail + n, sizeof detail - n, "%02X", me.b[x]);
-                n += snprintf(detail + n, sizeof detail - n, " (L) with ");
-                for (int x = 0; x < ol && n < (int)sizeof detail - 8; x++)
+                n += snprintf(detail + n, sizeof detail - n, " (%c) with ", ml);
+                for (int x = 0; x < olen && n < (int)sizeof detail - 8; x++)
                     n += snprintf(detail + n, sizeof detail - n, "%02X", o[x]);
-                snprintf(detail + n, sizeof detail - n, " (L)");
+                snprintf(detail + n, sizeof detail - n, " (%c)", ol);
                 char extra[200];
                 n = snprintf(extra, sizeof extra, "\"kind\": \"%s\", \"with\": \"", kinds[k].kind);
-                for (int x = 0; x < ol && n < (int)sizeof extra - 30; x++)
+                for (int x = 0; x < olen && n < (int)sizeof extra - 30; x++)
                     n += snprintf(extra + n, sizeof extra - n, "%02X", o[x]);
-                snprintf(extra + n, sizeof extra - n, "\", \"with_status\": \"L\"");
-                journal_x(s, now, "collision", &me, detail, extra);
+                snprintf(extra + n, sizeof extra - n, "\", \"with_status\": \"%c\"", ol);
+                journal_l(s, now, ml == 'L' && ol == 'L' ? FK_WARNING : FK_NOTICE, "collision", &me, detail,
+                          extra);
             }
         }
     }
@@ -736,7 +778,7 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
             reason(extra, sizeof extra, fk_refusal_code(refusal));
             journal_x(s, now, "broken", fpr, fk_refusal_name(refusal), extra);
         }
-        if (refusal != FK_FORMAT)
+        if (!fk_refusal_mendable(refusal))
             goto out;
     }
 
@@ -822,7 +864,9 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
     sqlite3_bind_int(st, 1, rf->version);
     sqlite3_bind_int(st, 2, rf->state);
     sqlite3_bind_int64(st, 3, rf->created);
-    sqlite3_bind_int64(st, 4, rf->expires);
+    /* No expiry named: the one lent (§ 5.2), from its creation. */
+    sqlite3_bind_int64(st, 4, rf->expires || !rules->assumed_validity ? rf->expires
+                                                                      : rf->created + rules->assumed_validity);
     sqlite3_bind_int(st, 5, pgpid);
     sqlite3_bind_blob(st, 6, data, (int)dlen, SQLITE_STATIC);
     sqlite3_bind_int64(st, 7, now);
@@ -1168,7 +1212,7 @@ static bool begin(struct fk_store *s)
     if (!exec(s, "BEGIN IMMEDIATE"))
         return false;
     if (!fk_backend_lock(s->be, err, sizeof err)) {
-        fprintf(stderr, "foocks: store: %s\n", err);
+        fprintf(stderr, "%sfoocks: store: %s\n", fk_prio(FK_ERR), err);
         exec(s, "ROLLBACK");
         return false;
     }
@@ -1181,7 +1225,7 @@ static bool end(struct fk_store *s, bool ok)
 {
     char err[512];
     if (ok && !fk_backend_commit(s->be, err, sizeof err)) {
-        fprintf(stderr, "foocks: store: %s\n", err);
+        fprintf(stderr, "%sfoocks: store: %s\n", fk_prio(FK_ERR), err);
         ok = false;
     }
     if (ok)
@@ -1359,8 +1403,9 @@ static void rules_hash(const struct fk_rules *r, char out[65])
     FILE *m = open_memstream(&text, &len);
     if (!m)
         abort();
-    fprintf(m, "pgpid_only=%d accept_sha1=%d max_certs_per_uid=%u blocked=", r->pgpid_only, r->accept_sha1,
-            r->max_certs_per_uid);
+    fprintf(m, "version=%d pgpid_only=%d accept_sha1=%d max_certs_per_uid=%u assumed_validity=%lld blocked=",
+            FK_RULES_VERSION, r->pgpid_only, r->accept_sha1, r->max_certs_per_uid,
+            (long long)r->assumed_validity);
     for (size_t i = 0; i < r->n_blocked; i++)
         for (size_t k = 0; k < r->blocked[i].len; k++)
             fprintf(m, "%02x", r->blocked[i].b[k]);
@@ -1469,7 +1514,7 @@ long fk_store_clean(struct fk_store *s, const struct fk_rules *rules, const fsq_
                 snprintf(why, sizeof why, "revoked, its retention over");
             break;
         case 'B':
-            if (refusal == FK_FORMAT ? refused_since + rules->broken_retention <= now
+            if (fk_refusal_mendable(refusal) ? refused_since + rules->broken_retention <= now
                                      : refused_since + rules->unlinked_retention <= now)
                 snprintf(why, sizeof why, "broken (%s), its retention over", fk_refusal_name(refusal));
             break;
@@ -2197,6 +2242,7 @@ static long log_rows(struct fk_store *s, sqlite3_stmt *st, fk_log_cb cb, void *c
             .status = status && *status ? (char)*status : 0,
             .served = sqlite3_column_bytes(st, 6) == 32 ? sqlite3_column_blob(st, 6) : NULL,
             .extra = (const char *)sqlite3_column_text(st, 7),
+            .level = sqlite3_column_int(st, 8),
         };
         cb(ctx, &e);
         n++;
@@ -2206,26 +2252,30 @@ static long log_rows(struct fk_store *s, sqlite3_stmt *st, fk_log_cb cb, void *c
     return n;
 }
 
-#define LOG_COLUMNS "SELECT seq, time, event, fpr, detail, status, served, extra FROM journal"
+#define LOG_COLUMNS "SELECT seq, time, event, fpr, detail, status, served, extra, level FROM journal"
 
-long fk_store_log(struct fk_store *s, int64_t from, int64_t to, long limit, fk_log_cb cb, void *ctx)
+long fk_store_log(struct fk_store *s, int64_t from, int64_t to, int min_level, long limit, fk_log_cb cb,
+                  void *ctx)
 {
-    sqlite3_stmt *st = prep(s, LOG_COLUMNS " WHERE time <= ?1 AND time >= ?2 ORDER BY seq DESC LIMIT ?3");
+    sqlite3_stmt *st = prep(s, LOG_COLUMNS " WHERE time <= ?1 AND time >= ?2 AND level <= ?4"
+                               " ORDER BY seq DESC LIMIT ?3");
     if (!st)
         return -1;
     sqlite3_bind_int64(st, 1, from);
     sqlite3_bind_int64(st, 2, to);
     sqlite3_bind_int64(st, 3, limit);
+    sqlite3_bind_int(st, 4, min_level);
     return log_rows(s, st, cb, ctx);
 }
 
-long fk_store_log_after(struct fk_store *s, int64_t after, long limit, fk_log_cb cb, void *ctx)
+long fk_store_log_after(struct fk_store *s, int64_t after, int min_level, long limit, fk_log_cb cb, void *ctx)
 {
-    sqlite3_stmt *st = prep(s, LOG_COLUMNS " WHERE seq > ?1 ORDER BY seq LIMIT ?2");
+    sqlite3_stmt *st = prep(s, LOG_COLUMNS " WHERE seq > ?1 AND level <= ?3 ORDER BY seq LIMIT ?2");
     if (!st)
         return -1;
     sqlite3_bind_int64(st, 1, after);
     sqlite3_bind_int64(st, 2, limit);
+    sqlite3_bind_int(st, 3, min_level);
     return log_rows(s, st, cb, ctx);
 }
 
@@ -2496,6 +2546,11 @@ void fk_store_set_journal(struct fk_store *s, fk_journal_cb cb, void *ctx)
 {
     s->jcb = cb;
     s->jctx = ctx;
+}
+
+void fk_store_set_log_level(struct fk_store *s, int level)
+{
+    s->log_level = level;
 }
 
 bool fk_store_forget(struct fk_store *s, const struct fk_rules *rules, const struct fk_fpr *fpr, int64_t now,

@@ -55,6 +55,10 @@ stripped, § 5.2), `expired` (kept as it is, § 5.2), or `refused` (not stored).
 | MANYUAT | 6 user attributes: 4 kept | 1 | 1 |
 | BIGUAT | a user attribute of 70 000 bytes, over `max_attribute_size`: dropped | 1 | 1 |
 
+`nouid/` (made by `nouid/make.sh` with sq): ISO with every user ID
+revoked (`1-revoked.pgp`: Broken, `no-uid`, whatever `pgpid_only`; new,
+refused), then with a new one (`2-mended.pgp`: mended, unlinked).
+
 ## Checking a library
 
 ```

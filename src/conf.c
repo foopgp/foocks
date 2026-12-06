@@ -23,7 +23,7 @@
 #include <string.h>
 #include <unistd.h>
 
-enum type { BOOL, UINT, DURATION, STRING, FPRS, PEERS, PATHS, ADDRS, LISTENS };
+enum type { BOOL, UINT, DURATION, LEVEL, STRING, FPRS, PEERS, PATHS, ADDRS, LISTENS };
 
 #define LOCAL 1  /* secret or local: not served by /pks/conf */
 #define SERVER 2 /* foocksd's (and foocks's) only, not foocks-sync's */
@@ -64,7 +64,8 @@ static bool for_me(const struct directive *d)
 static const struct directive table[] = {
     { "name", STRING, AT(name), "", SERVER,
       "The server's own name, as its peers know it: a machine's name, not a\n"
-      "name several machines answer for (SPEC § 9.2). Default: the host name." },
+      "name several machines answer for (SPEC § 9.2). Default: the host's full\n"
+      "name, as hostname -f gives it." },
     { "listen", LISTENS, AT(listen), "127.0.0.1:11371", LOCAL | SERVER,
       "Where foocksd listens: ADDRESS:PORT, [IPv6]:PORT, or *:PORT for every\n"
       "address, IPv4 and IPv6; 'listen += ...' adds one. *:11371 serves hkp://\n"
@@ -121,6 +122,11 @@ static const struct directive table[] = {
     { "expired_certifiers_count", BOOL, AT(expired_certifiers_count), "false", 0,
       "Let the certifications an expired certificate made before its expiry\n"
       "still count for reachability (SPEC § 5.2)." },
+    { "assumed_validity", DURATION, AT(assumed_validity), "5 years", 0,
+      "The validity lent to a certificate that names no expiry, from its\n"
+      "creation: past it, the certificate is Expired as if it had said so\n"
+      "itself -- for reachability, its status and expired_retention (SPEC\n"
+      "§ 5.2). Its holder renews it by giving it an expiry. 0: none lent." },
     { "pgpid_only", BOOL, AT(pgpid_only), "false", 0,
       "Accept only certificates in PGP ID format (SPEC § 3.2)." },
     { "accept_sha1", BOOL, AT(accept_sha1), "false", 0,
@@ -155,10 +161,17 @@ static const struct directive table[] = {
     { "expired_retention", DURATION, AT(expired_retention), "2 years", SERVER,
       "How long an expired certificate is kept, as it is (SPEC § 5.2)." },
     { "broken_retention", DURATION, AT(broken_retention), "3 months", SERVER,
-      "How long a Broken certificate (no longer in PGP ID format, under\n"
-      "pgpid_only) is kept, as it is (SPEC § 5.2)." },
-    { "log_retention", DURATION, AT(log_retention), "3 years", 0,
+      "How long a Broken certificate (every user ID revoked, or no longer in\n"
+      "PGP ID format under pgpid_only) is kept, as it is, for its holder to\n"
+      "mend (SPEC § 5.2)." },
+    { "log_retention", DURATION, AT(log_retention), "3 months", 0,
       "How long the journal keeps its entries (SPEC § 10)." },
+    { "log_level", LEVEL, AT(log_level), "info", 0,
+      "The least serious entries the journal keeps (SPEC § 10), by syslog's\n"
+      "levels: err, warning, notice, info or debug, or 0 to 7. notice leaves\n"
+      "out the unchanged submissions, the passed-on and the caught-up; the\n"
+      "entries at notice or above are kept whatever it says, as a follower\n"
+      "needs every change. foocks-sync: what it sends to syslog." },
     { "peer", PEERS, AT(peer), "", SERVER,
       "The peers, hkp://HOST[:PORT] or hkps://HOST[:PORT]; 'peer += URL' adds\n"
       "one. The submissions that change the store are passed on to them\n"
@@ -247,6 +260,10 @@ static const struct {
  * "1 hour 30 minutes", "week". */
 static bool parse_duration(const char *v, int64_t *out)
 {
+    if (!strcmp(v, "0")) { /* none: no unit needed */
+        *out = 0;
+        return true;
+    }
     int64_t total = 0;
     const char *p = v;
     bool any = false;
@@ -440,6 +457,13 @@ bool fk_conf_set(struct fk_conf *c, const char *key, const char *value, bool app
         if (!parse_duration(value, f))
             goto bad;
         return true;
+    case LEVEL: {
+        int l = fk_level_parse(value);
+        if (l < 0)
+            goto bad;
+        *(int *)f = l;
+        return true;
+    }
     case STRING:
         free(*(char **)f);
         *(char **)f = xstrdup(value);
@@ -487,6 +511,12 @@ static void default_name(struct fk_conf *c)
         return;
     char host[256] = "";
     gethostname(host, sizeof host - 1);
+    /* Its full name, as hostname -f gives it: what peers can reach. */
+    struct addrinfo *res = NULL, hints = { .ai_flags = AI_CANONNAME };
+    if (*host && !getaddrinfo(host, NULL, &hints, &res) && res->ai_canonname && strchr(res->ai_canonname, '.'))
+        snprintf(host, sizeof host, "%s", res->ai_canonname);
+    if (res)
+        freeaddrinfo(res);
     free(c->name);
     c->name = xstrdup(host);
 }
@@ -666,6 +696,9 @@ void fk_conf_print(const struct fk_conf *c, const char *const *keys, size_t n_ke
             print_duration(out, *(const int64_t *)f);
             fputc('\n', out);
             break;
+        case LEVEL:
+            fprintf(out, "%s = %s\n", d->name, fk_level_name(*(const int *)f));
+            break;
         case STRING:
             fprintf(out, "%s = %s\n", d->name, *(char *const *)f ? *(char *const *)f : "");
             break;
@@ -791,6 +824,9 @@ void fk_conf_json(const struct fk_conf *c, const char *const *keys, size_t n_key
         case DURATION:
             fprintf(out, "%lld", (long long)*(const int64_t *)f);
             break;
+        case LEVEL:
+            fk_json_string(out, fk_level_name(*(const int *)f));
+            break;
         case STRING:
             fk_json_string(out, *(char *const *)f ? *(char *const *)f : "");
             break;
@@ -876,6 +912,7 @@ void fk_conf_rules(const struct fk_conf *c, struct fk_rules *r)
     r->expired_retention = c->expired_retention;
     r->broken_retention = c->broken_retention;
     r->log_retention = c->log_retention;
+    r->assumed_validity = c->assumed_validity;
 }
 
 bool fk_conf_blocklist(const struct fk_conf *c, struct fk_fprlist *out, char *err, size_t errlen)

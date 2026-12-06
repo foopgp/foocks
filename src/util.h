@@ -30,4 +30,18 @@ void fk_hex(FILE *out, const uint8_t *b, size_t len);
  * Returns the new length. */
 size_t fk_url_decode(char *s);
 
+/* The levels of the journal (SPEC § 10), syslog's: 0 emerg, 1 alert,
+ * 2 crit, 3 err, 4 warning, 5 notice, 6 info, 7 debug. The lower, the more
+ * serious. */
+enum { FK_EMERG, FK_ALERT, FK_CRIT, FK_ERR, FK_WARNING, FK_NOTICE, FK_INFO, FK_DEBUG };
+
+/* A level by its name (error and warn too, any case) or its digit; -1 if
+ * it is neither. */
+int fk_level_parse(const char *s);
+const char *fk_level_name(int level);
+
+/* "<N>" to begin a line to stderr at LEVEL when stderr is the systemd
+ * journal (sd-daemon(3)): journalctl -p sorts it then. "" otherwise. */
+const char *fk_prio(int level);
+
 #endif /* FOOCKS_UTIL_H */

@@ -41,9 +41,11 @@ def run(K, U, S, roots, blocked, pgpid_only):
             eiduid[fp] = next(i for i, u in U[fp].items() if u['live'] and u['text'].startswith('UID:urn:eid:'))
         # Refused: block-listed, version 6, no valid self-signature under the
         # policy (weak keys among them, § 3.1), or not in PGP ID format when
-        # pgpid_only.
-        invalid = not k['valid'] and not k['revoked'] and not k['expired']
-        if fp in blocked or len(fp) == 64 or invalid or (pgpid_only and not fmt[fp] and not k['revoked'] and not k['expired']):
+        # pgpid_only; no live user ID, whatever pgpid_only.
+        alive = not k['revoked'] and not k['expired']
+        invalid = not k['valid'] and alive
+        nouid = alive and not any(u['live'] for u in U[fp].values())
+        if fp in blocked or len(fp) == 64 or invalid or nouid or (pgpid_only and not fmt[fp] and alive):
             status[fp] = 'refused'
         elif k['revoked']:
             status[fp] = 'revoked'

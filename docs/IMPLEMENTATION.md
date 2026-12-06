@@ -101,7 +101,10 @@ once at start and at each reload. Certifiers are named from the index
 (`fk_store_signer`: FN:, else email, else eid), no certificate parsed;
 photos come from `fsq_cert_attributes`. On five certificates, release
 build: 3.96 ms a request with the template, 2.23 ms in plain text. The
-static pages are onak-foopgp's (`html/`), without its trust-path form
+static pages are onak-foopgp's (`html/`), plus `faq.html` (English and
+French; the others fall back to English) and `spec.html`, made from
+SPEC.md at the build by `tools/spec2html.sh` (cmark-gfm, or pandoc;
+neither: no page), without onak-foopgp's trust-path form
 (foocks has no `/pks/gpgwww`); `openpgp.min.js` (OpenPGP.js 6.3.1, LGPL)
 comes with them, minified, as in onak-foopgp. foocksd serves them
 (0.0.3) so that the proxy in front only adds TLS: read from the disk

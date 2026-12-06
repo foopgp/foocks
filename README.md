@@ -38,7 +38,7 @@ Licence: GPL-2.0-only (`LICENSES/`).
 foocksd speaks HTTP only. It can serve HKP in clear itself, on 11371 for
 `hkp://` clients such as gpg (`listen = *:11371`: every address, IPv4 and
 IPv6; `listen += ...` adds one), with the static pages (search, PGP →
-vCard, EID; directive `html`), and leaves HTTPS to a reverse proxy that
+vCard, EID, the FAQ, this specification; directive `html`), and leaves HTTPS to a reverse proxy that
 passes everything to it. `examples/apache2/` and `examples/nginx/` hold
 such sites, installed under `/usr/share/doc/foocks/examples/`: a site on
 port 80 to copy into `sites-available` and name, then `certbot --apache`

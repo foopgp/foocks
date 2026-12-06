@@ -255,7 +255,7 @@ next cleaning run.
 
 There is no request to delete a certificate (HKP has none, and foocks
 adds none). A holder who wants theirs forgotten revokes it, or breaks it
-(revokes its email uids), or both, and publishes that: it is then deleted
+(revokes every uid, § 3.1), or both, and publishes that: it is then deleted
 at the end of `revoked_retention` or `broken_retention` (§ 5.2), here and
 on every server that applies the same rules. The revocation is served in
 the meantime, which is the point: it must reach those who hold the
@@ -279,7 +279,10 @@ each certifier the store holds. `op=photo&search=0x<fingerprint>&idx=N`
 serves the JPEG of the certificate's user attribute N, as onak-foopgp did.
 The rendering costs about 0.35 ms per certificate
 (docs/IMPLEMENTATION.md). foocksd also serves the static pages (search,
-PGP → vCard, EID; directive `html`) at every path outside `/pks/<op>`:
+PGP → vCard, EID; the questions people ask, the GDPR and how to have one's
+data deleted among them, at `/faq.html`, with this server's durations read
+from `/pks/conf`; this specification at `/spec.html`, its sections at
+`#N.N`; directive `html`) at every path outside `/pks/<op>`:
 `/pks/` is the search page, a directory answers its `index.html`, a path
 with a component starting with a dot is 404 (§ 14).
 

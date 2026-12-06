@@ -864,7 +864,9 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
     sqlite3_bind_int(st, 1, rf->version);
     sqlite3_bind_int(st, 2, rf->state);
     sqlite3_bind_int64(st, 3, rf->created);
-    sqlite3_bind_int64(st, 4, rf->expires);
+    /* No expiry named: the one lent (§ 5.2), from its creation. */
+    sqlite3_bind_int64(st, 4, rf->expires || !rules->assumed_validity ? rf->expires
+                                                                      : rf->created + rules->assumed_validity);
     sqlite3_bind_int(st, 5, pgpid);
     sqlite3_bind_blob(st, 6, data, (int)dlen, SQLITE_STATIC);
     sqlite3_bind_int64(st, 7, now);
@@ -1401,8 +1403,9 @@ static void rules_hash(const struct fk_rules *r, char out[65])
     FILE *m = open_memstream(&text, &len);
     if (!m)
         abort();
-    fprintf(m, "version=%d pgpid_only=%d accept_sha1=%d max_certs_per_uid=%u blocked=", FK_RULES_VERSION,
-            r->pgpid_only, r->accept_sha1, r->max_certs_per_uid);
+    fprintf(m, "version=%d pgpid_only=%d accept_sha1=%d max_certs_per_uid=%u assumed_validity=%lld blocked=",
+            FK_RULES_VERSION, r->pgpid_only, r->accept_sha1, r->max_certs_per_uid,
+            (long long)r->assumed_validity);
     for (size_t i = 0; i < r->n_blocked; i++)
         for (size_t k = 0; k < r->blocked[i].len; k++)
             fprintf(m, "%02x", r->blocked[i].b[k]);

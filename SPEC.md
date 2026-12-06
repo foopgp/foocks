@@ -47,7 +47,8 @@ foocks:
     or no longer in PGP ID format under `pgpid_only` (§ 3.2), e.g. its
     email uids all revoked;
   - **R**evoked by its holder (§ 5.2);
-  - **E**xpired;
+  - **E**xpired, by its own expiry or, without one, past `assumed_validity`
+    (§ 5.2);
   - **U**nlinked: not linked to a trust root;
   - **L**inked to a trust root by a chain of at most `max_depth` valid
     certifications (§ 5.1).
@@ -226,6 +227,14 @@ next cleaning run.
   stripped to its primary key, its revocation and the live uids that make
   the PGP ID format (eid, `FN:`, those carrying an address): no subkey, no
   attribute, no certification. Stripping does not break it.
+- A certificate that names **no expiry** is lent one: `assumed_validity`
+  (default 5 years, `0` none) from its creation. Past it, the certificate
+  is Expired as if it had said so itself: out of the web, then deleted
+  after `expired_retention`. Its holder renews it by giving it an expiry.
+  A key server that never lets these go keeps strangers for ever: a key
+  met once in 2009 still served in 2026, indistinguishable from the people
+  the web vouches for today. What is served is the certificate as it is;
+  only its status says Expired.
 - **Expired certificates** are kept as they are, and served like any other,
   for `expired_retention` (default 2 years) after their expiry, linked or
   not; then deleted. A new self-signature that extends the expiry makes the

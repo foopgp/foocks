@@ -181,6 +181,7 @@ static void done(struct fk_store *s)
 static void rules_of(struct fk_rules *r, bool pgpid_only)
 {
     fk_rules_default(r);
+    r->assumed_validity = 0; /* the years travelled here would expire them all */
     r->pgpid_only = pgpid_only;
     r->roots = roots;
     r->n_roots = nroots;
@@ -331,6 +332,23 @@ int main(int argc, char **argv)
     done(s);
     free(rdata);
     free(mdata);
+
+    /* assumed_validity: the keyring's certificates without an expiry,
+     * made 2026-01-01, expire 5 years later as if they had said so; the
+     * stored ones get it when the rules change. */
+    s = fresh();
+    fk_store_submit(s, &rules, policy, t0, kdata, klen, NULL, NULL);
+    struct fk_rules lent;
+    rules_of(&lent, false);
+    lent.assumed_validity = 5 * 365 * DAY;
+    fk_store_clean(s, &lent, policy, t0 + DAY, NULL, NULL);
+    CHECK(status(s, "A") == 'L' && depth(s, "H8") == 8, "assumed_validity: within it, nothing changes");
+    fk_store_clean(s, &lent, policy, t0 + 5 * 365 * DAY, NULL, NULL);
+    CHECK(status(s, "A") == 'E' && status(s, "R1") == 'E' && depth(s, "A") == -1,
+          "assumed_validity: past it, Expired, out of the web");
+    fk_store_clean(s, &lent, policy, t0 + 7 * 365 * DAY + DAY, NULL, NULL);
+    CHECK(!present(s, "A"), "assumed_validity: gone after expired_retention");
+    done(s);
 
     /* An issuer that comes within the grace period saves what it certified. */
     s = fresh();

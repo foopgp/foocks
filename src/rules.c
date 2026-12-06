@@ -30,6 +30,7 @@ void fk_rules_default(struct fk_rules *r)
     r->expired_retention = 2 * 365 * 86400;
     r->broken_retention = 90 * 86400;
     r->log_retention = 3 * 365 * 86400;
+    r->assumed_validity = 5 * 365 * 86400;
 }
 
 const char *fk_refusal_name(enum fk_refusal r)

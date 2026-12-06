@@ -122,6 +122,11 @@ static const struct directive table[] = {
     { "expired_certifiers_count", BOOL, AT(expired_certifiers_count), "false", 0,
       "Let the certifications an expired certificate made before its expiry\n"
       "still count for reachability (SPEC § 5.2)." },
+    { "assumed_validity", DURATION, AT(assumed_validity), "5 years", 0,
+      "The validity lent to a certificate that names no expiry, from its\n"
+      "creation: past it, the certificate is Expired as if it had said so\n"
+      "itself -- for reachability, its status and expired_retention (SPEC\n"
+      "§ 5.2). Its holder renews it by giving it an expiry. 0: none lent." },
     { "pgpid_only", BOOL, AT(pgpid_only), "false", 0,
       "Accept only certificates in PGP ID format (SPEC § 3.2)." },
     { "accept_sha1", BOOL, AT(accept_sha1), "false", 0,
@@ -255,6 +260,10 @@ static const struct {
  * "1 hour 30 minutes", "week". */
 static bool parse_duration(const char *v, int64_t *out)
 {
+    if (!strcmp(v, "0")) { /* none: no unit needed */
+        *out = 0;
+        return true;
+    }
     int64_t total = 0;
     const char *p = v;
     bool any = false;
@@ -903,6 +912,7 @@ void fk_conf_rules(const struct fk_conf *c, struct fk_rules *r)
     r->expired_retention = c->expired_retention;
     r->broken_retention = c->broken_retention;
     r->log_retention = c->log_retention;
+    r->assumed_validity = c->assumed_validity;
 }
 
 bool fk_conf_blocklist(const struct fk_conf *c, struct fk_fprlist *out, char *err, size_t errlen)

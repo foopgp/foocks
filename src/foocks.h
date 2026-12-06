@@ -47,6 +47,8 @@ struct fk_rules {
     int64_t expired_retention;     /* default 2 years */
     int64_t broken_retention;      /* default 3 months */
     int64_t log_retention;         /* the journal, § 10: default 3 years */
+    int64_t assumed_validity;      /* § 5.2: the expiry lent to a certificate without one,
+                                    * from its creation; default 5 years, 0 none */
 };
 
 void fk_rules_default(struct fk_rules *r);

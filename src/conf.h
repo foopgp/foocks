@@ -48,6 +48,7 @@ struct fk_conf {
     bool pgpid_only;
     bool accept_sha1;
     bool expired_certifiers_count;
+    int64_t assumed_validity;
     unsigned max_depth;
     unsigned max_certs_per_uid;
     unsigned max_uids_per_cert;

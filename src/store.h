@@ -137,7 +137,6 @@ void fk_store_set_journal(struct fk_store *s, fk_journal_cb cb, void *ctx);
 /* The least serious entries kept (§ 10; FK_INFO until told): never less
  * than notice, which a follower needs. */
 void fk_store_set_log_level(struct fk_store *s, int level);
-int fk_store_log_level(const struct fk_store *s);
 
 /* FPR deleted, from the index and the backend (foocks-sync's mirror mode):
  * the journal says "deleted", reason CODE. False if it was not stored. */
@@ -194,9 +193,6 @@ void fk_store_set_followed(struct fk_store *s, const char *source, const char *j
 /* An entry of the journal, from outside the store (propagation). */
 void fk_store_journal(struct fk_store *s, int64_t now, const char *event, const struct fk_fpr *fpr,
                       const char *detail);
-/* The same with EXTRA, further members of the entry's JSON object. */
-void fk_store_journal_x(struct fk_store *s, int64_t now, const char *event, const struct fk_fpr *fpr,
-                        const char *detail, const char *extra);
 
 /* What the store knows of the certificate FPR. */
 struct fk_status {

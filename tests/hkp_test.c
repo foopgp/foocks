@@ -8,7 +8,6 @@
  * SPDX-License-Identifier: GPL-2.0-only
  */
 #include "hkp.h"
-#include "util.h"
 #include "template.h"
 #include "testlib.h"
 
@@ -171,24 +170,6 @@ int main(int argc, char **argv)
     rs = get("/pks/lookup", a6, 2);
     CHECK(rs.status == 404 && rs.multi_search, "nothing found: 404");
     fk_response_free(&rs);
-
-    /* Lookups in the journal at debug only, never what was searched. */
-    struct fk_arg lk[] = { { "minlvl", "debug" } };
-    rs = get("/pks/log", lk, 1);
-    CHECK(!has(&rs, "looked-up"), "lookups: not journaled at log_level info");
-    fk_response_free(&rs);
-    fk_store_set_log_level(srv.store, FK_DEBUG);
-    rs = get("/pks/lookup", a3, 4);
-    fk_response_free(&rs);
-    rs = get("/pks/lookup", a6, 2);
-    fk_response_free(&rs);
-    fk_store_set_log_level(srv.store, FK_INFO);
-    rs = get("/pks/log", lk, 1);
-    CHECK(has(&rs, "\"event\": \"looked-up\", \"level\": \"debug\"") && has(&rs, h1 + 2) && has(&rs, h2 + 2)
-              && has(&rs, "op=get: 2 found") && has(&rs, "op=get: 0 found") && has(&rs, "\"fingerprints\": []")
-              && !has(&rs, "nobody"),
-          "lookups at debug: one entry per request, what it found, not the search");
-    fk_response_free(&rs);
     struct fk_arg a7[] = { { "op", "get" }, { "search", "0x12345678" } };
     rs = get("/pks/lookup", a7, 2);
     CHECK(rs.status == 400 && has(&rs, "short key IDs"), "short key ID: 400");
@@ -269,8 +250,8 @@ int main(int argc, char **argv)
     rs = get("/pks/conf", c1, 1);
     CHECK(rs.status == 200 && has(&rs, "\"max_depth\": 8") && !has(&rs, "store"), "/pks/conf: nothing local");
     fk_response_free(&rs);
-    struct fk_arg l1[] = { { "limit", "3" }, { "minlvl", "info" } };
-    rs = get("/pks/log", l1, 2);
+    struct fk_arg l1[] = { { "limit", "3" } };
+    rs = get("/pks/log", l1, 1);
     CHECK(rs.status == 200 && has(&rs, "\"seq\"") && has(&rs, "\"event\": \"unchanged\""), "/pks/log?limit=3");
     CHECK(has(&rs, "\"level\": \"info\""), "/pks/log: unchanged, info");
     fk_response_free(&rs);

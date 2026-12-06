@@ -168,33 +168,7 @@ static int searches(struct fk_server *srv, const struct fk_request *rq, struct f
 
 /* ----- lookups ----- */
 
-/* The journal, at debug (§ 10): one entry per lookup, with the
- * certificates it found ("fingerprints"; "fingerprint" too when it found
- * one). Never what was searched. */
-static void looked_up(struct fk_server *srv, int64_t now, const char *op, const struct fk_fpr *all, size_t n)
-{
-    if (fk_store_log_level(srv->store) < FK_DEBUG)
-        return;
-    char detail[48];
-    snprintf(detail, sizeof detail, "op=%s: %zu found", op, n);
-    char *extra = NULL;
-    size_t len = 0;
-    FILE *f = open_memstream(&extra, &len);
-    if (!f)
-        abort();
-    fputs("\"fingerprints\": [", f);
-    for (size_t i = 0; i < n; i++) {
-        fputs(i ? ", \"" : "\"", f);
-        fk_hex(f, all[i].b, all[i].len);
-        fputc('"', f);
-    }
-    fputc(']', f);
-    fclose(f);
-    fk_store_journal_x(srv->store, now, "looked-up", n == 1 ? &all[0] : NULL, detail, extra);
-    free(extra);
-}
-
-static void op_get(struct fk_server *srv, const struct fk_request *rq, int64_t now, struct fk_response *rs)
+static void op_get(struct fk_server *srv, const struct fk_request *rq, struct fk_response *rs)
 {
     struct fk_fpr all[FK_MULTI_SEARCH * 4];
     size_t n;
@@ -203,7 +177,6 @@ static void op_get(struct fk_server *srv, const struct fk_request *rq, int64_t n
     rs->multi_search = true;
     if (bad)
         return text(rs, bad, why);
-    looked_up(srv, now, "get", all, n);
     if (!n)
         return text(rs, 404, "No certificate found");
     struct out o;
@@ -513,7 +486,6 @@ static void op_index(struct fk_server *srv, const struct fk_request *rq, int64_t
     int bad = searches(srv, rq, all, &n, sizeof all / sizeof *all, &why);
     if (bad)
         return text(rs, bad, why);
-    looked_up(srv, now, arg(rq, "op"), all, n);
     if (!n)
         return text(rs, 404, "No certificate found");
     const char *options = arg(rq, "options");
@@ -1017,7 +989,7 @@ void fk_hkp_handle(struct fk_server *srv, const struct fk_request *rq, int64_t n
         if (!op)
             return text(rs, 400, "no op");
         if (!strcmp(op, "get"))
-            return op_get(srv, rq, now, rs);
+            return op_get(srv, rq, rs);
         if (!strcmp(op, "index") || !strcmp(op, "vindex"))
             return op_index(srv, rq, now, rs);
         if (!strcmp(op, "photo"))

@@ -556,12 +556,10 @@ the mail a collision of two Linked certificates calls for (§ 8) can be
 sent to all of them; linked at depth N, unlinked; broken
 (+ reason), mended; deletion by the rules (+ reason); removal from the
 backend by another program; mail sent (kind, recipient fingerprint);
-submission passed on to a peer; catching up with a peer; at `debug` only,
-each lookup (`op=get`, `op=index`, `op=vindex`; one entry per request,
-even a multi-search) with the certificates it found -- never what was
-searched. Certificates are named by
-their fingerprints (v4 or v6) only: no user ID, no email address, no client
-IP address. A forgotten certificate
+submission passed on to a peer; catching up with a peer. Lookups are
+not journaled: the reverse proxy's access log has them. Certificates are
+named by their fingerprints (v4 or v6) only: no user ID, no email address,
+no client IP address. A forgotten certificate
 (§ 5.2) loses its packets, not the trace of its fingerprint in the journal.
 
 A fingerprint names a person's certificate: the journal is personal data
@@ -585,7 +583,6 @@ the lower, the more serious. `error` and `warn` are taken for `err` and
 | `warning` | `collision` of two Linked certificates; `broken`; `dropped` |
 | `notice` | `new`, `updated`, `refused`, `deleted`, `removed`, `linked`, `unlinked`, `mended`; any other `collision` |
 | `info` | `unchanged`, `passed-on`, `caught-up` |
-| `debug` | `looked-up` |
 
 An `info` or `debug` entry never changes the copy served. `log_level`
 (default `info`) is the least serious level kept: `notice` leaves out the
@@ -621,16 +618,13 @@ not know**. A change that would break a reader gets another format number.
 - Events: `new`, `updated`, `unchanged`, `refused`, `failed` (a
   submission); `deleted` (by the rules), `removed` (from the backend, by
   another program); `linked`, `unlinked`; `broken`, `mended`; `collision`;
-  `passed-on`, `dropped` (§ 9.2); `caught-up` (§ 9.3); `looked-up`
-  (`debug`, § 10).
+  `passed-on`, `dropped` (§ 9.2); `caught-up` (§ 9.3).
 - Members of some events, as data: `reason`, a code -- `blocked`,
   `version`, `invalid`, `format`, `no-uid` (`broken`); `revoked-retention`,
   `broken-retention`, `expired-retention`, `unlinked-retention`
   (`deleted`); `rejudged` (`updated` or `failed` with nothing submitted:
   an issuer arrived, or the rules changed). `kind` (`email` or `eid`),
-  `with` and `with_status` (`collision`); `fingerprints`, the list of the
-  certificates found (`looked-up`, whose `fingerprint` is set when it
-  found exactly one).
+  `with` and `with_status` (`collision`).
 - With `?minlvl=`, or under a `log_level` above `info`, the sequence
   numbers of the entries returned have gaps; `first_seq` and `last_seq`
   are the journal's still. Entries written before foocks 0.0.4 got the

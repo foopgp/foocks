@@ -185,8 +185,9 @@ int main(int argc, char **argv)
     fk_store_set_log_level(srv.store, FK_INFO);
     rs = get("/pks/log", lk, 1);
     CHECK(has(&rs, "\"event\": \"looked-up\", \"level\": \"debug\"") && has(&rs, h1 + 2) && has(&rs, h2 + 2)
-              && has(&rs, "op=get, nothing found") && !has(&rs, "nobody"),
-          "lookups at debug: each certificate found, none found, not the search");
+              && has(&rs, "op=get: 2 found") && has(&rs, "op=get: 0 found") && has(&rs, "\"fingerprints\": []")
+              && !has(&rs, "nobody"),
+          "lookups at debug: one entry per request, what it found, not the search");
     fk_response_free(&rs);
     struct fk_arg a7[] = { { "op", "get" }, { "search", "0x12345678" } };
     rs = get("/pks/lookup", a7, 2);

@@ -168,16 +168,30 @@ static int searches(struct fk_server *srv, const struct fk_request *rq, struct f
 
 /* ----- lookups ----- */
 
-/* The journal, at debug (§ 10): one entry per certificate a lookup found,
- * one without when it found none. Never what was searched. */
+/* The journal, at debug (§ 10): one entry per lookup, with the
+ * certificates it found ("fingerprints"; "fingerprint" too when it found
+ * one). Never what was searched. */
 static void looked_up(struct fk_server *srv, int64_t now, const char *op, const struct fk_fpr *all, size_t n)
 {
-    char detail[32];
-    snprintf(detail, sizeof detail, "op=%s%s", op, n ? "" : ", nothing found");
-    if (!n)
-        fk_store_journal(srv->store, now, "looked-up", NULL, detail);
-    for (size_t i = 0; i < n; i++)
-        fk_store_journal(srv->store, now, "looked-up", &all[i], detail);
+    if (fk_store_log_level(srv->store) < FK_DEBUG)
+        return;
+    char detail[48];
+    snprintf(detail, sizeof detail, "op=%s: %zu found", op, n);
+    char *extra = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&extra, &len);
+    if (!f)
+        abort();
+    fputs("\"fingerprints\": [", f);
+    for (size_t i = 0; i < n; i++) {
+        fputs(i ? ", \"" : "\"", f);
+        fk_hex(f, all[i].b, all[i].len);
+        fputc('"', f);
+    }
+    fputc(']', f);
+    fclose(f);
+    fk_store_journal_x(srv->store, now, "looked-up", n == 1 ? &all[0] : NULL, detail, extra);
+    free(extra);
 }
 
 static void op_get(struct fk_server *srv, const struct fk_request *rq, int64_t now, struct fk_response *rs)

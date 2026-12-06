@@ -2058,6 +2058,12 @@ void fk_store_journal(struct fk_store *s, int64_t now, const char *event, const 
     journal(s, now, event, fpr, detail);
 }
 
+void fk_store_journal_x(struct fk_store *s, int64_t now, const char *event, const struct fk_fpr *fpr,
+                        const char *detail, const char *extra)
+{
+    journal_x(s, now, event, fpr, detail, extra);
+}
+
 bool fk_store_outbox_add(struct fk_store *s, const char *peer, const char *url, const char *body, size_t len,
                          int64_t now)
 {
@@ -2553,6 +2559,11 @@ void fk_store_set_journal(struct fk_store *s, fk_journal_cb cb, void *ctx)
 void fk_store_set_log_level(struct fk_store *s, int level)
 {
     s->log_level = level;
+}
+
+int fk_store_log_level(const struct fk_store *s)
+{
+    return s->log_level;
 }
 
 bool fk_store_forget(struct fk_store *s, const struct fk_rules *rules, const struct fk_fpr *fpr, int64_t now,

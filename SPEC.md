@@ -557,8 +557,9 @@ sent to all of them; linked at depth N, unlinked; broken
 (+ reason), mended; deletion by the rules (+ reason); removal from the
 backend by another program; mail sent (kind, recipient fingerprint);
 submission passed on to a peer; catching up with a peer; at `debug` only,
-each certificate a lookup (`op=get`, `op=index`, `op=vindex`) found, or
-that it found none -- never what was searched. Certificates are named by
+each lookup (`op=get`, `op=index`, `op=vindex`; one entry per request,
+even a multi-search) with the certificates it found -- never what was
+searched. Certificates are named by
 their fingerprints (v4 or v6) only: no user ID, no email address, no client
 IP address. A forgotten certificate
 (§ 5.2) loses its packets, not the trace of its fingerprint in the journal.
@@ -627,7 +628,9 @@ not know**. A change that would break a reader gets another format number.
   `broken-retention`, `expired-retention`, `unlinked-retention`
   (`deleted`); `rejudged` (`updated` or `failed` with nothing submitted:
   an issuer arrived, or the rules changed). `kind` (`email` or `eid`),
-  `with` and `with_status` (`collision`).
+  `with` and `with_status` (`collision`); `fingerprints`, the list of the
+  certificates found (`looked-up`, whose `fingerprint` is set when it
+  found exactly one).
 - With `?minlvl=`, or under a `log_level` above `info`, the sequence
   numbers of the entries returned have gaps; `first_seq` and `last_seq`
   are the journal's still. Entries written before foocks 0.0.4 got the

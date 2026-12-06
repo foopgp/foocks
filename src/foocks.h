@@ -58,10 +58,21 @@ enum fk_refusal {
     FK_VERSION,  /* not version 4 (§ 3.5) */
     FK_INVALID,  /* no valid self-signature under the policy: weak keys too */
     FK_FORMAT,   /* not in PGP ID format, under pgpid_only */
+    FK_NOUID,    /* no live user ID: every one revoked */
 };
+#define FK_N_REFUSALS 6
 
 const char *fk_refusal_name(enum fk_refusal r);
 const char *fk_refusal_code(enum fk_refusal r);
+
+/* A stored certificate refused for R is Broken and kept as it is,
+ * broken_retention, for its holder to mend (§ 5.2); refused for another
+ * reason, it goes after unlinked_retention. */
+bool fk_refusal_mendable(enum fk_refusal r);
+
+/* Raised when the code's own rules change: a store judges every
+ * certificate again, as when the configured rules change. */
+#define FK_RULES_VERSION 2
 
 /* What becomes of one certification (§ 3.3). */
 enum fk_keep {

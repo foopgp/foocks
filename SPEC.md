@@ -43,8 +43,9 @@ foocks:
   there. There may be several.
 - **Status** of a stored certificate, one letter, **LUERB**, the first that
   applies in this order (B > R > E > U > L):
-  - **B**roken: no longer in PGP ID format under `pgpid_only` (§ 3.2), e.g.
-    its email uids all revoked;
+  - **B**roken: no live uid left, every one revoked by its holder (§ 3.1),
+    or no longer in PGP ID format under `pgpid_only` (§ 3.2), e.g. its
+    email uids all revoked;
   - **R**evoked by its holder (§ 5.2);
   - **E**xpired;
   - **U**nlinked: not linked to a trust root;
@@ -64,7 +65,11 @@ foocks:
   revocations).
 - A certificate whose fingerprint is on the **block list** (§ 3.4) is refused.
 - A user ID holding a control character (U+0000 to U+001F, U+007F) is
-  dropped, as one that is not UTF-8.
+  dropped, as one that is not UTF-8: it has no way into the store.
+- A live certificate needs at least one live uid. Without one it is
+  refused; a stored one whose holder revokes every uid becomes **Broken**
+  (§ 2), whatever `pgpid_only`: kept as it is for `broken_retention`, a new
+  uid mends it (§ 5.2).
 - Sizes and counts, against flooding
   ([draft-dkg-openpgp-abuse-resistant-keystore-06] § 2.1, § 2.2, § 4.1):
   - `max_packet_size` (default 32 768 bytes): a larger signature is
@@ -228,9 +233,10 @@ next cleaning run.
   reachability (§ 5.1 asks a live issuer), unless
   `expired_certifiers_count` (default `false`) is set: then the
   certifications it made before its expiry still count.
-- **Broken certificates** (§ 3.2) are kept as they are for
-  `broken_retention` (default 3 months) after they broke, then deleted; mending one (a new email uid, say) makes it Linked
-  or Unlinked again.
+- **Broken certificates** (§ 3.1, § 3.2) are kept as they are for
+  `broken_retention` (default 3 months) after they broke, then deleted;
+  mending one (a new uid, a new email uid under `pgpid_only`, say) makes it
+  Linked or Unlinked again.
 - A deleted certificate is **forgotten**: no list of deleted fingerprints is
   kept. It may come back legitimately (a test entity put to use later, a
   holder who gets certified at last), and comes back as a new certificate,
@@ -603,7 +609,7 @@ not know**. A change that would break a reader gets another format number.
   another program); `linked`, `unlinked`; `broken`, `mended`; `collision`;
   `passed-on`, `dropped` (§ 9.2); `caught-up` (§ 9.3).
 - Members of some events, as data: `reason`, a code -- `blocked`,
-  `version`, `invalid`, `format` (`broken`); `revoked-retention`,
+  `version`, `invalid`, `format`, `no-uid` (`broken`); `revoked-retention`,
   `broken-retention`, `expired-retention`, `unlinked-retention`
   (`deleted`); `rejudged` (`updated` or `failed` with nothing submitted:
   an issuer arrived, or the rules changed). `kind` (`email` or `eid`),

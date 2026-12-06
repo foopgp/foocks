@@ -309,6 +309,29 @@ int main(int argc, char **argv)
           "a collision of two Unlinked certificates, a notice");
     done(s);
 
+    /* ISO's user IDs all revoked: Broken (no-uid), kept as it is
+     * broken_retention, whatever pgpid_only; mended by a new user ID. As
+     * a new certificate, refused. */
+    size_t rlen, mlen;
+    uint8_t *rdata = tl_slurp(dir, "nouid/1-revoked.pgp", &rlen);
+    uint8_t *mdata = tl_slurp(dir, "nouid/2-mended.pgp", &mlen);
+    s = fresh();
+    fk_store_submit(s, &rules, policy, t0, kdata, klen, NULL, NULL);
+    CHECK(status(s, "ISO") == 'U', "ISO unlinked first");
+    fk_store_submit(s, &rules, policy, t0 + DAY, rdata, rlen, NULL, NULL);
+    CHECK(status(s, "ISO") == 'B' && events(s, "broken", t0 + DAY) == 1, "every user ID revoked: Broken");
+    fk_store_clean(s, &rules, policy, t0 + 62 * DAY, NULL, NULL);
+    CHECK(status(s, "ISO") == 'B', "no-uid: kept past unlinked_retention");
+    fk_store_submit(s, &rules, policy, t0 + 63 * DAY, mdata, mlen, NULL, NULL);
+    CHECK(status(s, "ISO") == 'U' && events(s, "mended", t0 + 63 * DAY) == 1, "a new user ID: mended");
+    done(s);
+    s = fresh();
+    fk_store_submit(s, &rules, policy, t0, rdata, rlen, NULL, NULL);
+    CHECK(!present(s, "ISO") && events(s, "refused", t0) == 1, "no live user ID, new: refused");
+    done(s);
+    free(rdata);
+    free(mdata);
+
     /* An issuer that comes within the grace period saves what it certified. */
     s = fresh();
     fk_store_submit(s, &rules, policy, t0, kdata, klen, NULL, NULL);

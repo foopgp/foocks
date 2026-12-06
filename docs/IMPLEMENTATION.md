@@ -128,7 +128,8 @@ an issuer found by a subkey.
 
 A cleaning run judges a certificate again only when needed: all of them
 when the rules that decide what is kept change (their hash is in the
-index), otherwise those holding a certification whose issuer has not come
+index, with `FK_RULES_VERSION`, raised when the code's own rules change:
+2 for `no-uid`, in 0.0.4), otherwise those holding a certification whose issuer has not come
 within the grace period. The certificates whose retention may be over come
 through indexes on their dates (schema 3), not by reading them all.
 

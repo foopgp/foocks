@@ -156,8 +156,9 @@ static const struct directive table[] = {
     { "expired_retention", DURATION, AT(expired_retention), "2 years", SERVER,
       "How long an expired certificate is kept, as it is (SPEC § 5.2)." },
     { "broken_retention", DURATION, AT(broken_retention), "3 months", SERVER,
-      "How long a Broken certificate (no longer in PGP ID format, under\n"
-      "pgpid_only) is kept, as it is (SPEC § 5.2)." },
+      "How long a Broken certificate (every user ID revoked, or no longer in\n"
+      "PGP ID format under pgpid_only) is kept, as it is, for its holder to\n"
+      "mend (SPEC § 5.2)." },
     { "log_retention", DURATION, AT(log_retention), "3 years", 0,
       "How long the journal keeps its entries (SPEC § 10)." },
     { "log_level", LEVEL, AT(log_level), "info", 0,

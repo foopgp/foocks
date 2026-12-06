@@ -778,7 +778,7 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
             reason(extra, sizeof extra, fk_refusal_code(refusal));
             journal_x(s, now, "broken", fpr, fk_refusal_name(refusal), extra);
         }
-        if (refusal != FK_FORMAT)
+        if (!fk_refusal_mendable(refusal))
             goto out;
     }
 
@@ -1401,8 +1401,8 @@ static void rules_hash(const struct fk_rules *r, char out[65])
     FILE *m = open_memstream(&text, &len);
     if (!m)
         abort();
-    fprintf(m, "pgpid_only=%d accept_sha1=%d max_certs_per_uid=%u blocked=", r->pgpid_only, r->accept_sha1,
-            r->max_certs_per_uid);
+    fprintf(m, "version=%d pgpid_only=%d accept_sha1=%d max_certs_per_uid=%u blocked=", FK_RULES_VERSION,
+            r->pgpid_only, r->accept_sha1, r->max_certs_per_uid);
     for (size_t i = 0; i < r->n_blocked; i++)
         for (size_t k = 0; k < r->blocked[i].len; k++)
             fprintf(m, "%02x", r->blocked[i].b[k]);
@@ -1511,7 +1511,7 @@ long fk_store_clean(struct fk_store *s, const struct fk_rules *rules, const fsq_
                 snprintf(why, sizeof why, "revoked, its retention over");
             break;
         case 'B':
-            if (refusal == FK_FORMAT ? refused_since + rules->broken_retention <= now
+            if (fk_refusal_mendable(refusal) ? refused_since + rules->broken_retention <= now
                                      : refused_since + rules->unlinked_retention <= now)
                 snprintf(why, sizeof why, "broken (%s), its retention over", fk_refusal_name(refusal));
             break;

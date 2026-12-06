@@ -40,6 +40,7 @@ const char *fk_refusal_name(enum fk_refusal r)
     case FK_VERSION: return "version";
     case FK_INVALID: return "no valid self-signature";
     case FK_FORMAT: return "not in PGP ID format";
+    case FK_NOUID: return "no live user ID";
     }
     return "?";
 }
@@ -53,8 +54,14 @@ const char *fk_refusal_code(enum fk_refusal r)
     case FK_VERSION: return "version";
     case FK_INVALID: return "invalid";
     case FK_FORMAT: return "format";
+    case FK_NOUID: return "no-uid";
     }
     return "?";
+}
+
+bool fk_refusal_mendable(enum fk_refusal r)
+{
+    return r == FK_FORMAT || r == FK_NOUID;
 }
 
 bool fk_fpr_parse(const char *hex, struct fk_fpr *out)
@@ -303,13 +310,14 @@ static void judge_cert(struct fk_entry *e, const struct fk_rules *rules)
 
     /* Uids: bound to the key and clean are kept (revoked ones too, with
      * their revocation); live are those not revoked. */
-    size_t eids = 0, eid = 0;
+    size_t eids = 0, eid = 0, live = 0;
     bool mail = false, fn = false;
     for (size_t u = 0; u < f->n_uids; u++) {
         const struct fsq_uid *uid = &f->uids[u];
         e->keep_uid[u] = uid->bound && fk_uid_is_clean(uid->value, uid->len);
         if (!e->keep_uid[u] || uid->revoked)
             continue;
+        live++;
         if (starts(uid, "UID:urn:eid:") && uid->len > strlen("UID:urn:eid:")) {
             eids++;
             eid = u;
@@ -342,6 +350,8 @@ static void judge_cert(struct fk_entry *e, const struct fk_rules *rules)
         e->refusal = FK_VERSION;
     else if (f->state == FSQ_INVALID)
         e->refusal = FK_INVALID;
+    else if (!live && f->state == FSQ_LIVE)
+        e->refusal = FK_NOUID;
     else if (rules->pgpid_only && !e->pgpid && f->state == FSQ_LIVE)
         e->refusal = FK_FORMAT;
     else

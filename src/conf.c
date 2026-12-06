@@ -23,7 +23,7 @@
 #include <string.h>
 #include <unistd.h>
 
-enum type { BOOL, UINT, DURATION, STRING, FPRS, PEERS, PATHS, ADDRS, LISTENS };
+enum type { BOOL, UINT, DURATION, LEVEL, STRING, FPRS, PEERS, PATHS, ADDRS, LISTENS };
 
 #define LOCAL 1  /* secret or local: not served by /pks/conf */
 #define SERVER 2 /* foocksd's (and foocks's) only, not foocks-sync's */
@@ -160,6 +160,12 @@ static const struct directive table[] = {
       "pgpid_only) is kept, as it is (SPEC § 5.2)." },
     { "log_retention", DURATION, AT(log_retention), "3 years", 0,
       "How long the journal keeps its entries (SPEC § 10)." },
+    { "log_level", LEVEL, AT(log_level), "info", 0,
+      "The least serious entries the journal keeps (SPEC § 10), by syslog's\n"
+      "levels: err, warning, notice, info or debug, or 0 to 7. notice leaves\n"
+      "out the unchanged submissions, the passed-on and the caught-up; the\n"
+      "entries at notice or above are kept whatever it says, as a follower\n"
+      "needs every change. foocks-sync: what it sends to syslog." },
     { "peer", PEERS, AT(peer), "", SERVER,
       "The peers, hkp://HOST[:PORT] or hkps://HOST[:PORT]; 'peer += URL' adds\n"
       "one. The submissions that change the store are passed on to them\n"
@@ -441,6 +447,13 @@ bool fk_conf_set(struct fk_conf *c, const char *key, const char *value, bool app
         if (!parse_duration(value, f))
             goto bad;
         return true;
+    case LEVEL: {
+        int l = fk_level_parse(value);
+        if (l < 0)
+            goto bad;
+        *(int *)f = l;
+        return true;
+    }
     case STRING:
         free(*(char **)f);
         *(char **)f = xstrdup(value);
@@ -673,6 +686,9 @@ void fk_conf_print(const struct fk_conf *c, const char *const *keys, size_t n_ke
             print_duration(out, *(const int64_t *)f);
             fputc('\n', out);
             break;
+        case LEVEL:
+            fprintf(out, "%s = %s\n", d->name, fk_level_name(*(const int *)f));
+            break;
         case STRING:
             fprintf(out, "%s = %s\n", d->name, *(char *const *)f ? *(char *const *)f : "");
             break;
@@ -797,6 +813,9 @@ void fk_conf_json(const struct fk_conf *c, const char *const *keys, size_t n_key
             break;
         case DURATION:
             fprintf(out, "%lld", (long long)*(const int64_t *)f);
+            break;
+        case LEVEL:
+            fk_json_string(out, fk_level_name(*(const int *)f));
             break;
         case STRING:
             fk_json_string(out, *(char *const *)f ? *(char *const *)f : "");

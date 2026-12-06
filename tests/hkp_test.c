@@ -253,6 +253,16 @@ int main(int argc, char **argv)
     struct fk_arg l1[] = { { "limit", "3" } };
     rs = get("/pks/log", l1, 1);
     CHECK(rs.status == 200 && has(&rs, "\"seq\"") && has(&rs, "\"event\": \"unchanged\""), "/pks/log?limit=3");
+    CHECK(has(&rs, "\"level\": \"info\""), "/pks/log: unchanged, info");
+    fk_response_free(&rs);
+    struct fk_arg l3[] = { { "minlvl", "notice" } };
+    rs = get("/pks/log", l3, 1);
+    CHECK(rs.status == 200 && !has(&rs, "\"event\": \"unchanged\"") && has(&rs, "\"level\": \"notice\""),
+          "/pks/log?minlvl=notice: no unchanged");
+    fk_response_free(&rs);
+    struct fk_arg l4[] = { { "minlvl", "loud" } };
+    rs = get("/pks/log", l4, 1);
+    CHECK(rs.status == 400, "/pks/log?minlvl=loud: 400");
     fk_response_free(&rs);
     struct fk_arg l2[] = { { "from", "yesterday" } };
     rs = get("/pks/log", l2, 1);

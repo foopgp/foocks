@@ -295,6 +295,8 @@ Three paths outside the HKP ones ([draft-ietf-openpgp-hkp-01] § 4.1 leaves
   entries after sequence number N, oldest first -- what a program that
   follows the server asks. Otherwise newest first: `?from=` (default: now)
   and `?to=` (default: none), ISO 8601 dates, going back in time.
+  `?minlvl=` (default `debug`: all): only the entries at that level or
+  more serious (§ 10), by name or digit, `?minlvl=warning` or `?minlvl=4`.
   `?limit=` (default 500, also the maximum).
 - `GET /pks/fingerprints`: the fingerprint tree (§ 6.2).
 
@@ -505,7 +507,8 @@ most between tries.
 A command, in a package of its own, that keeps a store as a server serves
 it: one run follows the server (§ 9.3) from where the last one stopped and
 ends. Run as often as wanted, from cron. Its journal goes to syslog, not
-to its store: nobody follows it. Its configuration is its own
+to its store: nobody follows it; each entry at its level (§ 10), those
+less serious than `log_level` left out. Its configuration is its own
 (`/etc/foocks-sync/conf.d/`, or `~/.config/foocks-sync/conf.d/` for a user),
 with the names of foocks's directives: `store` and the rules of § 3 and
 § 5.1 (`root`, `pgpid_only`, `accept_sha1`, the sizes, `blocklist`...);
@@ -530,11 +533,12 @@ deletes nothing by itself.
 foocks keeps its own journal, in the store, not through syslog: it serves it
 (`/pks/log`, § 6.1) and deletes its entries after `log_retention` (default 3
 years). One entry per event: submission (new / updated / unchanged / refused
-+ reason / failed + the backend's message); collision (§ 8), `email` or `eid`,
-with both certificates and their status (`email: <fingerprint> (L) with
-<fingerprint> (L)`),
-looked for when a certificate changes or becomes Linked, one entry per
-pair, so that the mail it calls for can be sent to all of them; linked at depth N, unlinked; broken
++ reason / failed + the backend's message); collision, `email` or `eid`,
+on two certificates whatever their status, with both of them and their
+status (`email: <fingerprint> (L) with <fingerprint> (R)`), looked for
+when a certificate changes or becomes Linked, one entry per pair, so that
+the mail a collision of two Linked certificates calls for (§ 8) can be
+sent to all of them; linked at depth N, unlinked; broken
 (+ reason), mended; deletion by the rules (+ reason); removal from the
 backend by another program; mail sent (kind, recipient fingerprint);
 submission passed on to a peer; catching up with a peer. Certificates are named by their fingerprints (v4 or v6) only:
@@ -551,6 +555,24 @@ it holds fingerprints and events only, nothing else of the person.
 
 A summary to the admins every `report_period` (default 7 days).
 
+Every entry has a **level**, syslog's (RFC 5424 § 6.2.1): 0 `emerg`,
+1 `alert`, 2 `crit`, 3 `err`, 4 `warning`, 5 `notice`, 6 `info`, 7 `debug`;
+the lower, the more serious. `error` and `warn` are taken for `err` and
+`warning`.
+
+| Level | Events |
+|---|---|
+| `err` | `failed` (the backend did not take the change) |
+| `warning` | `collision` of two Linked certificates; `broken`; `dropped` |
+| `notice` | `new`, `updated`, `refused`, `deleted`, `removed`, `linked`, `unlinked`, `mended`; any other `collision` |
+| `info` | `unchanged`, `passed-on`, `caught-up` |
+
+An `info` or `debug` entry never changes the copy served. `log_level`
+(default `info`) is the least serious level kept: `notice` leaves out the
+unchanged submissions, which make most of a busy server's journal. The
+entries at `notice` or above are kept whatever it says: a follower needs
+every change (§ 9.3).
+
 ### 10.1 Format of /pks/log
 
 Format 1. Meant to be read by other programs, and to grow without
@@ -559,9 +581,9 @@ not know**. A change that would break a reader gets another format number.
 
 ```json
 {"format": 1, "journal": "5f0c…", "first_seq": 1, "last_seq": 1093, "entries": [
-  {"seq": 1092, "time": "2026-12-05T10:12:03Z", "event": "updated",
+  {"seq": 1092, "time": "2026-12-05T10:12:03Z", "event": "updated", "level": "notice",
    "fingerprint": "07B9…79F6", "status": "L", "sha256": "3055…aa9806", "detail": "…"},
-  {"seq": 1093, "time": "2026-12-05T10:12:03Z", "event": "collision",
+  {"seq": 1093, "time": "2026-12-05T10:12:03Z", "event": "collision", "level": "warning",
    "fingerprint": "0BED…88F2", "status": "L", "sha256": "5731…d550",
    "kind": "email", "with": "0D39…489D", "with_status": "L", "detail": "email: …"}
 ]}
@@ -572,7 +594,7 @@ not know**. A change that would break a reader gets another format number.
 - `first_seq`: the oldest entry still kept (older ones are deleted after
   `log_retention`); `last_seq`: the newest ever written. 0 and 0: none.
 - An entry: `seq` (increasing, never reused in a journal), `time` (UTC),
-  `event`, `fingerprint` (or `null`: an event about no one certificate),
+  `event`, `level` (its name, § 10), `fingerprint` (or `null`: an event about no one certificate),
   `status` (LUERB, § 2, after the event; `null` when the certificate is
   not stored), `sha256` (of the copy served after the event, as in § 6.2;
   `null` when it is not served), `detail` (for people: never to be parsed).
@@ -586,6 +608,11 @@ not know**. A change that would break a reader gets another format number.
   (`deleted`); `rejudged` (`updated` or `failed` with nothing submitted:
   an issuer arrived, or the rules changed). `kind` (`email` or `eid`),
   `with` and `with_status` (`collision`).
+- With `?minlvl=`, or under a `log_level` above `info`, the sequence
+  numbers of the entries returned have gaps; `first_seq` and `last_seq`
+  are the journal's still. Entries written before foocks 0.0.4 got the
+  level of their event; their collisions were all between Linked
+  certificates.
 - Every change of the copy served has its entry: the journal's last entry
   on a certificate carries its copy now. Entries written before foocks
   0.0.2 have no `status` nor `sha256`; a follower walks the tree first

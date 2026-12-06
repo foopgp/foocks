@@ -77,7 +77,8 @@ long fk_store_reach_check(struct fk_store *s, const struct fk_rules *rules, int6
  * SHA-256 of the copy served, or NULL) are as they were after the event.
  * DETAIL says why, for people, never with a user ID or an address; EXTRA
  * holds the further members of the entry's JSON object ("reason", "kind",
- * "with"...), already written, or "". */
+ * "with"...), already written, or "". LEVEL: syslog's (FK_ERR...,
+ * util.h). */
 struct fk_log_entry {
     int64_t seq, time;
     const char *event;
@@ -86,15 +87,19 @@ struct fk_log_entry {
     char status;
     const uint8_t *served;
     const char *extra;
+    int level;
 };
 typedef void (*fk_log_cb)(void *ctx, const struct fk_log_entry *e);
 
 /* Newest first: the entries from FROM back to TO (seconds since the
- * epoch), at most LIMIT. Returns how many, or -1. */
-long fk_store_log(struct fk_store *s, int64_t from, int64_t to, long limit, fk_log_cb cb, void *ctx);
+ * epoch), at level MIN_LEVEL or more serious, at most LIMIT. Returns how
+ * many, or -1. */
+long fk_store_log(struct fk_store *s, int64_t from, int64_t to, int min_level, long limit, fk_log_cb cb,
+                  void *ctx);
 
-/* Oldest first: the entries after sequence number AFTER, at most LIMIT. */
-long fk_store_log_after(struct fk_store *s, int64_t after, long limit, fk_log_cb cb, void *ctx);
+/* Oldest first: the entries after sequence number AFTER, at level
+ * MIN_LEVEL or more serious, at most LIMIT. */
+long fk_store_log_after(struct fk_store *s, int64_t after, int min_level, long limit, fk_log_cb cb, void *ctx);
 
 /* The journal's identity (32 hex digits, drawn when the index was made: a
  * new one means a new journal, its sequence numbers started again), its
@@ -125,8 +130,13 @@ void fk_store_set_merge(struct fk_store *s, bool merge);
 
 /* The journal's entries to CB rather than to the index (foocks-sync: to
  * syslog; nobody follows its journal). */
-typedef void (*fk_journal_cb)(void *ctx, const char *event, const struct fk_fpr *fpr, const char *detail);
+typedef void (*fk_journal_cb)(void *ctx, int level, const char *event, const struct fk_fpr *fpr,
+                              const char *detail);
 void fk_store_set_journal(struct fk_store *s, fk_journal_cb cb, void *ctx);
+
+/* The least serious entries kept (§ 10; FK_INFO until told): never less
+ * than notice, which a follower needs. */
+void fk_store_set_log_level(struct fk_store *s, int level);
 
 /* FPR deleted, from the index and the backend (foocks-sync's mirror mode):
  * the journal says "deleted", reason CODE. False if it was not stored. */

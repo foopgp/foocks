@@ -63,5 +63,6 @@ timer:
 
 `foocks-sync --reference` lists its directives; `examples/cron/foocks-sync`
 has the lines for cron. What it does goes to syslog (`journalctl -t
-foocks-sync`).
+foocks-sync`), each entry at its level: `log_level = notice` leaves out
+the certificates found unchanged.
 

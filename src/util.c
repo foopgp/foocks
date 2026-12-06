@@ -10,6 +10,7 @@
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 /* Days from 1970-01-01 to Y-M-D (proleptic Gregorian). */
@@ -93,4 +94,25 @@ size_t fk_url_decode(char *s)
     }
     *o = 0;
     return (size_t)(o - s);
+}
+
+static const char *const levels[] = { "emerg", "alert", "crit", "err", "warning", "notice", "info", "debug" };
+
+int fk_level_parse(const char *s)
+{
+    if (s[0] >= '0' && s[0] <= '7' && !s[1])
+        return s[0] - '0';
+    if (!strcasecmp(s, "error"))
+        return FK_ERR;
+    if (!strcasecmp(s, "warn"))
+        return FK_WARNING;
+    for (int i = FK_EMERG; i <= FK_DEBUG; i++)
+        if (!strcasecmp(s, levels[i]))
+            return i;
+    return -1;
+}
+
+const char *fk_level_name(int level)
+{
+    return level >= FK_EMERG && level <= FK_DEBUG ? levels[level] : "?";
 }

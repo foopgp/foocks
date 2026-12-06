@@ -46,7 +46,7 @@ static void drop(void *ctx, const struct fk_fpr *fpr)
 }
 
 /* The store's journal, to syslog: certificates by fingerprint only. */
-static void to_syslog(void *ctx, const char *event, const struct fk_fpr *fpr, const char *detail)
+static void to_syslog(void *ctx, int level, const char *event, const struct fk_fpr *fpr, const char *detail)
 {
     (void)ctx;
     if (!strcmp(event, "caught-up"))
@@ -55,8 +55,7 @@ static void to_syslog(void *ctx, const char *event, const struct fk_fpr *fpr, co
     if (fpr)
         for (size_t i = 0; i < fpr->len; i++)
             sprintf(hex + 2 * i, "%02X", fpr->b[i]);
-    syslog(!strcmp(event, "unchanged") ? LOG_DEBUG : LOG_INFO, "%s %s%s%s", event, hex, *detail ? ": " : "",
-           detail);
+    syslog(level, "%s %s%s%s", event, hex, *detail ? ": " : "", detail);
 }
 
 static void help(void)
@@ -191,6 +190,8 @@ int main(int argc, char **argv)
     }
     fk_store_set_merge(store, !mirror);
     fk_store_set_journal(store, to_syslog, NULL);
+    fk_store_set_log_level(store, conf.log_level);
+    setlogmask(LOG_UPTO(conf.log_level));
     /* A mirror deletes what the server does not serve: what the backend
      * holds that the index does not know yet (a keyring's own
      * certificates) is read first, to be compared too. */
@@ -210,7 +211,7 @@ int main(int argc, char **argv)
         char summary[512];
         snprintf(summary, sizeof summary, "%s: %ld certificates fetched, %ld changed here, %ld deleted%s", host,
                  r.fetched, r.changed, r.dropped, r.walked ? " (trees compared)" : "");
-        syslog(LOG_INFO, "%s", summary);
+        syslog(r.changed || r.dropped ? LOG_NOTICE : LOG_INFO, "%s", summary);
         if (isatty(STDOUT_FILENO) || verbose)
             printf("foocks-sync: %s\n", summary);
     } else {

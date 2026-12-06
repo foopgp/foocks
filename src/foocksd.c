@@ -438,6 +438,8 @@ static bool load(void)
     server.conf = &conf;
     server.rules = &rules;
     server.policy = policy;
+    if (server.store)
+        fk_store_set_log_level(server.store, conf.log_level);
     resolve_peers();
     return true;
 }
@@ -519,6 +521,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "foocksd: Error: %s\n", err);
         return 1;
     }
+    fk_store_set_log_level(server.store, conf.log_level);
     if (!conf.listen.n) {
         fprintf(stderr, "foocksd: Error: listen: no address\n");
         return 1;

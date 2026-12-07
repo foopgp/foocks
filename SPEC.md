@@ -1,8 +1,8 @@
 # foocks — specification
 
 **foocks** (*certificate and key server*) is the key server of the PGP ID web
-of trust. It replaces onak-foopgp, which runs keys.foopgp.org; it is tried on
-keydev.foopgp.org first.
+of trust, meant to run keys.foopgp.org; it is tried on keydev.foopgp.org
+first.
 
 Status: **draft 0.7, 2026-12-05.** Implementation started (docs/IMPLEMENTATION.md). Sections
 marked *Open* wait for a decision; the list is gathered in § 15.
@@ -297,7 +297,7 @@ fastest): one card per certificate, its photos framed in the colour of its
 status (§ 2) -- Linked sky blue (not the blue of links), Unlinked
 yellow, Expired orange, Revoked red, Broken deeper red -- and the name of
 each certifier the store holds. `op=photo&search=0x<fingerprint>&idx=N`
-serves the JPEG of the certificate's user attribute N, as onak-foopgp did.
+serves the JPEG of the certificate's user attribute N.
 The rendering costs about 0.35 ms per certificate
 (docs/IMPLEMENTATION.md). foocksd also serves the static pages (search,
 PGP → vCard, EID; the questions people ask, the GDPR and how to have one's
@@ -465,7 +465,7 @@ passed on like any other (§ 9.2).
 
 Admins are a list of certificates in the configuration (encryption needs
 certificates, not addresses). Rate limit per recipient. Mail goes through
-the local MTA; SPF, DKIM and DMARC as in onak-foopgp's `doc/MAIL`.
+the local MTA, with SPF, DKIM and DMARC set up for the sending domain.
 
 ## 9. Propagation
 

@@ -148,21 +148,29 @@ static int searches(struct fk_server *srv, const struct fk_request *rq, struct f
                     const char **why)
 {
     size_t count = 0;
+    bool text_search = false;
     *n = 0;
-    for (size_t i = 0; i < rq->n_args; i++) {
-        if (strcmp(rq->args[i].key, "search"))
-            continue;
-        if (++count > FK_MULTI_SEARCH) {
-            *why = "at most 100 searches in one request";
-            return 413;
+    for (size_t i = 0; i < rq->n_args; i++)
+        if (!strcmp(rq->args[i].key, "search")) {
+            count++;
+            text_search |= strncmp(rq->args[i].value, "0x", 2) && strncmp(rq->args[i].value, "0X", 2);
         }
-        if (!resolve(srv, rq->args[i].value, all, n, max, why))
-            return 400;
-    }
     if (!count) {
         *why = "no search";
         return 400;
     }
+    if (count > FK_MULTI_SEARCH) {
+        *why = "at most 100 searches in one request";
+        return 413;
+    }
+    /* A text search may match thousands of certificates: alone only. */
+    if (count > 1 && text_search) {
+        *why = "several searches: each must be a 0x fingerprint or long key ID";
+        return 400;
+    }
+    for (size_t i = 0; i < rq->n_args; i++)
+        if (!strcmp(rq->args[i].key, "search") && !resolve(srv, rq->args[i].value, all, n, max, why))
+            return 400;
     return 0;
 }
 
@@ -282,12 +290,20 @@ static struct tmpl_value *fpr_grouped(const uint8_t *b, size_t n)
     return tmpl_string_n(out, (size_t)(p - out));
 }
 
+/* One half of the fingerprint, in groups of four: a line each on a phone. */
+static struct tmpl_value *fpr_half(const uint8_t *b, size_t n, int which)
+{
+    size_t half = n / 2 & ~(size_t)1;
+    return which ? fpr_grouped(b + half, n - half) : fpr_grouped(b, half);
+}
+
 static void put_sig(struct fk_server *srv, struct tmpl_value *list, const struct fsq_certification *c)
 {
     struct tmpl_value *sig = tmpl_map();
     bool rev = c->type == FSQ_CERTIFICATION_REVOCATION;
     tmpl_map_set(sig, "kind", tmpl_string(rev ? "rev" : "sig"));
     tmpl_map_set(sig, "kind_is_rev", tmpl_bool(rev));
+    tmpl_map_set(sig, "is_self", tmpl_bool(false));
     tmpl_map_set(sig, "keyid_hex16", tmpl_string_take(keyid_dup(c->issuer, c->issuer_len)));
     tmpl_map_set(sig, "search_hex", tmpl_string_take(hex_dup(c->issuer, c->issuer_len)));
     tmpl_map_set(sig, "has_date", tmpl_bool(c->created > 0));
@@ -297,6 +313,29 @@ static void put_sig(struct fk_server *srv, struct tmpl_value *list, const struct
     tmpl_map_set(sig, "signer_uid_known", tmpl_bool(known));
     tmpl_map_set(sig, "signer_uid", tmpl_string(known ? name : ""));
     tmpl_list_append(list, sig);
+}
+
+/* The self-signatures of each uid, listed before its certifications. */
+struct selfs {
+    struct tmpl_value **lists; /* per uid of the facts */
+    size_t n;
+    const char *keyid;
+};
+
+static void put_self(void *ctx, size_t uid, int revocation, int64_t created)
+{
+    struct selfs *sf = ctx;
+    if (uid >= sf->n)
+        return;
+    struct tmpl_value *sig = tmpl_map();
+    tmpl_map_set(sig, "kind", tmpl_string(revocation ? "rev" : "self"));
+    tmpl_map_set(sig, "kind_is_rev", tmpl_bool(revocation));
+    tmpl_map_set(sig, "is_self", tmpl_bool(true));
+    tmpl_map_set(sig, "keyid_hex16", tmpl_string(sf->keyid));
+    tmpl_map_set(sig, "search_hex", tmpl_string(sf->keyid));
+    tmpl_map_set(sig, "has_date", tmpl_bool(created > 0));
+    tmpl_map_set(sig, "date_str_iso", date_value(created));
+    tmpl_list_append(sf->lists[uid], sig);
 }
 
 struct uats {
@@ -327,6 +366,8 @@ static struct tmpl_value *key_value(struct fk_server *srv, fsq_cert *c, const st
     tmpl_map_set(k, "fingerprint_hex_full", tmpl_string_take(hex_dup(fa->fpr, fa->fpr_len)));
     tmpl_map_set(k, "keyid_hex16", tmpl_string_take(keyid_dup(fa->fpr, fa->fpr_len)));
     tmpl_map_set(k, "fingerprint_formatted_trimmed", fpr_grouped(fa->fpr, fa->fpr_len));
+    tmpl_map_set(k, "fingerprint_head", fpr_half(fa->fpr, fa->fpr_len, 0));
+    tmpl_map_set(k, "fingerprint_tail", fpr_half(fa->fpr, fa->fpr_len, 1));
     tmpl_map_set(k, "algo_modern", algo_value(fa->pk_algo, fa->bits));
     tmpl_map_set(k, "date_str_iso", date_value(fa->created));
     tmpl_map_set(k, "has_expiry", tmpl_bool(fa->expires > 0));
@@ -353,10 +394,19 @@ static struct tmpl_value *key_value(struct fk_server *srv, fsq_cert *c, const st
      * the photos, follow. */
     struct tmpl_value *others = tmpl_list();
     bool have_primary = false;
+    char *keyid = keyid_dup(fa->fpr, fa->fpr_len);
+    struct selfs sf = { calloc(fa->n_uids ? fa->n_uids : 1, sizeof *sf.lists), fa->n_uids, keyid };
+    if (!sf.lists)
+        abort();
+    for (size_t u = 0; u < fa->n_uids; u++)
+        sf.lists[u] = tmpl_list();
+    fsq_cert_self_sigs(c, put_self, &sf);
     for (size_t u = 0; u < fa->n_uids; u++) {
-        if (fa->uids[u].revoked && !verbose)
+        struct tmpl_value *sigs = sf.lists[u];
+        if (fa->uids[u].revoked && !verbose) {
+            tmpl_free(sigs);
             continue;
-        struct tmpl_value *sigs = tmpl_list();
+        }
         long n = 0;
         for (size_t x = 0; x < fa->n_certifications; x++)
             if (fa->certifications[x].uid == u) {
@@ -379,6 +429,8 @@ static struct tmpl_value *key_value(struct fk_server *srv, fsq_cert *c, const st
         tmpl_map_set(e, "sig_count", tmpl_int(n));
         tmpl_list_append(others, e);
     }
+    free(sf.lists);
+    free(keyid);
     struct uats ua = { others, verbose, 0 };
     fsq_cert_attributes(c, srv->policy, now, put_uat, &ua);
     tmpl_map_set(k, "has_photo", tmpl_bool(ua.shown > 0));

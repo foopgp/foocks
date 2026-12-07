@@ -29,6 +29,7 @@ pub struct FsqUid {
     len: usize,
     bound: c_int,
     revoked: c_int,
+    primary: c_int,
 }
 
 #[repr(C)]
@@ -429,6 +430,7 @@ pub unsafe extern "C" fn fsq_cert_facts(cert: *mut FsqCert, policy: *const FsqPo
             .map(secs)
             .unwrap_or(0);
 
+        let primary = vc.as_ref().ok().and_then(|v| v.primary_userid().ok()).map(|u| u.userid().clone());
         let uids: Vec<FsqUid> = c
             .userids()
             .map(|ua| {
@@ -438,6 +440,7 @@ pub unsafe extern "C" fn fsq_cert_facts(cert: *mut FsqCert, policy: *const FsqPo
                     len: v.len(),
                     bound: ua.clone().with_policy(p, t).is_ok() as c_int,
                     revoked: matches!(ua.revocation_status(p, t), RevocationStatus::Revoked(_)) as c_int,
+                    primary: (primary.as_ref() == Some(ua.userid())) as c_int,
                 }
             })
             .collect();
@@ -545,6 +548,29 @@ pub unsafe extern "C" fn fsq_cert_attributes(
                 None => cb(ctx, i, revoked, std::ptr::null(), 0),
             }
             n += 1;
+        }
+        n
+    })
+}
+
+/// One self-signature on a user ID: the uid's rank among the
+/// certificate's, whether it revokes the uid, and its creation time.
+pub type FsqSelfSigCb = unsafe extern "C" fn(ctx: *mut c_void, uid: usize, revocation: c_int, created: i64);
+
+#[no_mangle]
+pub unsafe extern "C" fn fsq_cert_self_sigs(cert: *const FsqCert, cb: Option<FsqSelfSigCb>, ctx: *mut c_void) -> c_long {
+    let Some(cb) = cb else { return -1 };
+    if cert.is_null() {
+        return -1;
+    }
+    let c = &(*cert).cert;
+    guard(-1, || {
+        let mut n: c_long = 0;
+        for (i, ua) in c.userids().enumerate() {
+            for (rev, s) in ua.self_signatures().map(|s| (0, s)).chain(ua.self_revocations().map(|s| (1, s))) {
+                cb(ctx, i, rev, s.signature_creation_time().map(secs).unwrap_or(0));
+                n += 1;
+            }
         }
         n
     })

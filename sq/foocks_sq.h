@@ -56,6 +56,7 @@ struct fsq_uid {
     size_t len;
     int bound;   /* has a valid binding self-signature */
     int revoked; /* revoked by the holder */
+    int primary; /* the primary uid, as Sequoia picks it under the policy */
 };
 
 /* A signature on a uid by another key than the certificate's own. */
@@ -101,6 +102,13 @@ struct fsq_facts {
 typedef void (*fsq_attribute_cb)(void *ctx, size_t index, int revoked, const uint8_t *jpeg, size_t len);
 long fsq_cert_attributes(const fsq_cert *cert, const fsq_policy *policy, int64_t now, fsq_attribute_cb cb,
                          void *ctx);
+
+/* Every self-signature on the user IDs of CERT, uid by uid in their order
+ * (the binding signatures, newest first, then the revocations): the uid's
+ * rank, whether it is a revocation, its creation time. The number of
+ * them, or -1. */
+typedef void (*fsq_self_sig_cb)(void *ctx, size_t uid, int revocation, int64_t created);
+long fsq_cert_self_sigs(const fsq_cert *cert, fsq_self_sig_cb cb, void *ctx);
 
 /* DATA (binary certificates) in one ASCII-armored public key block. Free
  * with fsq_bytes_free(). 0, or -1. */

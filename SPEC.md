@@ -1,11 +1,11 @@
 # foocks — specification
 
 **foocks** (*certificate and key server*) is the key server of the PGP ID web
-of trust, meant to run keys.foopgp.org; it is tried on keydev.foopgp.org
-first.
+of trust. It is meant to replace onak on keys.foopgp.org as soon as it is
+ready; it is tried on keydev.foopgp.org first.
 
-Status: **draft 0.7, 2026-12-05.** Implementation started (docs/IMPLEMENTATION.md). Sections
-marked *Open* wait for a decision; the list is gathered in § 15.
+Status: **draft 0.7, 2026-12-05.** Implementation started (docs/IMPLEMENTATION.md). The
+questions still open are gathered in § 15.
 
 Key words MUST, SHOULD and MAY are used as in RFC 2119.
 
@@ -38,8 +38,8 @@ foocks:
 - **Live** (uid, subkey, certificate): not revoked, not expired, bound by a
   valid self-signature.
 - **Certification**: a third-party signature (types 0x10–0x13) on a uid.
-- **Trust root**: a certificate named in the configuration; the web starts
-  there. There may be several.
+- **Trust root**: a certificate named in the configuration (`root_fpr`);
+  the web starts there. There may be several.
 - **Status** of a certificate, one letter of **CLUERB**, a vocabulary
   shared with the PGP ID applications (foodjis): the first that applies in
   the order B > R > E > U > L > C. **C**ertified, weighed by the trust
@@ -87,7 +87,8 @@ foocks:
     that accepting them will not mean raising it;
   - `max_attribute_size` (default 65 536 bytes) for user attributes;
   - `max_uids_per_cert` (default 32): past it the last go, never the eid
-    uid; `max_attributes_per_cert` (default 4); as in onak.
+    uid nor the primary uid; `max_attributes_per_cert` (default 4); as in
+    onak.
 - SHA-1: `accept_sha1` (default `false`) accepts or refuses every SHA-1
   signature, whatever its date. No cut-off dates: the libraries' own
   (Sequoia: 2013 for certifications, 2023 for self-signatures; PGPainless:
@@ -223,19 +224,13 @@ a submission costs what it touches, not the size of the store; the whole walk
 is made again only when the roots, `max_depth` or `expired_certifiers_count`
 change, and must always give the same depths.
 
-*Open — credibility.* As in beedjis, a certifier's word may be worth more or
-less: credibility notes given by the trust roots (`full`, `marginal`,
-`never`). A certified person who certifies a certificate not controlled by its
-holder should lose credibility, so that their certifications stop carrying
-others. To be designed with the beedjis weights, not before.
-
 ### 5.2 Retention and deletion
 
 The retentions apply at the cleaning runs only, never to a submission: a
 certificate is accepted whatever they say, and `0` means deleted at the
 next cleaning run.
 
-- An Unlinked certificate is kept `unlinked_retention` (default 2 months)
+- An Unlinked certificate is kept `unlinked_retention` (default 6 months)
   from its first submission. Unlinked at the end of it, it is deleted. Nobody is told: nothing shows that the addresses it carries
   belong to whoever sent it.
 - A certificate that was linked and stops being so (its certifier revoked,
@@ -264,7 +259,7 @@ next cleaning run.
   `expired_certifiers_count` (default `false`) is set: then the
   certifications it made before its expiry still count.
 - **Broken certificates** (§ 3.1, § 3.2) are kept as they are for
-  `broken_retention` (default 3 months) after they broke, then deleted;
+  `broken_retention` (default 2 months) after they broke, then deleted;
   mending one (a new uid, a new email uid under `pgpid_only`, say) makes it
   Linked or Unlinked again.
 - A deleted certificate is **forgotten**: no list of deleted fingerprints is
@@ -295,7 +290,9 @@ Without `options=mr`, `op=index` and `op=vindex` answer a browser with the
 page of `key_index.html` (directive `templates`; empty: plain text, the
 fastest): one card per certificate, its photos framed in the colour of its
 status (§ 2) -- Linked sky blue, Unlinked
-yellow, Expired orange, Revoked red, Broken deeper red -- and the name of
+yellow, Expired orange, Revoked red, Broken deeper red --, the
+fingerprint in two halves (a line each on a phone), and under each user ID
+its self-signatures, set apart, then its certifications with the name of
 each certifier the store holds. `op=photo&search=0x<fingerprint>&idx=N`
 serves the JPEG of the certificate's user attribute N.
 The rendering costs about 0.35 ms per certificate
@@ -308,12 +305,10 @@ from `/pks/conf`; this specification at `/spec.html`, its sections at
 with a component starting with a dot is 404 (§ 14). Every page, these and
 the result page, ends with the same footer: the links between them, then
 this server's name and software (`/pks/stats?keys=name,software`, which
-does not read the store).
+does not read the store), with a link to the certificate of its admin when
+`contact_fpr` names one.
 
-Extension: **multi-search**, as deployed on keys.foopgp.org: up to 100
-`search=0x…` (key ID or fingerprint, not text) in one `op=get`, one armoured
-block in return, header `X-HKP-Multi-Search: 100` on every get. Proposed to the
-draft's editor, not yet sent (see § 15).
+Extension: **multi-search**, several certificates in one `op=get` (§ 6.3).
 
 Text search: by email address (exact, case-insensitive), by eid, by name
 (`FN:`). Short key IDs (32 bits) are refused.
@@ -390,6 +385,66 @@ third and costs the server a pass over up to 5 000 certificates, for a
 program that reads binary anyway. `?armor=1`: armored, for a person or a
 program that wants text. `application/pgp-keys` either way: the type says
 what the content is, not how it is written.
+
+### 6.3 Multi-search
+
+An extension to HKP: [draft-ietf-openpgp-hkp-01] has no way to ask for
+several certificates at once, so a client refreshing fifty of them makes
+fifty requests. With it, it makes one. Implemented by foocks and by onak
+on keys.foopgp.org (onak-foopgp, `doc/MULTI-SEARCH`); foodjis uses it.
+What follows is enough to implement it, server or client; it is also
+proposed for the draft (§ 15).
+
+**Request.**
+
+```
+GET /pks/lookup?op=get&search=0x<id>&search=0x<id>&...[&options=mr]
+```
+
+- Each `search` is a long key ID (16 hex digits) or a fingerprint (40 or
+  64), written with its `0x`. A short key ID (8) is refused, alone or among
+  several: 32 bits collide by design, and the draft forbids it.
+- A text search (email address, name, eid...) MUST NOT be among several:
+  it is the one search that can match thousands of certificates.
+- At most 100 searches: the largest round number whose request line fits
+  in the 8 KiB that Apache and nginx accept by default, at about 74 bytes
+  per v6 fingerprint.
+- A single search is unchanged, text included.
+
+**Response.**
+
+- Every answer to `op=get`, of one search or several, found or not,
+  carries the header field
+
+  ```
+  X-HKP-Multi-Search: 100
+  ```
+
+  naming the limit: a client learns from its first `get`, of any kind,
+  whether the server takes several searches, and how many. The proposal
+  to the draft names it `HKP-Multi-Search`, without `X-`: the name will
+  follow the draft.
+- 200: **one** armoured block holding every certificate found, each once,
+  however many searches named it. Searches that found nothing are simply
+  absent.
+- 404: none of the searches found anything.
+- 400: several searches, one of which is not a `0x` long key ID or
+  fingerprint; or a short key ID.
+- 413: more searches than the limit.
+
+**Client.**
+
+- A client MUST NOT send more than one `search` to a server from which it
+  has not received the header field, nor more than the number it states.
+- Without the header field, the server does not know the extension: it
+  answered one of the searches only, the first or the last depending on
+  the implementation. Ask for the others one at a time.
+- Neither the number of certificates in an answer nor its status says
+  whether the server supports the extension: a server that does may hold
+  only one of the keys asked for, and one key ID may match two
+  certificates.
+- Mixing the certificates it needs among others lets a client refresh
+  without telling the server which ones matter to it.
 
 ## 7. Storage
 
@@ -531,7 +586,7 @@ a server serves it; any other program may do the same, from § 6.2 and
    root's `last_seq`.
 3. Read the journal page after page; note each fingerprint whose entry
    carries a `sha256` that is not that of the local copy.
-4. Fetch what was noted, 100 per `op=get` (multi-search), and take it in
+4. Fetch what was noted, 100 per `op=get` (multi-search, § 6.3), and take it in
    as a submission: judged by the local rules.
 5. Keep the journal's identity and the last sequence number read.
 
@@ -550,7 +605,7 @@ to its store: nobody follows it; each entry at its level (§ 10), those
 less serious than `log_level` left out. Its configuration is its own
 (`/etc/foocks-sync/conf.d/`, or `~/.config/foocks-sync/conf.d/` for a user),
 with the names of foocks's directives: `store` and the rules of § 3 and
-§ 5.1 (`root`, `pgpid_only`, `accept_sha1`, the sizes, `blocklist`...);
+§ 5.1 (`root_fpr`, `pgpid_only`, `accept_sha1`, the sizes, `blocklist`...);
 `server` (the server followed) and `mode` are its own. A directive of
 foocksd's alone (`listen`, `peer`, the retentions...) stops it, as foocks-sync
 deletes nothing by itself.
@@ -658,8 +713,8 @@ not know**. A change that would break a reader gets another format number.
 ## 11. Interfaces
 
 - `foocksd`: the HTTP server (behind a TLS reverse proxy): HKP (§ 6), the
-  read-only paths (§ 6.1), a cleaning run every `clean_period` (default 1
-  hour) and at start; SIGHUP reloads the configuration.
+  read-only paths (§ 6.1), a cleaning run every `clean_period` (default 7
+  hours) and at start; SIGHUP reloads the configuration.
 - `foocks`: the command line — add, get, delete, clean, check (reachability
   of one certificate and why), import (from onak db4, from a keyring), export,
   conf (print the configuration, or the reference of every directive), peers.
@@ -680,14 +735,14 @@ Flat, no sections; one directive per line:
 ```
 # a comment, on a line of its own
 max_depth = 8
-unlinked_retention = 2 months
-root = 5A4C 3C2B EB86 516D 53BA  D6BF FE13 49E7 47CF 1896
+unlinked_retention = 6 months
+root_fpr = 5A4C 3C2B EB86 516D 53BA  D6BF FE13 49E7 47CF 1896
 peer = hkps://ram4.foopgp.org
 peer += hkps://keys.example.org
 ```
 
 - `directive = value` sets it; a later line replaces an earlier one, in the
-  same file or a later file. For a list (`root`, `peer`,
+  same file or a later file. For a list (`root_fpr`, `peer`,
   `blocklist`, `trusted_proxy`), `=` replaces the whole list, `+=` adds to
   it, and an empty value (`peer =`) empties it.
 - Durations as date(1) writes them: `2 months`, `24 hours`,
@@ -725,16 +780,15 @@ code through a small Rust shim; it builds offline from trixie's packages
 alone (eval/EVALUATION.md, round 3). Backend: OpenSSL (Debian ships it as
 the `crypto-openssl` feature of `sequoia-openpgp`). Debian's `sequoia-wot`
 is patched to force Nettle, which excludes OpenSSL in the same program; the
-reachability of § 5.1 is our own walk and does not need it. sequoia-wot
-comes back with credibility (§ 15). Neither v6
+reachability of § 5.1 is our own walk and does not need it. Neither v6
 nor post-quantum is needed now; what matters is that the path is open:
 post-quantum (RFC 9980) is in Sequoia since 2.4.0, with the OpenSSL and
 RustCrypto backends but not Nettle, and Debian testing has 2.4.2, unstable
 2.5.1. Evaluation in eval/EVALUATION.md; what follows is the candidate list
 it started from.
 
-For signature verification and for web of trust computations (reachability,
-and later credibility). Criteria: a C interface or one callable from C;
+For signature verification and for web of trust computations
+(reachability). Criteria: a C interface or one callable from C;
 licence compatible with GPL-2.0-only; packaged in Debian; v6 and
 post-quantum support, present or planned; speed on the ~1 000 certificates
 of keys.foopgp.org; and the **same answers as foodjis and beedjis** on the
@@ -767,7 +821,7 @@ with `Retry-After`. Entries expire with the window, so the table stays small.
 - `rate_post`: POST requests (`/pks/add`), default 120 per
   15 minutes.
 - `rate_get`: GET requests (lookups, `/pks/conf`, `/pks/stats`, `/pks/log`),
-  default 600 per 15 minutes. With multi-search (§ 6), one request may
+  default 600 per 15 minutes. With multi-search (§ 6.3), one request may
   fetch up to 100 certificates.
 - IPv6 addresses are counted by /64 prefix: a single host commonly has a
   whole /64.
@@ -775,7 +829,7 @@ with `Retry-After`. Entries expire with the window, so the table stays small.
   are not limited: they pass on what their own clients sent.
 - Behind a reverse proxy, the client address is read from
   `X-Forwarded-For` only when the request comes from a configured proxy
-  address.
+  address (`trusted_proxy`, the loopback by default).
 
 A guide for fail2ban, on the proxy's access log, comes with the package for
 those who want a second line.
@@ -796,34 +850,9 @@ the block list, multi-search.
 ## 15. Open questions
 
 1. When to accept version 6 and post-quantum certificates (§ 3.5).
-2. Credibility notes (§ 5.1), with beedjis.
-3. ~~Deletion by the holder~~: none; revoke or break (§ 5.3).
-4. ~~Synchronisation transport~~: § 9.2.
-5. ~~Libraries~~: Sequoia from Debian (§ 12.1).
-6. Send the multi-search proposal and the HKP patch to the draft's editor
-   (waiting since 2026-10-02).
-7. Ask onak's author for the move to GPL-3.0-only (§ 14).
-8. ~~Signature policy~~: `accept_sha1`, no dates (§ 3.1).
-9. ~~Migration~~: the 2 certificates in PGP ID format linked to the root only
-   through legacy uids have had their eid uids certified (2026-12-03).
-10. ~~Default of `pgpid_only`~~: `false`, keydev.foopgp.org included; `true`
-    is tested there too before release.
-11. Credibility will need sequoia-wot with the OpenSSL backend: ask Debian's
-    Rust team to leave the backend to the application in `sequoia-wot` and
-    `sequoia-cert-store` (their `enable-nettle.patch`), or carry the
-    upstream crate in foocks.
-12. ~~Expired certificates~~: kept as they are for `expired_retention`,
-    2 years (§ 5.2).
-13. ~~User IDs holding control characters~~: dropped (§ 3.1).
-14. ~~Propagation~~: submissions passed on to peers (§ 9.2). To test against
-    the servers most in use (Hockeypuck…): the `peers` parameter ignored, the
-    submission applied.
-15. ~~Collision warnings and propagation~~: a collision changes nothing to
-    what is kept; telling the holders is foocks-mail's (§ 8).
-16. ~~Default of `rate_get`~~: 600 per 15 minutes (§ 12.2).
-17. ~~GnuPG 2.4 and version 6 signatures~~: a limit of the keybox
-    backend, which refuses such certificates; HKP serves certificates as
-    stored (§ 7.1).
+2. Send the HKP patch to the draft's editor (waiting since 2026-10-02):
+   multi-search (§ 6.3), shown by foocks and onak, among our proposals.
+3. Ask onak's author for the move to GPL-3.0-only (§ 14).
 
 ## References
 

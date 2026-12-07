@@ -61,7 +61,10 @@ int main(void)
     fk_conf_init(&c);
     CHECK(fk_conf_load_dir(&c, "/nonexistent/foocks", err, sizeof err), "missing directory is no error");
     CHECK(c.max_depth == 8 && c.max_certs_per_uid == 255, "numeric defaults");
-    CHECK(c.unlinked_retention == 60 * 86400, "unlinked_retention 2 months");
+    CHECK(c.unlinked_retention == 180 * 86400 && c.broken_retention == 60 * 86400, "unlinked and broken retentions");
+    CHECK(c.clean_period == 7 * 3600, "clean_period 7 hours");
+    CHECK(c.trusted_proxy.n == 1 && !strcmp(c.trusted_proxy.v[0], "127.0.0.1"), "trusted_proxy: the loopback");
+    CHECK(c.contact_fpr.len == 0 && c.root_fpr.n == 0, "no contact, no root");
     CHECK(c.expired_retention == 2 * 365 * 86400 && c.revoked_retention == 365 * 86400, "retentions");
     CHECK(c.log_retention == 90 * 86400, "log retention");
     CHECK(c.rate_post == 120 && c.rate_get == 600 && c.rate_window == 900, "rates");
@@ -79,7 +82,8 @@ int main(void)
         "# comment\n"
         "\n"
         "  max_depth = 6  \n"
-        "root = 5A4C 3C2B EB86 516D 53BA  D6BF FE13 49E7 47CF 1896\n"
+        "root_fpr = 5A4C 3C2B EB86 516D 53BA  D6BF FE13 49E7 47CF 1896\n"
+        "contact_fpr = 5A4C3C2BEB86516D53BAD6BFFE1349E747CF1896\n"
         "peer = hkps://ram4.foopgp.org\n"
         "peer += hkp://[2001:db8::1]:11371\n"
         "trusted_proxy = 127.0.0.1\n"
@@ -96,7 +100,8 @@ int main(void)
     put("README", "not = read\n");
     CHECK(load(&c, err, sizeof err), err);
     CHECK(c.max_depth == 7, "later file replaces");
-    CHECK(c.root.n == 1 && c.root.v[0].len == 20 && c.root.v[0].b[0] == 0x5A, "fingerprint with spaces");
+    CHECK(c.root_fpr.n == 1 && c.root_fpr.v[0].len == 20 && c.root_fpr.v[0].b[0] == 0x5A, "fingerprint with spaces");
+    CHECK(c.contact_fpr.len == 20 && c.contact_fpr.b[19] == 0x96, "contact_fpr");
     CHECK(c.peer.n == 1 && !strcmp(c.peer.v[0], "hkps://keys.example.org:8443"), "'=' replaces a list");
     CHECK(c.trusted_proxy.n == 0, "empty value empties a list");
     CHECK(c.rate_window == 5400, "1 hour 30 minutes");
@@ -111,6 +116,7 @@ int main(void)
     fk_conf_json(&c, NULL, 0, false, m);
     fclose(m);
     CHECK(strstr(json, "\"max_depth\": 7") != NULL, "json value");
+    CHECK(strstr(json, "\"contact_fpr\": \"5A4C3C2BEB86516D53BAD6BFFE1349E747CF1896\"") != NULL, "json contact_fpr");
     CHECK(strstr(json, "store") == NULL && strstr(json, "\"html\"") == NULL
               && strstr(json, "listen") == NULL, "json hides local directives");
     free(json);
@@ -139,7 +145,7 @@ int main(void)
         { "max_depth += 3\n", "is not a list" },
         { "peer +=\n", "needs a value" },
         { "pgpid_only = maybe\n", "not a valid value" },
-        { "root = 5A4C\n", "not a valid value" },
+        { "root_fpr = 5A4C\n", "not a valid value" },
         { "peer = https://keys.example.org\n", "not a valid value" },
         { "peer = hkps://keys.example.org/pks\n", "not a valid value" },
         { "peer = hkps://keys.example.org:0\n", "not a valid value" },
@@ -163,7 +169,7 @@ int main(void)
     m = open_memstream(&ref, &rlen);
     fk_conf_reference(m);
     fclose(m);
-    CHECK(strstr(ref, "#unlinked_retention = 2 months") && strstr(ref, "#rate_get = 600"), "reference");
+    CHECK(strstr(ref, "#unlinked_retention = 6 months") && strstr(ref, "#rate_get = 600"), "reference");
     strcpy(dir, "/tmp/foocks-conf-test.XXXXXX");
     if (!mkdtemp(dir)) {
         perror("mkdtemp");

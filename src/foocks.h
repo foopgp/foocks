@@ -42,10 +42,10 @@ struct fk_rules {
     const struct fk_fpr *blocked;  /* § 3.4 */
     size_t n_blocked;
     /* cleaning (§ 3.3, § 5.2), in seconds */
-    int64_t unlinked_retention;          /* default 2 months */
+    int64_t unlinked_retention;    /* default 6 months */
     int64_t revoked_retention;     /* default 1 year */
     int64_t expired_retention;     /* default 2 years */
-    int64_t broken_retention;      /* default 3 months */
+    int64_t broken_retention;      /* default 2 months */
     int64_t log_retention;         /* the journal, § 10: default 3 months */
     int64_t assumed_validity;      /* § 5.2: the expiry lent to a certificate without one,
                                     * from its creation; default 5 years, 0 none */
@@ -74,7 +74,7 @@ bool fk_refusal_mendable(enum fk_refusal r);
 
 /* Raised when the code's own rules change: a store judges every
  * certificate again, as when the configured rules change. */
-#define FK_RULES_VERSION 3
+#define FK_RULES_VERSION 4
 
 /* § 3.3: how far in the future a certification may be dated, for clocks
  * that differ. */

@@ -37,6 +37,7 @@ struct fk_fprlist {
 struct fk_conf {
     /* the server */
     char *name;
+    struct fk_fpr contact_fpr; /* len 0: none */
     struct fk_strlist listen;
     char *store;
     char *templates;
@@ -44,7 +45,7 @@ struct fk_conf {
     char *server; /* foocks-sync */
     char *mode;   /* foocks-sync: merge or mirror */
     /* what is kept (§ 3, § 5) */
-    struct fk_fprlist root;
+    struct fk_fprlist root_fpr;
     bool pgpid_only;
     bool accept_sha1;
     bool expired_certifiers_count;

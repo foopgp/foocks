@@ -46,7 +46,7 @@ if [[ "$kind" == keybox ]] ; then
 else
     location=certd:$work/pgp.cert.d
 fi
-printf "store = %s\nroot = %s\nroot += %s\nblocklist = %s\n" "$location" "$(fpr_of R1)" "$(fpr_of R2)" \
+printf "store = %s\nroot_fpr = %s\nroot_fpr += %s\nblocklist = %s\n" "$location" "$(fpr_of R1)" "$(fpr_of R2)" \
     "$keyring/blocklist.txt" > "$work/conf.d/50-test.conf"
 run() {
     "$foocks" --conf "$work/conf.d" "$@"

@@ -44,7 +44,7 @@ check() {
 
 port=$((20000 + RANDOM % 20000))
 url=http://127.0.0.1:$port
-rules=$(printf "root = %s\nroot += %s\nblocklist = %s\n" "$(fpr_of R1)" "$(fpr_of R2)" "$keyring/blocklist.txt")
+rules=$(printf "root_fpr = %s\nroot_fpr += %s\nblocklist = %s\n" "$(fpr_of R1)" "$(fpr_of R2)" "$keyring/blocklist.txt")
 
 # The server.
 mkdir --mode=700 "$work/server" "$work/server/conf.d"

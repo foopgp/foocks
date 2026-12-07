@@ -44,7 +44,7 @@ check() {
 port=$((20000 + RANDOM % 20000))
 url=http://127.0.0.1:$port
 mkdir --mode=700 "$work/conf.d" "$work/gnupg"
-printf "store = sqlite:%s/foocks.db\nlisten = 127.0.0.1:%s\nroot = %s\nroot += %s\nblocklist = %s\nrate_post = 3\n" \
+printf "store = sqlite:%s/foocks.db\nlisten = 127.0.0.1:%s\nroot_fpr = %s\nroot_fpr += %s\nblocklist = %s\nrate_post = 3\n" \
     "$work" "$port" "$(fpr_of R1)" "$(fpr_of R2)" "$keyring/blocklist.txt" > "$work/conf.d/50-test.conf"
 "$foocksd" --conf "$work/conf.d" 2> "$work/foocksd.log" &
 pid=$!

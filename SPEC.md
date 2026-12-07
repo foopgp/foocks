@@ -1,11 +1,11 @@
 # foocks — specification
 
 **foocks** (*certificate and key server*) is the key server of the PGP ID web
-of trust, meant to run keys.foopgp.org; it is tried on keydev.foopgp.org
-first.
+of trust. It is meant to replace onak on keys.foopgp.org as soon as it is
+ready; it is tried on keydev.foopgp.org first.
 
-Status: **draft 0.7, 2026-12-05.** Implementation started (docs/IMPLEMENTATION.md). Sections
-marked *Open* wait for a decision; the list is gathered in § 15.
+Status: **draft 0.7, 2026-12-05.** Implementation started (docs/IMPLEMENTATION.md). The
+questions still open are gathered in § 15.
 
 Key words MUST, SHOULD and MAY are used as in RFC 2119.
 
@@ -223,12 +223,6 @@ the certificates written or deleted, those whose expiry has passed -- so that
 a submission costs what it touches, not the size of the store; the whole walk
 is made again only when the roots, `max_depth` or `expired_certifiers_count`
 change, and must always give the same depths.
-
-*Open — credibility.* As in beedjis, a certifier's word may be worth more or
-less: credibility notes given by the trust roots (`full`, `marginal`,
-`never`). A certified person who certifies a certificate not controlled by its
-holder should lose credibility, so that their certifications stop carrying
-others. To be designed with the beedjis weights, not before.
 
 ### 5.2 Retention and deletion
 
@@ -729,16 +723,15 @@ code through a small Rust shim; it builds offline from trixie's packages
 alone (eval/EVALUATION.md, round 3). Backend: OpenSSL (Debian ships it as
 the `crypto-openssl` feature of `sequoia-openpgp`). Debian's `sequoia-wot`
 is patched to force Nettle, which excludes OpenSSL in the same program; the
-reachability of § 5.1 is our own walk and does not need it. sequoia-wot
-comes back with credibility (§ 15). Neither v6
+reachability of § 5.1 is our own walk and does not need it. Neither v6
 nor post-quantum is needed now; what matters is that the path is open:
 post-quantum (RFC 9980) is in Sequoia since 2.4.0, with the OpenSSL and
 RustCrypto backends but not Nettle, and Debian testing has 2.4.2, unstable
 2.5.1. Evaluation in eval/EVALUATION.md; what follows is the candidate list
 it started from.
 
-For signature verification and for web of trust computations (reachability,
-and later credibility). Criteria: a C interface or one callable from C;
+For signature verification and for web of trust computations
+(reachability). Criteria: a C interface or one callable from C;
 licence compatible with GPL-2.0-only; packaged in Debian; v6 and
 post-quantum support, present or planned; speed on the ~1 000 certificates
 of keys.foopgp.org; and the **same answers as foodjis and beedjis** on the
@@ -800,34 +793,12 @@ the block list, multi-search.
 ## 15. Open questions
 
 1. When to accept version 6 and post-quantum certificates (§ 3.5).
-2. Credibility notes (§ 5.1), with beedjis.
-3. ~~Deletion by the holder~~: none; revoke or break (§ 5.3).
-4. ~~Synchronisation transport~~: § 9.2.
-5. ~~Libraries~~: Sequoia from Debian (§ 12.1).
-6. Send the multi-search proposal and the HKP patch to the draft's editor
+2. Send the multi-search proposal and the HKP patch to the draft's editor
    (waiting since 2026-10-02).
-7. Ask onak's author for the move to GPL-3.0-only (§ 14).
-8. ~~Signature policy~~: `accept_sha1`, no dates (§ 3.1).
-9. ~~Migration~~: the 2 certificates in PGP ID format linked to the root only
-   through legacy uids have had their eid uids certified (2026-12-03).
-10. ~~Default of `pgpid_only`~~: `false`, keydev.foopgp.org included; `true`
-    is tested there too before release.
-11. Credibility will need sequoia-wot with the OpenSSL backend: ask Debian's
-    Rust team to leave the backend to the application in `sequoia-wot` and
-    `sequoia-cert-store` (their `enable-nettle.patch`), or carry the
-    upstream crate in foocks.
-12. ~~Expired certificates~~: kept as they are for `expired_retention`,
-    2 years (§ 5.2).
-13. ~~User IDs holding control characters~~: dropped (§ 3.1).
-14. ~~Propagation~~: submissions passed on to peers (§ 9.2). To test against
-    the servers most in use (Hockeypuck…): the `peers` parameter ignored, the
-    submission applied.
-15. ~~Collision warnings and propagation~~: a collision changes nothing to
-    what is kept; telling the holders is foocks-mail's (§ 8).
-16. ~~Default of `rate_get`~~: 600 per 15 minutes (§ 12.2).
-17. ~~GnuPG 2.4 and version 6 signatures~~: a limit of the keybox
-    backend, which refuses such certificates; HKP serves certificates as
-    stored (§ 7.1).
+3. Ask onak's author for the move to GPL-3.0-only (§ 14).
+4. Propagation (§ 9.2), to test against the servers most in use
+   (Hockeypuck…): that they ignore the `peers` parameter and apply the
+   submission.
 
 ## References
 

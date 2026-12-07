@@ -2,7 +2,8 @@
 
 Certificate and key server for the PGP ID web of trust: HKP, verified
 signatures, certificates kept while a path of certifications links them to
-the server's trust roots.
+the server's trust roots. Meant to replace onak on keys.foopgp.org as soon
+as it is ready; tried on keydev.foopgp.org first.
 
 Being written: [SPEC.md](SPEC.md) says what foocks does,
 [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) how the code is cut. So far,

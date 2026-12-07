@@ -78,7 +78,7 @@ bool fk_refusal_mendable(enum fk_refusal r);
 
 /* § 3.3: how far in the future a certification may be dated, for clocks
  * that differ. */
-#define FK_CLOCK_SKEW (4 * 3600)
+#define FK_CLOCK_SKEW (2 * 3600)
 
 /* What becomes of one certification (§ 3.3). */
 enum fk_keep {

@@ -125,7 +125,7 @@ live uid, and any of them counts for reachability.
 A certification is kept when its issuer's certificate is on the server and
 the signature verifies. One certification per issuer and uid: the latest
 (a later revocation of it replaces it). A certification dated more than
-four hours ahead of the server's clock is not kept: dated in the future,
+two hours ahead of the server's clock is not kept: dated in the future,
 it would always pass for the latest. Once its date has come, it can be
 submitted again.
 

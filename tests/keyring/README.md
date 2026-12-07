@@ -60,7 +60,7 @@ revoked (`1-revoked.pgp`: Broken, `no-uid`, whatever `pgpid_only`; new,
 refused), then with a new one (`2-mended.pgp`: mended, unlinked).
 
 `ceiling/` (made by `ceiling/make.sh` with sq): ISO's eid uid certified
-by issuers of every status, Broken to Linked, and by R2 five hours ahead
+by issuers of every status, Broken to Linked, and by R2 three hours ahead
 (`iso.pgp`), for the ceiling per uid (§ 3.3).
 
 ## Checking a library

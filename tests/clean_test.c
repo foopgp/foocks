@@ -386,7 +386,7 @@ int main(int argc, char **argv)
     /* The ceiling per uid (§ 3.3): ISO's eid uid certified by issuers of
      * every status (keyring/ceiling/make.sh). Lowered one by one, it lets
      * go the worst issuer first, the oldest first among equals; R2's,
-     * dated five hours ahead, is never kept. */
+     * dated three hours ahead, is never kept. */
     size_t clen;
     uint8_t *cdata = tl_slurp(dir, "ceiling/iso.pgp", &clen);
     static const char *worst_first[] = { "LEG", "REVCER", "EXPC", "GHOST", "X", "H9", "R1", "H8" };

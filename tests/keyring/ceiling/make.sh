@@ -13,8 +13,8 @@
 #   X       Unlinked                  2026-05-10
 #   H9      Unlinked                  2026-05-20
 #   R1      Linked                    2026-06-01T00:00Z
-#   H8      Linked                    2026-06-01T03:00Z, within the clock skew
-#   R2      Linked                    2026-06-01T05:00Z, too far in the future: never kept
+#   H8      Linked                    2026-06-01T01:00Z, within the clock skew (2 hours)
+#   R2      Linked                    2026-06-01T03:00Z, too far in the future: never kept
 #
 # iso.pgp: ISO with these certifications.
 #
@@ -45,6 +45,6 @@ certify GHOST 2026-05-01
 certify X 2026-05-10
 certify H9 2026-05-20
 certify R1 2026-06-01T00:00:00Z
-certify H8 2026-06-01T03:00:00Z
-certify R2 2026-06-01T05:00:00Z
+certify H8 2026-06-01T01:00:00Z
+certify R2 2026-06-01T03:00:00Z
 "${sq_[@]}" cert export --cert "$iso" > iso.pgp

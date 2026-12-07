@@ -13,7 +13,8 @@ its default; it changes nothing. Write your own file beside it, e.g.
 /etc/foocks/conf.d/50-site.conf:
 
   name = keys1.example.org
-  root = <the fingerprint of a trust root>
+  contact_fpr = <the fingerprint of the admin's certificate>
+  root_fpr = <the fingerprint of a trust root>
   peer = hkps://keys2.example.org
 
 then `systemctl reload foocks` (listen and store need a restart).
@@ -31,7 +32,6 @@ foocksd speaks HTTP only. The usual setup:
  - foocksd serves hkp:// itself, on 11371 for every address, IPv4 and IPv6:
 
      listen = *:11371
-     trusted_proxy = 127.0.0.1
 
  - Apache or nginx serves HTTPS on 443 and passes everything to foocksd,
    the static pages included (/usr/share/foocks/html, directive html).
@@ -44,8 +44,9 @@ foocksd speaks HTTP only. The usual setup:
        replace keys.example.org; ln -s ../sites-available/foocks
        /etc/nginx/sites-enabled/; systemctl reload nginx; certbot --nginx
 
-   trusted_proxy lets foocksd count the clients behind the proxy for its
-   rate limits, rather than the proxy itself.
+   foocksd believes the X-Forwarded-For of a proxy on the loopback
+   (trusted_proxy, 127.0.0.1 by default), so that its rate limits count
+   the clients behind the proxy, rather than the proxy itself.
 
 The page a browser gets for op=index and op=vindex comes from
 /usr/share/foocks/templates/key_index.html (directive templates; empty:

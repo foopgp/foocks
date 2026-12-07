@@ -8,9 +8,8 @@
 #      443, its certificate, and the redirection from 80;
 #   4. in /etc/foocks/conf.d/50-local.conf:
 #        listen = *:11371          # hkp:// directly, and nginx's way in
-#        trusted_proxy = 127.0.0.1 # believe nginx's X-Forwarded-For
-#      then systemctl restart foocks. Without trusted_proxy, every client
-#      coming through nginx counts as one for the rate limits (SPEC § 12.2).
+#      then systemctl restart foocks. nginx's X-Forwarded-For is believed,
+#      as it comes from the loopback (trusted_proxy, SPEC § 12.2).
 #
 # HKP in clear on 11371 (hkp://, what gpg asks by default) is foocksd's
 # own: nginx must not listen on 11371 itself.

@@ -23,7 +23,7 @@
 #include <string.h>
 #include <unistd.h>
 
-enum type { BOOL, UINT, DURATION, LEVEL, STRING, FPRS, PEERS, PATHS, ADDRS, LISTENS };
+enum type { BOOL, UINT, DURATION, LEVEL, STRING, FPR, FPRS, PEERS, PATHS, ADDRS, LISTENS };
 
 #define LOCAL 1  /* secret or local: not served by /pks/conf */
 #define SERVER 2 /* foocksd's (and foocks's) only, not foocks-sync's */
@@ -62,6 +62,9 @@ static bool for_me(const struct directive *d)
 }
 
 static const struct directive table[] = {
+    { "contact_fpr", FPR, AT(contact_fpr), "", SERVER,
+      "The fingerprint of the server's admin, for the \"Contact\" link of its\n"
+      "pages (SPEC § 6). Put it among the trust roots too (root_fpr below)." },
     { "name", STRING, AT(name), "", SERVER,
       "The server's own name, as its peers know it: a machine's name, not a\n"
       "name several machines answer for (SPEC § 9.2). Default: the host's full\n"
@@ -71,9 +74,10 @@ static const struct directive table[] = {
       "address, IPv4 and IPv6; 'listen += ...' adds one. *:11371 serves hkp://\n"
       "directly and lets a TLS reverse proxy in on the loopback, as the sites\n"
       "in /usr/share/doc/foocks/examples do." },
-    { "trusted_proxy", ADDRS, AT(trusted_proxy), "", LOCAL | SERVER,
+    { "trusted_proxy", ADDRS, AT(trusted_proxy), "127.0.0.1", LOCAL | SERVER,
       "The reverse proxies whose X-Forwarded-For is believed, by address;\n"
-      "'trusted_proxy += ADDRESS' adds one (SPEC § 12.2)." },
+      "'trusted_proxy += ADDRESS' adds one (SPEC § 12.2). The default is the\n"
+      "loopback, where the sites in /usr/share/doc/foocks/examples are." },
     { "rate_post", UINT, AT(rate_post), "120", SERVER,
       "POST requests per client address and per rate_window (SPEC § 12.2)." },
     { "rate_get", UINT, AT(rate_get), "600", SERVER,
@@ -114,8 +118,9 @@ static const struct directive table[] = {
       "  mirror   the store becomes what the server serves: certificates it\n"
       "           no longer serves, or never served, are deleted. For a\n"
       "           store of its own; with the server's rules, a copy." },
-    { "root", FPRS, AT(root), "", 0,
-      "The trust roots, by fingerprint; 'root += FPR' adds one (SPEC § 5.1).\n"
+    { "root_fpr", FPRS, AT(root_fpr), "", 0,
+      "The trust roots of the web of trust, by fingerprint; 'root_fpr += FPR'\n"
+      "adds one (SPEC § 5.1).\n"
       "Without any, nothing is linked." },
     { "max_depth", UINT, AT(max_depth), "8", 0,
       "How many certifications away from a root a certificate may be (SPEC § 5.1)." },
@@ -136,7 +141,8 @@ static const struct directive table[] = {
       "'blocklist += FILE' adds one (SPEC § 3.4)." },
     { "max_uids_per_cert", UINT, AT(max_uids_per_cert), "32", 0,
       "User IDs kept per certificate; past it, the last go, never the eid\n"
-      "uid (SPEC § 3.1: against user ID flooding). 0: no limit." },
+      "uid nor the primary uid (SPEC § 3.1: against user ID flooding). 0: no\n"
+      "limit." },
     { "max_attributes_per_cert", UINT, AT(max_attributes_per_cert), "4", 0,
       "User attributes (photos) kept per certificate (SPEC § 3.1). 0: none." },
     { "max_certs_per_uid", UINT, AT(max_certs_per_uid), "255", 0,
@@ -151,9 +157,9 @@ static const struct directive table[] = {
     { "max_submission", UINT, AT(max_submission), "4194304", 0,
       "Largest POST /pks/add body foocksd takes, in bytes; past it, 413\n"
       "(SPEC § 4). foocks import has no such limit." },
-    { "clean_period", DURATION, AT(clean_period), "1 hour", SERVER,
+    { "clean_period", DURATION, AT(clean_period), "7 hours", SERVER,
       "Time between two cleaning runs of foocksd (SPEC § 5.2)." },
-    { "unlinked_retention", DURATION, AT(unlinked_retention), "2 months", SERVER,
+    { "unlinked_retention", DURATION, AT(unlinked_retention), "6 months", SERVER,
       "How long an Unlinked certificate, or a certification whose issuer\n"
       "is absent, is kept (SPEC § 3.3, § 5.2). Like every retention, applied\n"
       "by the cleaning runs only: 0 means deleted at the next one." },
@@ -161,7 +167,7 @@ static const struct directive table[] = {
       "How long a revoked certificate is kept, stripped (SPEC § 5.2)." },
     { "expired_retention", DURATION, AT(expired_retention), "2 years", SERVER,
       "How long an expired certificate is kept, as it is (SPEC § 5.2)." },
-    { "broken_retention", DURATION, AT(broken_retention), "3 months", SERVER,
+    { "broken_retention", DURATION, AT(broken_retention), "2 months", SERVER,
       "How long a Broken certificate (every user ID revoked, or no longer in\n"
       "PGP ID format under pgpid_only) is kept, as it is, for its holder to\n"
       "mend (SPEC § 5.2)." },
@@ -187,12 +193,21 @@ static const struct directive table[] = {
 static const struct {
     const char *first, *title;
 } sections[] = {
-    { "name", "The server: where and to whom it answers" },
+    { "contact_fpr", "The server: where and to whom it answers" },
     { "store", "The store" },
     { "server", "Following a key server (foocks-sync)" },
-    { "root", "What is accepted" },
+    { "root_fpr", "What is accepted" },
     { "clean_period", "What is kept, and how long" },
     { "peer", "The peers" },
+};
+
+/* A paragraph of the reference before a directive, for what several share. */
+static const struct {
+    const char *before, *text;
+} notes[] = {
+    { "unlinked_retention",
+      "Unlinked, Expired, Revoked and Broken are statuses of a certificate\n"
+      "(CLUERB, SPEC § 2: " FOOCKS_HTML "/spec.html#2)." },
 };
 
 static void *field(struct fk_conf *c, const struct directive *d)
@@ -456,6 +471,14 @@ bool fk_conf_set(struct fk_conf *c, const char *key, const char *value, bool app
         free(*(char **)f);
         *(char **)f = xstrdup(value);
         return true;
+    case FPR:
+        if (!*value) {
+            ((struct fk_fpr *)f)->len = 0;
+            return true;
+        }
+        if (!fk_fpr_parse(value, f))
+            goto bad;
+        return true;
     case FPRS: {
         struct fk_fprlist *l = f;
         if (!append) { /* '=' replaces the list */
@@ -690,6 +713,11 @@ void fk_conf_print(const struct fk_conf *c, const char *const *keys, size_t n_ke
         case STRING:
             fprintf(out, "%s = %s\n", d->name, *(char *const *)f ? *(char *const *)f : "");
             break;
+        case FPR:
+            fprintf(out, "%s =%s", d->name, ((const struct fk_fpr *)f)->len ? " " : "");
+            print_fpr(out, f);
+            fputc('\n', out);
+            break;
         case FPRS: {
             const struct fk_fprlist *l = f;
             if (!l->n)
@@ -721,6 +749,17 @@ bool fk_conf_known(const char *name)
     return lookup(name) != NULL;
 }
 
+/* TEXT, line by line, behind "# ". */
+static void comment(FILE *out, const char *text)
+{
+    for (const char *p = text; *p;) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        fprintf(out, "# %.*s\n", (int)len, p);
+        p += len + (nl ? 1 : 0);
+    }
+}
+
 void fk_conf_reference(FILE *out)
 {
     fprintf(out,
@@ -743,6 +782,11 @@ void fk_conf_reference(FILE *out)
             program == FK_PROGRAM_SYNC ? "foocks-sync" : "foocks",
             program == FK_PROGRAM_SYNC ? FK_SYNC_CONF_DIR : FK_CONF_DIR,
             program == FK_PROGRAM_SYNC ? "foocks-sync" : "foocks");
+    if (program != FK_PROGRAM_SYNC)
+        fprintf(out, "#\n"
+                     "# The specification (SPEC), which the comments below refer to:\n"
+                     "# %s/spec.html, also served by foocksd at /spec.html.\n",
+                FOOCKS_HTML);
     const char *section = NULL; /* the heading not printed yet */
     for (size_t i = 0; i < N_TABLE; i++) {
         const struct directive *d = &table[i];
@@ -755,13 +799,13 @@ void fk_conf_reference(FILE *out)
             fprintf(out, "\n\n# ----- %s -----\n", section);
             section = NULL;
         }
+        for (size_t k = 0; k < sizeof notes / sizeof *notes; k++)
+            if (!strcmp(notes[k].before, d->name)) {
+                fputc('\n', out);
+                comment(out, notes[k].text);
+            }
         fputc('\n', out);
-        for (const char *p = d->help; *p;) {
-            const char *nl = strchr(p, '\n');
-            size_t len = nl ? (size_t)(nl - p) : strlen(p);
-            fprintf(out, "# %.*s\n", (int)len, p);
-            p += len + (nl ? 1 : 0);
-        }
+        comment(out, d->help);
         const char *def = program == FK_PROGRAM_SYNC && !strcmp(d->name, "store") ? FK_SYNC_STORE : d->def;
         fprintf(out, "#%s =%s%s\n", d->name, *def ? " " : "", def);
     }
@@ -817,6 +861,12 @@ void fk_conf_json(const struct fk_conf *c, const char *const *keys, size_t n_key
             break;
         case STRING:
             fk_json_string(out, *(char *const *)f ? *(char *const *)f : "");
+            break;
+        case FPR:
+            if (((const struct fk_fpr *)f)->len)
+                json_fpr(out, f);
+            else
+                fputs("\"\"", out);
             break;
         case FPRS: {
             const struct fk_fprlist *l = f;
@@ -893,8 +943,8 @@ void fk_conf_rules(const struct fk_conf *c, struct fk_rules *r)
     r->max_attributes = c->max_attributes_per_cert;
     r->max_packet_size = c->max_packet_size;
     r->max_attribute_size = c->max_attribute_size;
-    r->roots = c->root.v;
-    r->n_roots = c->root.n;
+    r->roots = c->root_fpr.v;
+    r->n_roots = c->root_fpr.n;
     r->unlinked_retention = c->unlinked_retention;
     r->revoked_retention = c->revoked_retention;
     r->expired_retention = c->expired_retention;

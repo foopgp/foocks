@@ -29,6 +29,7 @@ pub struct FsqUid {
     len: usize,
     bound: c_int,
     revoked: c_int,
+    primary: c_int,
 }
 
 #[repr(C)]
@@ -429,6 +430,7 @@ pub unsafe extern "C" fn fsq_cert_facts(cert: *mut FsqCert, policy: *const FsqPo
             .map(secs)
             .unwrap_or(0);
 
+        let primary = vc.as_ref().ok().and_then(|v| v.primary_userid().ok()).map(|u| u.userid().clone());
         let uids: Vec<FsqUid> = c
             .userids()
             .map(|ua| {
@@ -438,6 +440,7 @@ pub unsafe extern "C" fn fsq_cert_facts(cert: *mut FsqCert, policy: *const FsqPo
                     len: v.len(),
                     bound: ua.clone().with_policy(p, t).is_ok() as c_int,
                     revoked: matches!(ua.revocation_status(p, t), RevocationStatus::Revoked(_)) as c_int,
+                    primary: (primary.as_ref() == Some(ua.userid())) as c_int,
                 }
             })
             .collect();

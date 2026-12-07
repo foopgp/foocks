@@ -29,7 +29,7 @@ for kind in sqlite certd keybox ; do
         certd)  location=certd:$dir/pgp.cert.d ;;
         keybox) location=keybox:$dir/pubring.kbx ;;
     esac
-    printf "store = %s\nroot = %s\n" "$location" "$root" > "$dir/conf.d/50-bench.conf"
+    printf "store = %s\nroot_fpr = %s\n" "$location" "$root" > "$dir/conf.d/50-bench.conf"
     run=("$foocks" --conf "$dir/conf.d")
     import=$(seconds "${run[@]}" import "$keyring")
     reimport=$(seconds "${run[@]}" import "$keyring")

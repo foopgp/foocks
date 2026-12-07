@@ -27,8 +27,8 @@
 (function () {
   /* Each answer is HTML of ours; {name} is filled from /pks/conf (the
      defaults below until it answers, or if it does not). */
-  var CONF = { name: "", unlinked_retention: 5184000, revoked_retention: 31536000,
-               expired_retention: 63072000, broken_retention: 7776000,
+  var CONF = { name: "", contact_fpr: "", unlinked_retention: 15552000, revoked_retention: 31536000,
+               expired_retention: 63072000, broken_retention: 5184000,
                assumed_validity: 157680000, log_retention: 7776000, max_depth: 8,
                pgpid_only: false };
   var STRINGS = {
@@ -40,7 +40,7 @@
          "<p>Your certificate, as you or someone else published it: your public key, its user IDs (your name, your email addresses, your entity identifier, your photos) and the certifications other people made on them. Publishing it is the point of a key server: anyone can look it up.</p>" +
          "<p>Beside it, a journal of what happened to each certificate (published, updated, linked, deleted…), which names certificates by their fingerprint only: no name, no address, no IP address. It is kept {log_retention}. The web server in front of this one may keep its own access log; ask its operator.</p>"],
         ["Who is responsible for my data?",
-         "<p>The operator of this server, {name}, for the copy it holds. Each key server that holds your certificate answers for its own copy, and you can address your rights (access, rectification, erasure) to each of them. How erasure works is the next answer.</p>"],
+         "<p>The operator of this server, {name}, for the copy it holds. Each key server that holds your certificate answers for its own copy, and you can address your rights (access, rectification, erasure) to each of them. How erasure works is the next answer.</p>{contact}"],
         ["How do I have my data deleted?",
          "<p>No form deletes a certificate: anyone could then delete yours. Delete it the way only you can, with your key:</p>" +
          "<ul><li><b>revoke</b> your certificate, and publish the revocation: it is kept {revoked_retention}, stripped to the key and the revocation, then deleted;</li>" +
@@ -70,6 +70,7 @@
       ],
       units: { year: ["year", "years"], month: ["month", "months"], day: ["day", "days"], hour: ["hour", "hours"] },
       none: "never", unnamed: "whoever runs it",
+      contact: "<p>To write to its operator: <a href=\"{href}\">their certificate</a>.</p>",
       pgpid_yes: "keeps certificates in PGP ID format only", pgpid_no: "accepts other certificates as well"
     },
     fr: {
@@ -80,7 +81,7 @@
          "<p>Votre certificat, tel que vous ou quelqu'un d'autre l'avez publié : votre clé publique, ses identités (votre nom, vos adresses courriel, votre identifiant d'entité, vos photos) et les certifications que d'autres personnes y ont apposées. Le publier est la raison d'être d'un serveur de clés : chacun peut le consulter.</p>" +
          "<p>À côté, un journal de ce qui est arrivé à chaque certificat (publié, mis à jour, lié, supprimé…), qui ne désigne les certificats que par leur empreinte : ni nom, ni adresse courriel, ni adresse IP. Il est gardé {log_retention}. Le serveur web placé devant celui-ci peut tenir son propre journal d'accès : demandez à son exploitant.</p>"],
         ["Qui est responsable de mes données ?",
-         "<p>L'exploitant de ce serveur, {name}, pour la copie qu'il détient. Chaque serveur de clés qui détient votre certificat répond de sa propre copie, et vous pouvez exercer vos droits (accès, rectification, effacement) auprès de chacun. L'effacement se fait comme le dit la réponse suivante.</p>"],
+         "<p>L'exploitant de ce serveur, {name}, pour la copie qu'il détient. Chaque serveur de clés qui détient votre certificat répond de sa propre copie, et vous pouvez exercer vos droits (accès, rectification, effacement) auprès de chacun. L'effacement se fait comme le dit la réponse suivante.</p>{contact}"],
         ["Comment faire supprimer mes données ?",
          "<p>Aucun formulaire ne supprime un certificat : n'importe qui pourrait alors supprimer le vôtre. Supprimez-le comme vous seul le pouvez, avec votre clé :</p>" +
          "<ul><li><b>révoquez</b> votre certificat et publiez la révocation : il est gardé {revoked_retention}, réduit à la clé et à sa révocation, puis supprimé ;</li>" +
@@ -110,6 +111,7 @@
       ],
       units: { year: ["an", "ans"], month: ["mois", "mois"], day: ["jour", "jours"], hour: ["heure", "heures"] },
       none: "jamais", unnamed: "celui qui l'exploite",
+      contact: "<p>Pour écrire à son exploitant : <a href=\"{href}\">son certificat</a>.</p>",
       pgpid_yes: "ne garde que des certificats au format PGP ID", pgpid_no: "accepte aussi les autres certificats"
     }
   };
@@ -134,6 +136,9 @@
     return html.replace(/\{(\w+)\}/g, function (m, k) {
       if (k === "name") return CONF.name ? "<b>" + escape(CONF.name) + "</b>" : dict.unnamed;
       if (k === "max_depth") return escape(CONF.max_depth);
+      if (k === "contact")
+        return /^[0-9A-F]{40,64}$/.test(CONF.contact_fpr)
+          ? dict.contact.replace("{href}", "/pks/lookup?op=index&amp;search=0x" + CONF.contact_fpr) : "";
       if (k === "pgpid_only") return CONF.pgpid_only ? dict.pgpid_yes : dict.pgpid_no;
       return k in CONF ? duration(CONF[k], dict) : m;
     });

@@ -56,6 +56,7 @@ struct fsq_uid {
     size_t len;
     int bound;   /* has a valid binding self-signature */
     int revoked; /* revoked by the holder */
+    int primary; /* the primary uid, as Sequoia picks it under the policy */
 };
 
 /* A signature on a uid by another key than the certificate's own. */

@@ -182,6 +182,9 @@ static void rules_of(struct fk_rules *r, bool pgpid_only)
 {
     fk_rules_default(r);
     r->assumed_validity = 0; /* the years travelled here would expire them all */
+    /* The timeline below is written for these, not for the defaults. */
+    r->unlinked_retention = 60 * DAY;
+    r->broken_retention = 90 * DAY;
     r->pgpid_only = pgpid_only;
     r->roots = roots;
     r->n_roots = nroots;

@@ -120,6 +120,49 @@ int main(int argc, char **argv)
             fk_ring_free(&ring);
         }
     }
+    /* max_uids (§ 3.1): at 1, the eid uid and the primary uid stay, and
+     * only them. */
+    {
+        struct fk_rules rules;
+        fk_rules_default(&rules);
+        rules.max_uids = 1;
+        struct fk_ring ring = { 0 };
+        fk_ring_add(&ring, kdata, klen);
+        fk_rules_apply(&ring, &rules, policy, now);
+        size_t bitten = 0;
+        for (size_t i = 0; i < ring.n; i++) {
+            const struct fk_entry *e = &ring.e[i];
+            const struct fsq_facts *f = e->facts;
+            if (!f)
+                continue;
+            size_t kept = 0, protected = 0, dropped = 0;
+            bool ok = true;
+            for (size_t u = 0; u < f->n_uids; u++) {
+                bool sure = (e->pgpid && u == e->eid_uid) || f->uids[u].primary;
+                bool keepable = f->uids[u].bound && fk_uid_is_clean(f->uids[u].value, f->uids[u].len);
+                kept += e->keep_uid[u] != 0;
+                if (sure && keepable) {
+                    protected++;
+                    ok &= e->keep_uid[u] != 0;
+                } else if (keepable && !e->keep_uid[u])
+                    dropped++;
+            }
+            ok &= kept <= (protected > 1 ? protected : 1);
+            checked++;
+            if (!ok) {
+                bad++;
+                printf("max_uids=1: certificate %zu keeps %zu uids, %zu of them the eid or primary uid\n",
+                       i, kept, protected);
+            }
+            bitten += dropped > 0 && protected == 2;
+        }
+        checked++;
+        if (!bitten) {
+            bad++;
+            printf("max_uids=1: no certificate with both an eid and another primary uid lost a uid\n");
+        }
+        fk_ring_free(&ring);
+    }
     printf("%d checks, %d differences\n", checked, bad);
     fsq_policy_free(policy);
     free(kdata);

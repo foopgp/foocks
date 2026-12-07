@@ -42,8 +42,9 @@ vCard, EID, the FAQ, this specification; directive `html`), and leaves HTTPS to 
 passes everything to it. `examples/apache2/` and `examples/nginx/` hold
 such sites, installed under `/usr/share/doc/foocks/examples/`: a site on
 port 80 to copy into `sites-available` and name, then `certbot --apache`
-(or `--nginx`) adds HTTPS on 443. With them, `trusted_proxy = 127.0.0.1`
-lets foocksd see the clients' addresses for its rate limits.
+(or `--nginx`) adds HTTPS on 443. foocksd believes the `X-Forwarded-For`
+of a proxy on the loopback (`trusted_proxy`), so that its rate limits see
+the clients' addresses.
 
 The store is SQLite by default (`/var/lib/foocks/foocks.db`), the fastest
 and the one for a large store; it can be shared with sq (`certd:`) or gpg

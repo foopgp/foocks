@@ -38,8 +38,8 @@ foocks:
 - **Live** (uid, subkey, certificate): not revoked, not expired, bound by a
   valid self-signature.
 - **Certification**: a third-party signature (types 0x10–0x13) on a uid.
-- **Trust root**: a certificate named in the configuration; the web starts
-  there. There may be several.
+- **Trust root**: a certificate named in the configuration (`root_fpr`);
+  the web starts there. There may be several.
 - **Status** of a certificate, one letter of **CLUERB**, a vocabulary
   shared with the PGP ID applications (foodjis): the first that applies in
   the order B > R > E > U > L > C. **C**ertified, weighed by the trust
@@ -87,7 +87,8 @@ foocks:
     that accepting them will not mean raising it;
   - `max_attribute_size` (default 65 536 bytes) for user attributes;
   - `max_uids_per_cert` (default 32): past it the last go, never the eid
-    uid; `max_attributes_per_cert` (default 4); as in onak.
+    uid nor the primary uid; `max_attributes_per_cert` (default 4); as in
+    onak.
 - SHA-1: `accept_sha1` (default `false`) accepts or refuses every SHA-1
   signature, whatever its date. No cut-off dates: the libraries' own
   (Sequoia: 2013 for certifications, 2023 for self-signatures; PGPainless:
@@ -235,7 +236,7 @@ The retentions apply at the cleaning runs only, never to a submission: a
 certificate is accepted whatever they say, and `0` means deleted at the
 next cleaning run.
 
-- An Unlinked certificate is kept `unlinked_retention` (default 2 months)
+- An Unlinked certificate is kept `unlinked_retention` (default 6 months)
   from its first submission. Unlinked at the end of it, it is deleted. Nobody is told: nothing shows that the addresses it carries
   belong to whoever sent it.
 - A certificate that was linked and stops being so (its certifier revoked,
@@ -264,7 +265,7 @@ next cleaning run.
   `expired_certifiers_count` (default `false`) is set: then the
   certifications it made before its expiry still count.
 - **Broken certificates** (§ 3.1, § 3.2) are kept as they are for
-  `broken_retention` (default 3 months) after they broke, then deleted;
+  `broken_retention` (default 2 months) after they broke, then deleted;
   mending one (a new uid, a new email uid under `pgpid_only`, say) makes it
   Linked or Unlinked again.
 - A deleted certificate is **forgotten**: no list of deleted fingerprints is
@@ -308,7 +309,8 @@ from `/pks/conf`; this specification at `/spec.html`, its sections at
 with a component starting with a dot is 404 (§ 14). Every page, these and
 the result page, ends with the same footer: the links between them, then
 this server's name and software (`/pks/stats?keys=name,software`, which
-does not read the store).
+does not read the store), with a link to the certificate of its admin when
+`contact_fpr` names one.
 
 Extension: **multi-search**, as deployed on keys.foopgp.org: up to 100
 `search=0x…` (key ID or fingerprint, not text) in one `op=get`, one armoured
@@ -550,7 +552,7 @@ to its store: nobody follows it; each entry at its level (§ 10), those
 less serious than `log_level` left out. Its configuration is its own
 (`/etc/foocks-sync/conf.d/`, or `~/.config/foocks-sync/conf.d/` for a user),
 with the names of foocks's directives: `store` and the rules of § 3 and
-§ 5.1 (`root`, `pgpid_only`, `accept_sha1`, the sizes, `blocklist`...);
+§ 5.1 (`root_fpr`, `pgpid_only`, `accept_sha1`, the sizes, `blocklist`...);
 `server` (the server followed) and `mode` are its own. A directive of
 foocksd's alone (`listen`, `peer`, the retentions...) stops it, as foocks-sync
 deletes nothing by itself.
@@ -658,8 +660,8 @@ not know**. A change that would break a reader gets another format number.
 ## 11. Interfaces
 
 - `foocksd`: the HTTP server (behind a TLS reverse proxy): HKP (§ 6), the
-  read-only paths (§ 6.1), a cleaning run every `clean_period` (default 1
-  hour) and at start; SIGHUP reloads the configuration.
+  read-only paths (§ 6.1), a cleaning run every `clean_period` (default 7
+  hours) and at start; SIGHUP reloads the configuration.
 - `foocks`: the command line — add, get, delete, clean, check (reachability
   of one certificate and why), import (from onak db4, from a keyring), export,
   conf (print the configuration, or the reference of every directive), peers.
@@ -680,14 +682,14 @@ Flat, no sections; one directive per line:
 ```
 # a comment, on a line of its own
 max_depth = 8
-unlinked_retention = 2 months
-root = 5A4C 3C2B EB86 516D 53BA  D6BF FE13 49E7 47CF 1896
+unlinked_retention = 6 months
+root_fpr = 5A4C 3C2B EB86 516D 53BA  D6BF FE13 49E7 47CF 1896
 peer = hkps://ram4.foopgp.org
 peer += hkps://keys.example.org
 ```
 
 - `directive = value` sets it; a later line replaces an earlier one, in the
-  same file or a later file. For a list (`root`, `peer`,
+  same file or a later file. For a list (`root_fpr`, `peer`,
   `blocklist`, `trusted_proxy`), `=` replaces the whole list, `+=` adds to
   it, and an empty value (`peer =`) empties it.
 - Durations as date(1) writes them: `2 months`, `24 hours`,
@@ -775,7 +777,7 @@ with `Retry-After`. Entries expire with the window, so the table stays small.
   are not limited: they pass on what their own clients sent.
 - Behind a reverse proxy, the client address is read from
   `X-Forwarded-For` only when the request comes from a configured proxy
-  address.
+  address (`trusted_proxy`, the loopback by default).
 
 A guide for fail2ban, on the proxy's access log, comes with the package for
 those who want a second line.

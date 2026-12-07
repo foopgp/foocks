@@ -57,7 +57,7 @@ start() {
     mkdir --parents "$work/$s/conf.d"
     {
         printf "name = %s\nstore = sqlite:%s/%s/foocks.db\nlisten = %s:%s\n" "${addr[$s]}" "$work" "$s" "${addr[$s]}" "$port"
-        printf "root = %s\nroot += %s\nblocklist = %s\n" "$(fpr_of R1)" "$(fpr_of R2)" "$keyring/blocklist.txt"
+        printf "root_fpr = %s\nroot_fpr += %s\nblocklist = %s\n" "$(fpr_of R1)" "$(fpr_of R2)" "$keyring/blocklist.txt"
         printf "peer =\n"
         for p in "$@" ; do printf "peer += hkp://%s:%s\n" "${addr[$p]}" "$port" ; done
         printf "%b" "${extra:-}"

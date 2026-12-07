@@ -2539,6 +2539,30 @@ long fk_store_tree_entries(struct fk_store *s, const char *prefix, fk_entry_cb c
     return n;
 }
 
+long fk_store_tree_statuses(struct fk_store *s, const char *prefix, int64_t now, fk_status_entry_cb cb, void *ctx)
+{
+    sqlite3_stmt *st = prep(s, "SELECT fpr, served, state, refusal, expires, depth FROM cert"
+                               " WHERE fpr >= ?1 AND fpr < ?2 AND length(served) = 32 ORDER BY fpr");
+    if (!entries_bind(st, prefix)) {
+        sqlite3_finalize(st);
+        return -1;
+    }
+    long n = 0;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        struct fk_fpr f = { 0 };
+        f.len = (uint8_t)sqlite3_column_bytes(st, 0);
+        if (f.len != 20 && f.len != 32)
+            continue;
+        memcpy(f.b, sqlite3_column_blob(st, 0), f.len);
+        cb(ctx, &f, sqlite3_column_blob(st, 1),
+           letter(sqlite3_column_int(st, 2), sqlite3_column_int(st, 3), sqlite3_column_int64(st, 4),
+                  sqlite3_column_int(st, 5), now));
+        n++;
+    }
+    sqlite3_finalize(st);
+    return n;
+}
+
 void fk_store_set_merge(struct fk_store *s, bool merge)
 {
     s->merge = merge;

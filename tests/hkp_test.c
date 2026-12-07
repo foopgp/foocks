@@ -264,6 +264,22 @@ int main(int argc, char **argv)
     rs = get("/pks/log", l4, 1);
     CHECK(rs.status == 400, "/pks/log?minlvl=loud: 400");
     fk_response_free(&rs);
+    /* The tree with statuses (§ 6.2): the same hash, a status each. */
+    rs = get("/pks/fingerprints", NULL, 0);
+    struct fk_arg f1[] = { { "status", "1" } };
+    struct fk_response rs2 = get("/pks/fingerprints", f1, 1);
+    const char *h = rs.body ? strstr(rs.body, "\"sha256\": \"") : NULL;
+    const char *h2s = rs2.body ? strstr(rs2.body, "\"sha256\": \"") : NULL;
+    CHECK(rs.status == 200 && !has(&rs, "\"status\""), "/pks/fingerprints: no status unasked");
+    CHECK(rs2.status == 200 && has(&rs2, "\"status\": \"L\"") && has(&rs2, "\"status\": \"U\""),
+          "/pks/fingerprints?status=1: L and U");
+    CHECK(h && h2s && !strncmp(h, h2s, 11 + 64), "/pks/fingerprints?status=1: the same hash");
+    fk_response_free(&rs2);
+    fk_response_free(&rs);
+    struct fk_arg f2[] = { { "status", "yes" } };
+    rs = get("/pks/fingerprints", f2, 1);
+    CHECK(rs.status == 400, "/pks/fingerprints?status=yes: 400");
+    fk_response_free(&rs);
     struct fk_arg l2[] = { { "from", "yesterday" } };
     rs = get("/pks/log", l2, 1);
     CHECK(rs.status == 400, "/pks/log: a bad date, 400");

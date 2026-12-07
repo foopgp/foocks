@@ -117,6 +117,10 @@ long fk_store_tree_children(struct fk_store *s, const char *prefix, fk_tree_cb c
  * of its served copy. */
 typedef void (*fk_entry_cb)(void *ctx, const struct fk_fpr *fpr, const uint8_t served[32]);
 long fk_store_tree_entries(struct fk_store *s, const char *prefix, fk_entry_cb cb, void *ctx);
+/* The same, with each certificate's status at NOW (L, U, E, R or B of
+ * CLUERB, SPEC § 2): read at the time, never part of the tree's hashes. */
+typedef void (*fk_status_entry_cb)(void *ctx, const struct fk_fpr *fpr, const uint8_t served[32], char status);
+long fk_store_tree_statuses(struct fk_store *s, const char *prefix, int64_t now, fk_status_entry_cb cb, void *ctx);
 /* The certificate of ISSUER (a fingerprint, or a key ID of 8 bytes) is
  * stored: NAME gets what names its holder -- the FN: name, else the email
  * address, else the eid; "" if none. From the index, no certificate

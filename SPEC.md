@@ -337,7 +337,8 @@ Three paths outside the HKP ones ([draft-ietf-openpgp-hkp-01] § 4.1 leaves
   `?minlvl=` (default `debug`: all): only the entries at that level or
   more serious (§ 10), by name or digit, `?minlvl=warning` or `?minlvl=4`.
   `?limit=` (default 500, also the maximum).
-- `GET /pks/fingerprints`: the fingerprint tree (§ 6.2).
+- `GET /pks/fingerprints`: the fingerprint tree (§ 6.2). `?status=1`: each
+  entry listed with its status.
 
 ### 6.2 The fingerprint tree
 
@@ -368,6 +369,11 @@ certificates a leaf for a billion. v4 and v6 fingerprints share it.
   [{"fingerprint", "sha256"}…]` -- all those below it, which is how a small
   server answers in one request. The hash is the same either way: it is
   that of the fixed tree.
+- With `?status=1`, each entry also carries `"status"`, its letter (§ 2),
+  read at the time of the answer: it costs a look at each certificate's
+  state, so it is asked for. It is not part of any hash: an expiry comes
+  with time alone, and Linked or Unlinked changes with other certificates,
+  while the copy served stays the same.
 
 A program that has walked the tree reads the journal from the `last_seq`
 the root gave: what changed while it walked is there.

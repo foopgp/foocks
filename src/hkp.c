@@ -746,15 +746,22 @@ static void tree_child(void *ctx, const char *prefix, long long count, const uin
     to->first = false;
 }
 
-static void tree_entry(void *ctx, const struct fk_fpr *fpr, const uint8_t served[32])
+static void tree_entry_status(void *ctx, const struct fk_fpr *fpr, const uint8_t served[32], char status)
 {
     struct tree_out *to = ctx;
     fprintf(to->f, "%s\n  {\"fingerprint\": \"", to->first ? "" : ",");
     fk_hex(to->f, fpr->b, fpr->len);
     fputs("\", \"sha256\": \"", to->f);
     hex_lower(to->f, served, 32);
+    if (status)
+        fprintf(to->f, "\", \"status\": \"%c", status);
     fputs("\"}", to->f);
     to->first = false;
+}
+
+static void tree_entry(void *ctx, const struct fk_fpr *fpr, const uint8_t served[32])
+{
+    tree_entry_status(ctx, fpr, served, 0);
 }
 
 /* PATH after BASE: /AB/CD/EF, two hex digits a level, into PREFIX. */
@@ -831,9 +838,14 @@ static void certs(struct fk_server *srv, const struct fk_request *rq, struct fk_
 
 /* /pks/fingerprints[/AB[/CD[/EF]]] (SPEC § 6.2): a node of the tree, with
  * its children -- or, at a leaf or when it holds no more than
- * FK_TREE_PAGE certificates, every certificate below it. */
-static void fingerprints(struct fk_server *srv, const struct fk_request *rq, struct fk_response *rs)
+ * FK_TREE_PAGE certificates, every certificate below it; with ?status=1,
+ * each with its status, read at the time. */
+static void fingerprints(struct fk_server *srv, const struct fk_request *rq, int64_t now, struct fk_response *rs)
 {
+    const char *v = arg(rq, "status");
+    if (v && strcmp(v, "0") && strcmp(v, "1"))
+        return text(rs, 400, "status: 0 or 1");
+    bool status = v && !strcmp(v, "1");
     char prefix[7];
     if (!tree_prefix(rq->path + strlen("/pks/fingerprints"), prefix))
         return text(rs, 404, "Not found: /pks/fingerprints/XX/XX/XX, two hex digits a level");
@@ -849,7 +861,10 @@ static void fingerprints(struct fk_server *srv, const struct fk_request *rq, str
     hex_lower(to.f, hash, 32);
     if (n == 6 || count <= FK_TREE_PAGE) {
         fputs("\", \"entries\": [", to.f);
-        fk_store_tree_entries(srv->store, prefix, tree_entry, &to);
+        if (status)
+            fk_store_tree_statuses(srv->store, prefix, now, tree_entry_status, &to);
+        else
+            fk_store_tree_entries(srv->store, prefix, tree_entry, &to);
     } else {
         fputs("\", \"children\": [", to.f);
         fk_store_tree_children(srv->store, prefix, tree_child, &to);
@@ -1005,7 +1020,7 @@ void fk_hkp_handle(struct fk_server *srv, const struct fk_request *rq, int64_t n
     if (!strcmp(rq->path, "/pks/log"))
         return log_(srv, rq, now, rs);
     if (!strcmp(rq->path, "/pks/fingerprints") || !strncmp(rq->path, "/pks/fingerprints/", 18))
-        return fingerprints(srv, rq, rs);
+        return fingerprints(srv, rq, now, rs);
     if (!strcmp(rq->path, "/pks/certs") || !strncmp(rq->path, "/pks/certs/", 11))
         return certs(srv, rq, rs);
     text(rs, 404, "Not found");

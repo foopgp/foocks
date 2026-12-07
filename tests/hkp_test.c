@@ -151,10 +151,15 @@ int main(int argc, char **argv)
     CHECK(rs.status == 200 && count_certs(&rs) == 1, "op=get by long key ID");
     fk_response_free(&rs);
 
-    /* Multi-search: two fingerprints and an address (R1 again), one block. */
-    struct fk_arg a3[] = { { "op", "get" }, { "search", h1 }, { "search", h2 }, { "search", "R1@example.org" } };
+    /* Multi-search: two fingerprints and a key ID (R1 again), one block;
+     * a text search among several refused. */
+    struct fk_arg a3[] = { { "op", "get" }, { "search", h1 }, { "search", h2 }, { "search", kid } };
     rs = get("/pks/lookup", a3, 4);
     CHECK(rs.status == 200 && count_certs(&rs) == 2, "multi-search: 3 searches, 2 certificates, one block");
+    fk_response_free(&rs);
+    struct fk_arg a3t[] = { { "op", "get" }, { "search", h1 }, { "search", "R1@example.org" } };
+    rs = get("/pks/lookup", a3t, 3);
+    CHECK(rs.status == 400 && rs.multi_search, "multi-search: a text search among several, 400");
     fk_response_free(&rs);
 
     /* Text searches: whole uid (any case), eid, name; nothing; 0x8 refused. */
@@ -162,9 +167,13 @@ int main(int argc, char **argv)
     rs = get("/pks/lookup", a4, 2);
     CHECK(rs.status == 200 && count_certs(&rs) == 1, "a whole uid, any case");
     fk_response_free(&rs);
-    struct fk_arg a5[] = { { "op", "get" }, { "search", "u4TESTR2" }, { "search", "Test A" } };
-    rs = get("/pks/lookup", a5, 3);
-    CHECK(rs.status == 200 && count_certs(&rs) == 2, "an eid and a name");
+    struct fk_arg a5[] = { { "op", "get" }, { "search", "u4TESTR2" } };
+    rs = get("/pks/lookup", a5, 2);
+    CHECK(rs.status == 200 && count_certs(&rs) == 1, "an eid");
+    fk_response_free(&rs);
+    struct fk_arg a5n[] = { { "op", "get" }, { "search", "Test A" } };
+    rs = get("/pks/lookup", a5n, 2);
+    CHECK(rs.status == 200 && count_certs(&rs) == 1, "a name");
     fk_response_free(&rs);
     struct fk_arg a6[] = { { "op", "get" }, { "search", "nobody@example.org" } };
     rs = get("/pks/lookup", a6, 2);

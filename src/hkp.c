@@ -148,21 +148,29 @@ static int searches(struct fk_server *srv, const struct fk_request *rq, struct f
                     const char **why)
 {
     size_t count = 0;
+    bool text_search = false;
     *n = 0;
-    for (size_t i = 0; i < rq->n_args; i++) {
-        if (strcmp(rq->args[i].key, "search"))
-            continue;
-        if (++count > FK_MULTI_SEARCH) {
-            *why = "at most 100 searches in one request";
-            return 413;
+    for (size_t i = 0; i < rq->n_args; i++)
+        if (!strcmp(rq->args[i].key, "search")) {
+            count++;
+            text_search |= strncmp(rq->args[i].value, "0x", 2) && strncmp(rq->args[i].value, "0X", 2);
         }
-        if (!resolve(srv, rq->args[i].value, all, n, max, why))
-            return 400;
-    }
     if (!count) {
         *why = "no search";
         return 400;
     }
+    if (count > FK_MULTI_SEARCH) {
+        *why = "at most 100 searches in one request";
+        return 413;
+    }
+    /* A text search may match thousands of certificates: alone only. */
+    if (count > 1 && text_search) {
+        *why = "several searches: each must be a 0x fingerprint or long key ID";
+        return 400;
+    }
+    for (size_t i = 0; i < rq->n_args; i++)
+        if (!strcmp(rq->args[i].key, "search") && !resolve(srv, rq->args[i].value, all, n, max, why))
+            return 400;
     return 0;
 }
 

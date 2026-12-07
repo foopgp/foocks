@@ -308,10 +308,7 @@ this server's name and software (`/pks/stats?keys=name,software`, which
 does not read the store), with a link to the certificate of its admin when
 `contact_fpr` names one.
 
-Extension: **multi-search**, as deployed on keys.foopgp.org: up to 100
-`search=0x…` (key ID or fingerprint, not text) in one `op=get`, one armoured
-block in return, header `X-HKP-Multi-Search: 100` on every get. Proposed to the
-draft's editor, not yet sent (see § 15).
+Extension: **multi-search**, several certificates in one `op=get` (§ 6.3).
 
 Text search: by email address (exact, case-insensitive), by eid, by name
 (`FN:`). Short key IDs (32 bits) are refused.
@@ -388,6 +385,66 @@ third and costs the server a pass over up to 5 000 certificates, for a
 program that reads binary anyway. `?armor=1`: armored, for a person or a
 program that wants text. `application/pgp-keys` either way: the type says
 what the content is, not how it is written.
+
+### 6.3 Multi-search
+
+An extension to HKP: [draft-ietf-openpgp-hkp-01] has no way to ask for
+several certificates at once, so a client refreshing fifty of them makes
+fifty requests. With it, it makes one. Implemented by foocks and by onak
+on keys.foopgp.org (onak-foopgp, `doc/MULTI-SEARCH`); foodjis uses it.
+What follows is enough to implement it, server or client; it is also
+proposed for the draft (§ 15).
+
+**Request.**
+
+```
+GET /pks/lookup?op=get&search=0x<id>&search=0x<id>&...[&options=mr]
+```
+
+- Each `search` is a long key ID (16 hex digits) or a fingerprint (40 or
+  64), written with its `0x`. A short key ID (8) is refused, alone or among
+  several: 32 bits collide by design, and the draft forbids it.
+- A text search (email address, name, eid...) MUST NOT be among several:
+  it is the one search that can match thousands of certificates.
+- At most 100 searches: the largest round number whose request line fits
+  in the 8 KiB that Apache and nginx accept by default, at about 74 bytes
+  per v6 fingerprint.
+- A single search is unchanged, text included.
+
+**Response.**
+
+- Every answer to `op=get`, of one search or several, found or not,
+  carries the header field
+
+  ```
+  X-HKP-Multi-Search: 100
+  ```
+
+  naming the limit: a client learns from its first `get`, of any kind,
+  whether the server takes several searches, and how many. The proposal
+  to the draft names it `HKP-Multi-Search`, without `X-`: the name will
+  follow the draft.
+- 200: **one** armoured block holding every certificate found, each once,
+  however many searches named it. Searches that found nothing are simply
+  absent.
+- 404: none of the searches found anything.
+- 400: several searches, one of which is not a `0x` long key ID or
+  fingerprint; or a short key ID.
+- 413: more searches than the limit.
+
+**Client.**
+
+- A client MUST NOT send more than one `search` to a server from which it
+  has not received the header field, nor more than the number it states.
+- Without the header field, the server does not know the extension: it
+  answered one of the searches only, the first or the last depending on
+  the implementation. Ask for the others one at a time.
+- Neither the number of certificates in an answer nor its status says
+  whether the server supports the extension: a server that does may hold
+  only one of the keys asked for, and one key ID may match two
+  certificates.
+- Mixing the certificates it needs among others lets a client refresh
+  without telling the server which ones matter to it.
 
 ## 7. Storage
 
@@ -529,7 +586,7 @@ a server serves it; any other program may do the same, from § 6.2 and
    root's `last_seq`.
 3. Read the journal page after page; note each fingerprint whose entry
    carries a `sha256` that is not that of the local copy.
-4. Fetch what was noted, 100 per `op=get` (multi-search), and take it in
+4. Fetch what was noted, 100 per `op=get` (multi-search, § 6.3), and take it in
    as a submission: judged by the local rules.
 5. Keep the journal's identity and the last sequence number read.
 
@@ -764,7 +821,7 @@ with `Retry-After`. Entries expire with the window, so the table stays small.
 - `rate_post`: POST requests (`/pks/add`), default 120 per
   15 minutes.
 - `rate_get`: GET requests (lookups, `/pks/conf`, `/pks/stats`, `/pks/log`),
-  default 600 per 15 minutes. With multi-search (§ 6), one request may
+  default 600 per 15 minutes. With multi-search (§ 6.3), one request may
   fetch up to 100 certificates.
 - IPv6 addresses are counted by /64 prefix: a single host commonly has a
   whole /64.
@@ -793,12 +850,9 @@ the block list, multi-search.
 ## 15. Open questions
 
 1. When to accept version 6 and post-quantum certificates (§ 3.5).
-2. Send the multi-search proposal and the HKP patch to the draft's editor
-   (waiting since 2026-10-02).
+2. Send the HKP patch to the draft's editor (waiting since 2026-10-02):
+   multi-search (§ 6.3), shown by foocks and onak, among our proposals.
 3. Ask onak's author for the move to GPL-3.0-only (§ 14).
-4. Propagation (§ 9.2), to test against the servers most in use
-   (Hockeypuck…): that they ignore the `peers` parameter and apply the
-   submission.
 
 ## References
 

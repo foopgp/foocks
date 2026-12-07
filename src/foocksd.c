@@ -492,11 +492,18 @@ static void help(void)
            "reverse proxy for https. SIGHUP\n"
            "reloads the configuration, SIGTERM stops.\n"
            "\n"
+           "The reverse proxy: an example site for Apache and one for nginx, each\n"
+           "with its steps in its comments.\n"
+           "  %s/apache2/foocks.conf\n"
+           "      copied into /etc/apache2/sites-available/, then a2ensite foocks\n"
+           "  %s/nginx/foocks\n"
+           "      copied into /etc/nginx/sites-available/, linked from sites-enabled/\n"
+           "\n"
            "OPTIONS:\n"
            "  -c, --conf DIR    Configuration directory - Default: %s\n"
            "  -h, --help        Print this help\n"
            "  -V, --version     Print the version\n",
-           FK_CONF_DIR);
+           FOOCKS_EXAMPLES, FOOCKS_EXAMPLES, FK_CONF_DIR);
 }
 
 int main(int argc, char **argv)

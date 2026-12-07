@@ -106,7 +106,10 @@ French; the others fall back to English) and `spec.html`, made from
 SPEC.md at the build by `tools/spec2html.sh` (cmark-gfm, or pandoc;
 neither: no page), without onak-foopgp's trust-path form
 (foocks has no `/pks/gpgwww`); `openpgp.min.js` (OpenPGP.js 6.3.1, LGPL)
-comes with them, minified, as in onak-foopgp. foocksd serves them
+comes with them, minified, as in onak-foopgp. They share one look,
+`html/foocks.css` (the EID pages', which keep their own), and one footer,
+`html/foocks.js`, which reads the server's name and software from
+`/pks/stats`; no CSS library is needed. foocksd serves them
 (0.0.3) so that the proxy in front only adds TLS: read from the disk
 outside the store's lock (a page does not wait behind a submission), by
 `MHD_create_response_from_fd`, after the rate limits.

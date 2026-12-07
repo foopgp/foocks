@@ -294,7 +294,7 @@ machine-readable form has no record for them (§ 5.2 of the draft).
 Without `options=mr`, `op=index` and `op=vindex` answer a browser with the
 page of `key_index.html` (directive `templates`; empty: plain text, the
 fastest): one card per certificate, its photos framed in the colour of its
-status (§ 2) -- Linked sky blue (not the blue of links), Unlinked
+status (§ 2) -- Linked sky blue, Unlinked
 yellow, Expired orange, Revoked red, Broken deeper red -- and the name of
 each certifier the store holds. `op=photo&search=0x<fingerprint>&idx=N`
 serves the JPEG of the certificate's user attribute N.
@@ -305,7 +305,10 @@ data deleted among them, at `/faq.html`, with this server's durations read
 from `/pks/conf`; this specification at `/spec.html`, its sections at
 `#N.N`; directive `html`) at every path outside `/pks/<op>`:
 `/pks/` is the search page, a directory answers its `index.html`, a path
-with a component starting with a dot is 404 (§ 14).
+with a component starting with a dot is 404 (§ 14). Every page, these and
+the result page, ends with the same footer: the links between them, then
+this server's name and software (`/pks/stats?keys=name,software`, which
+does not read the store).
 
 Extension: **multi-search**, as deployed on keys.foopgp.org: up to 100
 `search=0x…` (key ID or fingerprint, not text) in one `op=get`, one armoured

@@ -11,7 +11,7 @@ where it is done.
   no decision of foocks' own.
 - **C, `src/`**: every rule of SPEC.md. Which uids and certifications are
   kept (PGP ID format, eid uid, issuers, ceilings), reachability, grace
-  periods, retention, the store, HKP, the journal, the mail.
+  periods, retention, the store, HKP, the journal.
 
 So the rules can be read and audited in C alone. The Rust side answers
 questions ("is this certification by that certificate valid?", "what does
@@ -46,7 +46,8 @@ built before its design.
    (import, show, clean).
 4. `foocksd`: HKP lookup and submission (libmicrohttpd), multi-search.
 5. Cleaning runs, grace periods and retention, journal.
-6. Mail (§ 8), deletion by the holder (§ 5.3), other storage backends.
+6. Deletion by the holder (§ 5.3), other storage backends. The mail is
+   foocks-mail's (docs/foocks-mail.md).
 7. Debian packaging; keydev.foopgp.org.
 
 ## Where it stands
@@ -129,8 +130,8 @@ server's deletions; a mirror into a keyring deletes its own certificate.
 Run in mirror mode, the merge part fails as it should (39 certificates
 kept become 30, 3 local signatures 1).
 
-Not yet: the mail and the summaries (foocks-mail, reading the journal);
-an issuer found by a subkey.
+Not yet: an issuer found by a subkey. The mail and the summaries are
+foocks-mail's (docs/foocks-mail.md), which reads the journal.
 
 A cleaning run judges a certificate again only when needed: all of them
 when the rules that decide what is kept change (their hash is in the

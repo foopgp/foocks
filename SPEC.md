@@ -25,9 +25,8 @@ foocks:
 - keeps a certificate only while a path of certifications links it to one of
   its trust roots, after a retention period for newcomers;
 - can be restricted to certificates in the PGP ID format (§ 3.2);
-- writes a journal of what it receives and what becomes of it, and mails the
-  people concerned when something needs their attention, always signed and
-  always encrypted;
+- writes a journal of what it receives and what becomes of it, and serves
+  it, so that another program can tell the people concerned (§ 8);
 - passes the submissions it receives on to its peers, each applying its
   own rules (§ 9).
 
@@ -240,8 +239,9 @@ next cleaning run.
   from its first submission. Unlinked at the end of it, it is deleted. Nobody is told: nothing shows that the addresses it carries
   belong to whoever sent it.
 - A certificate that was linked and stops being so (its certifier revoked,
-  a root removed) gets the same retention from that moment; its holder is
-  told, by encrypted mail (§ 8), at the start and before deletion.
+  a root removed) gets the same retention from that moment. The journal
+  says so at the start and at the deletion (§ 10), for whoever tells its
+  holder (§ 8).
 - **Revoked certificates** stay served long enough for clients to learn the
   revocation: deleting one at once would hide it. A revoked certificate is
   kept for `revoked_retention` (default 1 year) after the revocation,
@@ -326,7 +326,7 @@ Three paths outside the HKP ones ([draft-ietf-openpgp-hkp-01] § 4.1 leaves
 `/pks/*` to implementations), JSON, with CORS:
 
 - `GET /pks/conf`: the configuration, except what is secret or local (the
-  mail signing key, file paths). `?keys=accept_sha1,max_depth` returns only
+  file paths). `?keys=accept_sha1,max_depth` returns only
   those items.
 - `GET /pks/stats`: the statistics (certificates by state, by version,
   linked by depth, submissions and deletions per day, peers and their
@@ -445,30 +445,16 @@ line; two parallel ones merge with `merge=union` and a re-flatten. Sharded by
 fingerprint so that a million files do not hurt git. The format gets its own
 document.
 
-## 8. Mail
+## 8. Telling people
 
-Every mail foocks sends is **signed**, with a signing-only subkey (usage `S`,
-not `C`) whose secret part is given in the configuration, and **encrypted**
-to its recipients. A recipient without a usable encryption key gets nothing.
-Nothing is sent where the holder is in doubt.
+foocks sends no mail. What happens is in its journal (§ 10), served at
+`/pks/log`; telling the people concerned (holders, admins) is the work of
+another program that follows the journal: **foocks-mail**
+(docs/foocks-mail.md). foocks needs no address, no key and no MTA for it,
+and a server without foocks-mail loses only the notices.
 
-| Event | To |
-|---|---|
-| Collision: one email address, or one eid, on two different certificates both Linked (§ 2) | admins; holders of the certificates involved |
-| A linked certificate becomes unlinked; and before its deletion | its holder |
-| Deletion at the holder's request | its holder (confirmation) |
-| Periodic summary (§ 10) | admins |
-
-Only that collision triggers mail for now. This is the part of foocks that
-will change most, with what we meet in practice; new cases come as new rows
-here.
-
-A collision only causes mail: the certificates involved are accepted, and
-passed on like any other (§ 9.2).
-
-Admins are a list of certificates in the configuration (encryption needs
-certificates, not addresses). Rate limit per recipient. Mail goes through
-the local MTA, with SPF, DKIM and DMARC set up for the sending domain.
+A collision changes nothing to what is kept: the certificates involved are
+accepted, and passed on like any other (§ 9.2).
 
 ## 9. Propagation
 
@@ -581,7 +567,7 @@ deletes nothing by itself.
   server's rules, the copy is exact: the same fingerprint tree, byte for
   byte.
 
-## 10. Journal and reports
+## 10. Journal
 
 foocks keeps its own journal, in the store, not through syslog: it serves it
 (`/pks/log`, § 6.1) and deletes its entries after `log_retention` (default 3
@@ -590,12 +576,10 @@ months). One entry per event: submission (new / updated / unchanged / refused
 on two certificates whatever their status, with both of them and their
 status (`email: <fingerprint> (L) with <fingerprint> (R)`), looked for
 when a certificate changes or becomes Linked, one entry per pair, so that
-the mail a collision of two Linked certificates calls for (§ 8) can be
-sent to all of them; linked at depth N, unlinked; broken
-(+ reason), mended; deletion by the rules (+ reason); removal from the
-backend by another program; mail sent (kind, recipient fingerprint);
-submission passed on to a peer; catching up with a peer. Lookups are
-not journaled: the reverse proxy's access log has them. Certificates are
+whoever tells the holders (§ 8) can tell all of them; linked at depth N,
+unlinked; broken (+ reason), mended; deletion by the rules (+ reason);
+removal from the backend by another program; submission passed on to a
+peer; catching up with a peer. Lookups are not journaled: the reverse proxy's access log has them. Certificates are
 named by their fingerprints (v4 or v6) only: no user ID, no email address,
 no client IP address. A forgotten certificate
 (§ 5.2) loses its packets, not the trace of its fingerprint in the journal.
@@ -607,8 +591,6 @@ to 3 years where it is justified and documented (deliberation 2021-122 of
 server, walks the fingerprint tree (§ 6.2, § 9.3), which lists every
 certificate served, and needs no older entry. The journal holds
 fingerprints and events only, nothing else of the person.
-
-A summary to the admins every `report_period` (default 7 days).
 
 Every entry has a **level**, syslog's (RFC 5424 § 6.2.1): 0 `emerg`,
 1 `alert`, 2 `crit`, 3 `err`, 4 `warning`, 5 `notice`, 6 `info`, 7 `debug`;
@@ -705,7 +687,7 @@ peer += hkps://keys.example.org
 ```
 
 - `directive = value` sets it; a later line replaces an earlier one, in the
-  same file or a later file. For a list (`root`, `peer`, `admin`,
+  same file or a later file. For a list (`root`, `peer`,
   `blocklist`, `trusted_proxy`), `=` replaces the whole list, `+=` adds to
   it, and an empty value (`peer =`) empties it.
 - Durations as date(1) writes them: `2 months`, `24 hours`,
@@ -721,8 +703,7 @@ peer += hkps://keys.example.org
   secrets.
 
 `/pks/conf` (§ 6.1) serves the same directives as JSON, with the
-description of each, except those that are secret or local (file paths,
-the mail signing key).
+description of each, except those that are secret or local (file paths).
 
 ## 12. Security
 
@@ -801,7 +782,7 @@ those who want a second line.
 
 ## 13. Not taken from onak
 
-Version 3 keys; onak's synchronisation (keyd, mail-based `syncsites`). Kept and improved: the journal, the reports,
+Version 3 keys; onak's synchronisation (keyd, mail-based `syncsites`). Kept and improved: the journal,
 the block list, multi-search.
 
 ## 14. Licence and deployment
@@ -837,8 +818,8 @@ the block list, multi-search.
 14. ~~Propagation~~: submissions passed on to peers (§ 9.2). To test against
     the servers most in use (Hockeypuck…): the `peers` parameter ignored, the
     submission applied.
-15. ~~Collision warnings and propagation~~: a collision only causes mail
-    (§ 8).
+15. ~~Collision warnings and propagation~~: a collision changes nothing to
+    what is kept; telling the holders is foocks-mail's (§ 8).
 16. ~~Default of `rate_get`~~: 600 per 15 minutes (§ 12.2).
 17. ~~GnuPG 2.4 and version 6 signatures~~: a limit of the keybox
     backend, which refuses such certificates; HKP serves certificates as

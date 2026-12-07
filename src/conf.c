@@ -179,18 +179,6 @@ static const struct directive table[] = {
       "(SPEC § 9.2)." },
     { "peer_retry", DURATION, AT(peer_retry), "7 days", SERVER,
       "How long a submission a peer cannot take is retried (SPEC § 9.2)." },
-    { "admin", FPRS, AT(admin), "", SERVER,
-      "The admins, by the fingerprints of their certificates: mails are\n"
-      "encrypted to them; 'admin += FPR' adds one (SPEC § 8)." },
-    { "mail_from", STRING, AT(mail_from), "", SERVER,
-      "The From: of the mails foocks sends (SPEC § 8). Empty: no mail." },
-    { "mail_sign_key", STRING, AT(mail_sign_key), "", LOCAL | SERVER,
-      "The file holding the secret signing-only subkey the mails are signed\n"
-      "with (SPEC § 8)." },
-    { "mta", STRING, AT(mta), "/usr/sbin/sendmail -t -oi", LOCAL | SERVER,
-      "The command mails are handed to (SPEC § 8)." },
-    { "report_period", DURATION, AT(report_period), "7 days", SERVER,
-      "Time between two summaries mailed to the admins (SPEC § 10)." },
 };
 
 #define N_TABLE (sizeof table / sizeof *table)
@@ -205,7 +193,6 @@ static const struct {
     { "root", "What is accepted" },
     { "clean_period", "What is kept, and how long" },
     { "peer", "The peers" },
-    { "admin", "Mail to the admins" },
 };
 
 static void *field(struct fk_conf *c, const struct directive *d)

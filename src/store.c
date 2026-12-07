@@ -490,7 +490,7 @@ static sqlite3_int64 load(struct fk_store *s, const uint8_t *fpr, size_t len, fs
  * FACTS, from the store, each once. */
 static void bring_issuers(struct fk_store *s, struct fk_ring *ring, const struct fsq_facts *f)
 {
-    sqlite3_stmt *st = prep(s, "SELECT c.id, c.data FROM key k JOIN cert c ON c.id = k.cert"
+    sqlite3_stmt *st = prep(s, "SELECT c.id, c.data, coalesce(c.depth, -1) FROM key k JOIN cert c ON c.id = k.cert"
                                " WHERE k.keyid = ? AND k.is_primary = 1");
     if (!st)
         return;
@@ -515,8 +515,10 @@ static void bring_issuers(struct fk_store *s, struct fk_ring *ring, const struct
             seen[n_seen++] = id;
             struct one o = { NULL };
             fsq_parse(sqlite3_column_blob(st, 1), (size_t)sqlite3_column_bytes(st, 1), take_one, &o);
-            if (o.cert)
-                fk_ring_take(ring, o.cert);
+            if (!o.cert)
+                continue;
+            fk_ring_take(ring, o.cert);
+            ring->e[ring->n - 1].depth = sqlite3_column_int(st, 2); /* Linked or not, for § 3.3 */
         }
     }
     free(seen);
@@ -2537,6 +2539,30 @@ long fk_store_tree_entries(struct fk_store *s, const char *prefix, fk_entry_cb c
     return n;
 }
 
+long fk_store_tree_statuses(struct fk_store *s, const char *prefix, int64_t now, fk_status_entry_cb cb, void *ctx)
+{
+    sqlite3_stmt *st = prep(s, "SELECT fpr, served, state, refusal, expires, depth FROM cert"
+                               " WHERE fpr >= ?1 AND fpr < ?2 AND length(served) = 32 ORDER BY fpr");
+    if (!entries_bind(st, prefix)) {
+        sqlite3_finalize(st);
+        return -1;
+    }
+    long n = 0;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        struct fk_fpr f = { 0 };
+        f.len = (uint8_t)sqlite3_column_bytes(st, 0);
+        if (f.len != 20 && f.len != 32)
+            continue;
+        memcpy(f.b, sqlite3_column_blob(st, 0), f.len);
+        cb(ctx, &f, sqlite3_column_blob(st, 1),
+           letter(sqlite3_column_int(st, 2), sqlite3_column_int(st, 3), sqlite3_column_int64(st, 4),
+                  sqlite3_column_int(st, 5), now));
+        n++;
+    }
+    sqlite3_finalize(st);
+    return n;
+}
+
 void fk_store_set_merge(struct fk_store *s, bool merge)
 {
     s->merge = merge;
@@ -2611,7 +2637,7 @@ bool fk_store_served(struct fk_store *s, const struct fk_fpr *fpr, uint8_t out[3
     return ok;
 }
 
-/* LUERB (SPEC § 2): the first that applies of Broken, Revoked, Expired,
+/* CLUERB less C (SPEC § 2): the first that applies of Broken, Revoked, Expired,
  * Unlinked, Linked. */
 static char letter(int state, int refusal, int64_t expires, int depth, int64_t now)
 {

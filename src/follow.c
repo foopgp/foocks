@@ -193,9 +193,9 @@ static struct fk_json *get(struct run *r, const char *path)
 }
 
 /* Take in certificates as the source answers them. */
-static void take(struct run *r, const char *armored, size_t len, long count)
+static void take(struct run *r, const char *data, size_t len, long count)
 {
-    long changed = r->f->take(r->f->ctx, armored, len);
+    long changed = r->f->take(r->f->ctx, data, len);
     r->res->fetched += count;
     if (changed > 0)
         r->res->changed += changed;

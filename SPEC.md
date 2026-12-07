@@ -1,8 +1,8 @@
 # foocks — specification
 
 **foocks** (*certificate and key server*) is the key server of the PGP ID web
-of trust. It replaces onak-foopgp, which runs keys.foopgp.org; it is tried on
-keydev.foopgp.org first.
+of trust, meant to run keys.foopgp.org; it is tried on keydev.foopgp.org
+first.
 
 Status: **draft 0.7, 2026-12-05.** Implementation started (docs/IMPLEMENTATION.md). Sections
 marked *Open* wait for a decision; the list is gathered in § 15.
@@ -25,9 +25,8 @@ foocks:
 - keeps a certificate only while a path of certifications links it to one of
   its trust roots, after a retention period for newcomers;
 - can be restricted to certificates in the PGP ID format (§ 3.2);
-- writes a journal of what it receives and what becomes of it, and mails the
-  people concerned when something needs their attention, always signed and
-  always encrypted;
+- writes a journal of what it receives and what becomes of it, and serves
+  it, so that another program can tell the people concerned (§ 8);
 - passes the submissions it receives on to its peers, each applying its
   own rules (§ 9).
 
@@ -41,15 +40,22 @@ foocks:
 - **Certification**: a third-party signature (types 0x10–0x13) on a uid.
 - **Trust root**: a certificate named in the configuration; the web starts
   there. There may be several.
-- **Status** of a stored certificate, one letter, **LUERB**, the first that
-  applies in this order (B > R > E > U > L):
+- **Status** of a certificate, one letter of **CLUERB**, a vocabulary
+  shared with the PGP ID applications (foodjis): the first that applies in
+  the order B > R > E > U > L > C. **C**ertified, weighed by the trust
+  one gives to each certifier from one's own certificate, implies Linked;
+  it belongs to a person's keyring, and a server, which trusts nobody more
+  than another, never gives it. A stored certificate is one of the five
+  others, **LUERB**:
   - **B**roken: no live uid left, every one revoked by its holder (§ 3.1),
     or no longer in PGP ID format under `pgpid_only` (§ 3.2), e.g. its
     email uids all revoked;
   - **R**evoked by its holder (§ 5.2);
   - **E**xpired, by its own expiry or, without one, past `assumed_validity`
     (§ 5.2);
-  - **U**nlinked: not linked to a trust root;
+  - **U**nlinked, uncertified or unknown: not linked to a trust root, or
+    not weighed yet -- a certificate that will be L or C reads U until the
+    web is computed;
   - **L**inked to a trust root by a chain of at most `max_depth` valid
     certifications (§ 5.1).
 - **Rules**: the configuration items that decide what a server keeps.
@@ -100,8 +106,8 @@ foocks:
 format. It is an option, not the rule: on keys.foopgp.org in 2026-12, half of
 the certificates the web of trust authenticates from the root are older
 certificates without an eid uid (eval/EVALUATION.md). With `pgpid_only =
-true`: one shape of certificate, one place for certifications, an eid always
-present for the collision checks. A certificate in PGP ID format has, live:
+true`: one shape of certificate, an eid always present for the collision
+checks. A certificate in PGP ID format has, live:
 
 1. exactly one eid uid;
 2. at least one uid carrying an email address;
@@ -117,14 +123,17 @@ nobody links it), for `broken_retention`, then deleted (§ 5.2).
 
 ### 3.3 Where certifications are kept
 
-On a certificate in PGP ID format, certifications are kept **only on the
-live eid uid**; those on its other uids are dropped. On any other
-certificate (accepted when `pgpid_only = false`), they are kept on every
-live uid, and any of them counts for reachability.
+Certifications are kept on every live uid, and any of them counts for
+reachability, whatever the format of the certificate. Which uid a
+certification must be on to count for a person is the client's rule, not
+the server's: the PGP ID applications count only those on the eid uid.
 
 A certification is kept when its issuer's certificate is on the server and
 the signature verifies. One certification per issuer and uid: the latest
-(a later revocation of it replaces it).
+(a later revocation of it replaces it). A certification dated more than
+two hours ahead of the server's clock is not kept: dated in the future,
+it would always pass for the latest. Once its date has come, it can be
+submitted again.
 
 A certification whose issuer is not on the server is kept **unverified** and
 not counted for reachability. It is verified when the issuer's certificate
@@ -133,8 +142,19 @@ arrives, and dropped if it fails. If the issuer does not arrive within
 dropped.
 
 The number of certifications per uid has a ceiling (`max_certs_per_uid`,
-512 as in onak-foopgp); past it, the oldest go first. There is **no** ceiling
-on the size of a submission: the rules above bound a certificate's size.
+255). Past it, those whose issuer has the worst status go first: Broken,
+Revoked, Expired (§ 2), then those whose issuer is absent, then
+Unlinked, and Linked last; the oldest first among equals. A certification
+that arrives is ranked with the others, so it may not be kept at all.
+Certifications from throwaway keys are absent or Unlinked: however many
+they are, they never push out the certifications of Linked issuers. A
+revocation of a certification ranks as its issuer, like the certification
+it replaces.
+
+The ranking uses the statuses known when the certificate is judged; a
+certification dropped is gone from the stored copy, until it is submitted
+again. There is **no** ceiling on the size of a submission: the rules above
+bound a certificate's size.
 
 ### 3.4 Block list
 
@@ -219,8 +239,9 @@ next cleaning run.
   from its first submission. Unlinked at the end of it, it is deleted. Nobody is told: nothing shows that the addresses it carries
   belong to whoever sent it.
 - A certificate that was linked and stops being so (its certifier revoked,
-  a root removed) gets the same retention from that moment; its holder is
-  told, by encrypted mail (§ 8), at the start and before deletion.
+  a root removed) gets the same retention from that moment. The journal
+  says so at the start and at the deletion (§ 10), for whoever tells its
+  holder (§ 8).
 - **Revoked certificates** stay served long enough for clients to learn the
   revocation: deleting one at once would hide it. A revoked certificate is
   kept for `revoked_retention` (default 1 year) after the revocation,
@@ -273,10 +294,10 @@ machine-readable form has no record for them (§ 5.2 of the draft).
 Without `options=mr`, `op=index` and `op=vindex` answer a browser with the
 page of `key_index.html` (directive `templates`; empty: plain text, the
 fastest): one card per certificate, its photos framed in the colour of its
-LUERB status (§ 2) -- Linked sky blue (not the blue of links), Unlinked
+status (§ 2) -- Linked sky blue, Unlinked
 yellow, Expired orange, Revoked red, Broken deeper red -- and the name of
 each certifier the store holds. `op=photo&search=0x<fingerprint>&idx=N`
-serves the JPEG of the certificate's user attribute N, as onak-foopgp did.
+serves the JPEG of the certificate's user attribute N.
 The rendering costs about 0.35 ms per certificate
 (docs/IMPLEMENTATION.md). foocksd also serves the static pages (search,
 PGP → vCard, EID; the questions people ask, the GDPR and how to have one's
@@ -284,7 +305,10 @@ data deleted among them, at `/faq.html`, with this server's durations read
 from `/pks/conf`; this specification at `/spec.html`, its sections at
 `#N.N`; directive `html`) at every path outside `/pks/<op>`:
 `/pks/` is the search page, a directory answers its `index.html`, a path
-with a component starting with a dot is 404 (§ 14).
+with a component starting with a dot is 404 (§ 14). Every page, these and
+the result page, ends with the same footer: the links between them, then
+this server's name and software (`/pks/stats?keys=name,software`, which
+does not read the store).
 
 Extension: **multi-search**, as deployed on keys.foopgp.org: up to 100
 `search=0x…` (key ID or fingerprint, not text) in one `op=get`, one armoured
@@ -302,7 +326,7 @@ Three paths outside the HKP ones ([draft-ietf-openpgp-hkp-01] § 4.1 leaves
 `/pks/*` to implementations), JSON, with CORS:
 
 - `GET /pks/conf`: the configuration, except what is secret or local (the
-  mail signing key, file paths). `?keys=accept_sha1,max_depth` returns only
+  file paths). `?keys=accept_sha1,max_depth` returns only
   those items.
 - `GET /pks/stats`: the statistics (certificates by state, by version,
   linked by depth, submissions and deletions per day, peers and their
@@ -316,7 +340,8 @@ Three paths outside the HKP ones ([draft-ietf-openpgp-hkp-01] § 4.1 leaves
   `?minlvl=` (default `debug`: all): only the entries at that level or
   more serious (§ 10), by name or digit, `?minlvl=warning` or `?minlvl=4`.
   `?limit=` (default 500, also the maximum).
-- `GET /pks/fingerprints`: the fingerprint tree (§ 6.2).
+- `GET /pks/fingerprints`: the fingerprint tree (§ 6.2). `?status=1`: each
+  entry listed with its status.
 
 ### 6.2 The fingerprint tree
 
@@ -347,14 +372,24 @@ certificates a leaf for a billion. v4 and v6 fingerprints share it.
   [{"fingerprint", "sha256"}…]` -- all those below it, which is how a small
   server answers in one request. The hash is the same either way: it is
   that of the fixed tree.
+- With `?status=1`, each entry also carries `"status"`, its letter (§ 2),
+  read at the time of the answer: it costs a look at each certificate's
+  state, so it is asked for. It is not part of any hash: an expiry comes
+  with time alone, and Linked or Unlinked changes with other certificates,
+  while the copy served stays the same.
 
 A program that has walked the tree reads the journal from the `last_seq`
 the root gave: what changed while it walked is there.
 
 `GET /pks/certs[/AB[/CD[/EF]]]` answers every certificate below a node,
-armored, when it holds no more than 5 000 (413 otherwise: ask the nodes
-below): what a follower holding nothing there fetches in one request rather
-than by hundreds with `op=get` -- 257 requests for a million certificates.
+when it holds no more than 5 000 (413 otherwise: ask the nodes below):
+what a follower holding nothing there fetches in one request rather than
+by hundreds with `op=get` -- 257 requests for a million certificates.
+Binary by default, the copies served as they are stored: armor adds a
+third and costs the server a pass over up to 5 000 certificates, for a
+program that reads binary anyway. `?armor=1`: armored, for a person or a
+program that wants text. `application/pgp-keys` either way: the type says
+what the content is, not how it is written.
 
 ## 7. Storage
 
@@ -410,30 +445,16 @@ line; two parallel ones merge with `merge=union` and a re-flatten. Sharded by
 fingerprint so that a million files do not hurt git. The format gets its own
 document.
 
-## 8. Mail
+## 8. Telling people
 
-Every mail foocks sends is **signed**, with a signing-only subkey (usage `S`,
-not `C`) whose secret part is given in the configuration, and **encrypted**
-to its recipients. A recipient without a usable encryption key gets nothing.
-Nothing is sent where the holder is in doubt.
+foocks sends no mail. What happens is in its journal (§ 10), served at
+`/pks/log`; telling the people concerned (holders, admins) is the work of
+another program that follows the journal: **foocks-mail**
+(docs/foocks-mail.md). foocks needs no address, no key and no MTA for it,
+and a server without foocks-mail loses only the notices.
 
-| Event | To |
-|---|---|
-| Collision: one email address, or one eid, on two different certificates both Linked (§ 2) | admins; holders of the certificates involved |
-| A linked certificate becomes unlinked; and before its deletion | its holder |
-| Deletion at the holder's request | its holder (confirmation) |
-| Periodic summary (§ 10) | admins |
-
-Only that collision triggers mail for now. This is the part of foocks that
-will change most, with what we meet in practice; new cases come as new rows
-here.
-
-A collision only causes mail: the certificates involved are accepted, and
-passed on like any other (§ 9.2).
-
-Admins are a list of certificates in the configuration (encryption needs
-certificates, not addresses). Rate limit per recipient. Mail goes through
-the local MTA; SPF, DKIM and DMARC as in onak-foopgp's `doc/MAIL`.
+A collision changes nothing to what is kept: the certificates involved are
+accepted, and passed on like any other (§ 9.2).
 
 ## 9. Propagation
 
@@ -546,7 +567,7 @@ deletes nothing by itself.
   server's rules, the copy is exact: the same fingerprint tree, byte for
   byte.
 
-## 10. Journal and reports
+## 10. Journal
 
 foocks keeps its own journal, in the store, not through syslog: it serves it
 (`/pks/log`, § 6.1) and deletes its entries after `log_retention` (default 3
@@ -555,12 +576,10 @@ months). One entry per event: submission (new / updated / unchanged / refused
 on two certificates whatever their status, with both of them and their
 status (`email: <fingerprint> (L) with <fingerprint> (R)`), looked for
 when a certificate changes or becomes Linked, one entry per pair, so that
-the mail a collision of two Linked certificates calls for (§ 8) can be
-sent to all of them; linked at depth N, unlinked; broken
-(+ reason), mended; deletion by the rules (+ reason); removal from the
-backend by another program; mail sent (kind, recipient fingerprint);
-submission passed on to a peer; catching up with a peer. Lookups are
-not journaled: the reverse proxy's access log has them. Certificates are
+whoever tells the holders (§ 8) can tell all of them; linked at depth N,
+unlinked; broken (+ reason), mended; deletion by the rules (+ reason);
+removal from the backend by another program; submission passed on to a
+peer; catching up with a peer. Lookups are not journaled: the reverse proxy's access log has them. Certificates are
 named by their fingerprints (v4 or v6) only: no user ID, no email address,
 no client IP address. A forgotten certificate
 (§ 5.2) loses its packets, not the trace of its fingerprint in the journal.
@@ -572,8 +591,6 @@ to 3 years where it is justified and documented (deliberation 2021-122 of
 server, walks the fingerprint tree (§ 6.2, § 9.3), which lists every
 certificate served, and needs no older entry. The journal holds
 fingerprints and events only, nothing else of the person.
-
-A summary to the admins every `report_period` (default 7 days).
 
 Every entry has a **level**, syslog's (RFC 5424 § 6.2.1): 0 `emerg`,
 1 `alert`, 2 `crit`, 3 `err`, 4 `warning`, 5 `notice`, 6 `info`, 7 `debug`;
@@ -615,7 +632,7 @@ not know**. A change that would break a reader gets another format number.
   `log_retention`); `last_seq`: the newest ever written. 0 and 0: none.
 - An entry: `seq` (increasing, never reused in a journal), `time` (UTC),
   `event`, `level` (its name, § 10), `fingerprint` (or `null`: an event about no one certificate),
-  `status` (LUERB, § 2, after the event; `null` when the certificate is
+  `status` (L, U, E, R or B, § 2, after the event; `null` when the certificate is
   not stored), `sha256` (of the copy served after the event, as in § 6.2;
   `null` when it is not served), `detail` (for people: never to be parsed).
 - Events: `new`, `updated`, `unchanged`, `refused`, `failed` (a
@@ -670,7 +687,7 @@ peer += hkps://keys.example.org
 ```
 
 - `directive = value` sets it; a later line replaces an earlier one, in the
-  same file or a later file. For a list (`root`, `peer`, `admin`,
+  same file or a later file. For a list (`root`, `peer`,
   `blocklist`, `trusted_proxy`), `=` replaces the whole list, `+=` adds to
   it, and an empty value (`peer =`) empties it.
 - Durations as date(1) writes them: `2 months`, `24 hours`,
@@ -686,8 +703,7 @@ peer += hkps://keys.example.org
   secrets.
 
 `/pks/conf` (§ 6.1) serves the same directives as JSON, with the
-description of each, except those that are secret or local (file paths,
-the mail signing key).
+description of each, except those that are secret or local (file paths).
 
 ## 12. Security
 
@@ -766,7 +782,7 @@ those who want a second line.
 
 ## 13. Not taken from onak
 
-Version 3 keys; onak's synchronisation (keyd, mail-based `syncsites`). Kept and improved: the journal, the reports,
+Version 3 keys; onak's synchronisation (keyd, mail-based `syncsites`). Kept and improved: the journal,
 the block list, multi-search.
 
 ## 14. Licence and deployment
@@ -802,8 +818,8 @@ the block list, multi-search.
 14. ~~Propagation~~: submissions passed on to peers (§ 9.2). To test against
     the servers most in use (Hockeypuck…): the `peers` parameter ignored, the
     submission applied.
-15. ~~Collision warnings and propagation~~: a collision only causes mail
-    (§ 8).
+15. ~~Collision warnings and propagation~~: a collision changes nothing to
+    what is kept; telling the holders is foocks-mail's (§ 8).
 16. ~~Default of `rate_get`~~: 600 per 15 minutes (§ 12.2).
 17. ~~GnuPG 2.4 and version 6 signatures~~: a limit of the keybox
     backend, which refuses such certificates; HKP serves certificates as

@@ -2,12 +2,14 @@
 #
 # SPDX-License-Identifier: GPL-2.0-only
 cmake_minimum_required(VERSION 3.25)
-project(foocks VERSION 0.0.3 LANGUAGES C)
+project(foocks VERSION 0.0.5 LANGUAGES C)
 include(GNUInstallDirs)
 # Where the HTML template is read from by default (directive templates).
 add_compile_definitions(FOOCKS_TEMPLATES="${CMAKE_INSTALL_FULL_DATADIR}/foocks/templates")
 # Where the static pages are served from by default (directive html).
 add_compile_definitions(FOOCKS_HTML="${CMAKE_INSTALL_FULL_DATADIR}/foocks/html")
+# Where the reverse proxy examples go, named by foocksd --help (the man page).
+add_compile_definitions(FOOCKS_EXAMPLES="${CMAKE_INSTALL_FULL_DOCDIR}/examples")
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)

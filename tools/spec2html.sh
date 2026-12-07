@@ -37,23 +37,12 @@ body=$(perl -0777 -pe '
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/javascript/milligram/milligram.min.css">
+<link rel="icon" href="/favicon.ico" type="image/x-icon">
+<link rel="stylesheet" href="/foocks.css">
 <style>
-  body          { font-size: 1.5em; line-height: 1.5; }
-  .container    { max-width: 90rem; padding: 0 2rem; }
-  h1            { font-size: 2.6rem; margin-top: 1.5rem; }
-  h2            { font-size: 2rem; margin-top: 2.5rem; }
-  h3            { font-size: 1.6rem; margin-top: 1.8rem; }
-  h2[id]:target, h3[id]:target { background: #f4eefa; }
-  table         { display: block; overflow-x: auto; }
-  pre           { overflow-x: auto; }
+  h2[id]:target, h3[id]:target { background: var(--card); border-radius: 4px; }
   code          { white-space: pre-wrap; }
   pre code      { white-space: pre; }
-  .site-footer  { margin: 2.5rem 0 1rem; padding-top: 1rem; border-top: 1px solid #ddd;
-                  text-align: center; font-size: .85em; }
-  .site-footer a, .site-footer span { margin: 0 .35em; }
-  .site-footer .here { opacity: .55; }
-  @media (max-width: 600px) { body { font-size: 1.4em; } .container { padding: 0 1rem; } }
 </style>
 <title>foocks — specification</title>
 </head>
@@ -62,13 +51,8 @@ body=$(perl -0777 -pe '
 HEAD
     printf '%s\n' "$body"
     cat <<'FOOT'
-<footer class="site-footer">
-  <a href="/">🏠 Home</a>·
-  <a href="/pks/">🔍 Search</a>·
-  <a href="/faq.html">❓ FAQ</a>·
-  <span class="here">📄 Specification</span>
-</footer>
 </div>
+<script src="/foocks.js"></script>
 </body>
 </html>
 FOOT

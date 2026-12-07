@@ -117,6 +117,10 @@ long fk_store_tree_children(struct fk_store *s, const char *prefix, fk_tree_cb c
  * of its served copy. */
 typedef void (*fk_entry_cb)(void *ctx, const struct fk_fpr *fpr, const uint8_t served[32]);
 long fk_store_tree_entries(struct fk_store *s, const char *prefix, fk_entry_cb cb, void *ctx);
+/* The same, with each certificate's status at NOW (L, U, E, R or B of
+ * CLUERB, SPEC § 2): read at the time, never part of the tree's hashes. */
+typedef void (*fk_status_entry_cb)(void *ctx, const struct fk_fpr *fpr, const uint8_t served[32], char status);
+long fk_store_tree_statuses(struct fk_store *s, const char *prefix, int64_t now, fk_status_entry_cb cb, void *ctx);
 /* The certificate of ISSUER (a fingerprint, or a key ID of 8 bytes) is
  * stored: NAME gets what names its holder -- the FN: name, else the email
  * address, else the eid; "" if none. From the index, no certificate
@@ -158,6 +162,7 @@ struct fk_stats {
     long deleted_day;     /* of which deletions by the rules */
 };
 
+/* The letters of CLUERB a server gives: never C, a person's own (SPEC § 2). */
 #define FK_STATUSES "LUERB"
 bool fk_store_stats(struct fk_store *s, int64_t now, struct fk_stats *out);
 
@@ -202,7 +207,7 @@ struct fk_status {
     int64_t first_seen;
     int64_t unreachable_since; /* 0: linked */
     int refusal;               /* enum fk_refusal: Broken when not 0 */
-    char status;               /* LUERB (SPEC § 2) */
+    char status;               /* L, U, E, R or B of CLUERB (SPEC § 2) */
 };
 
 bool fk_store_status(struct fk_store *s, const struct fk_fpr *fpr, struct fk_status *out);

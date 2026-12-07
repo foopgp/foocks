@@ -242,6 +242,12 @@ int main(int argc, char **argv)
     CHECK(rs.status == 200 && has(&rs, want_count) && has(&rs, "\"L\": ") && !has(&rs, "peers"),
           "/pks/stats?keys=");
     fk_response_free(&rs);
+    struct fk_arg s3[] = { { "keys", "name,software" } };
+    rs = get("/pks/stats", s3, 1);
+    CHECK(rs.status == 200 && has(&rs, "\"software\": \"foocks") && has(&rs, "\"name\": ")
+              && !has(&rs, "certificates"),
+          "/pks/stats?keys=name,software: what every page's footer shows");
+    fk_response_free(&rs);
     struct fk_arg s2[] = { { "op", "stats" } };
     rs = get("/pks/lookup", s2, 1);
     CHECK(rs.status == 200 && has(&rs, "\"software\": \"foocks"), "op=stats, the deprecated alias");
@@ -263,6 +269,38 @@ int main(int argc, char **argv)
     struct fk_arg l4[] = { { "minlvl", "loud" } };
     rs = get("/pks/log", l4, 1);
     CHECK(rs.status == 400, "/pks/log?minlvl=loud: 400");
+    fk_response_free(&rs);
+    /* The tree with statuses (§ 6.2): the same hash, a status each. */
+    rs = get("/pks/fingerprints", NULL, 0);
+    struct fk_arg f1[] = { { "status", "1" } };
+    struct fk_response rs2 = get("/pks/fingerprints", f1, 1);
+    const char *h = rs.body ? strstr(rs.body, "\"sha256\": \"") : NULL;
+    const char *h2s = rs2.body ? strstr(rs2.body, "\"sha256\": \"") : NULL;
+    CHECK(rs.status == 200 && !has(&rs, "\"status\""), "/pks/fingerprints: no status unasked");
+    CHECK(rs2.status == 200 && has(&rs2, "\"status\": \"L\"") && has(&rs2, "\"status\": \"U\""),
+          "/pks/fingerprints?status=1: L and U");
+    CHECK(h && h2s && !strncmp(h, h2s, 11 + 64), "/pks/fingerprints?status=1: the same hash");
+    fk_response_free(&rs2);
+    fk_response_free(&rs);
+    /* /pks/certs (§ 6.2): binary by default, armored when asked. */
+    rs = get("/pks/certs", NULL, 0);
+    CHECK(rs.status == 200 && rs.len > 0 && ((uint8_t)rs.body[0] == 0x99 || (uint8_t)rs.body[0] == 0xC6)
+              && !strcmp(rs.content_type, "application/pgp-keys"),
+          "/pks/certs: binary, application/pgp-keys");
+    size_t binary = rs.len;
+    fk_response_free(&rs);
+    struct fk_arg c2[] = { { "armor", "1" } };
+    rs = get("/pks/certs", c2, 1);
+    CHECK(rs.status == 200 && rs.len > binary && has(&rs, "-----BEGIN PGP PUBLIC KEY BLOCK-----"),
+          "/pks/certs?armor=1: armored");
+    fk_response_free(&rs);
+    struct fk_arg c3[] = { { "armor", "yes" } };
+    rs = get("/pks/certs", c3, 1);
+    CHECK(rs.status == 400, "/pks/certs?armor=yes: 400");
+    fk_response_free(&rs);
+    struct fk_arg f2[] = { { "status", "yes" } };
+    rs = get("/pks/fingerprints", f2, 1);
+    CHECK(rs.status == 400, "/pks/fingerprints?status=yes: 400");
     fk_response_free(&rs);
     struct fk_arg l2[] = { { "from", "yesterday" } };
     rs = get("/pks/log", l2, 1);

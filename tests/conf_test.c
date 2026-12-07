@@ -60,7 +60,7 @@ int main(void)
     /* Defaults, and a missing directory. */
     fk_conf_init(&c);
     CHECK(fk_conf_load_dir(&c, "/nonexistent/foocks", err, sizeof err), "missing directory is no error");
-    CHECK(c.max_depth == 8 && c.max_certs_per_uid == 512, "numeric defaults");
+    CHECK(c.max_depth == 8 && c.max_certs_per_uid == 255, "numeric defaults");
     CHECK(c.unlinked_retention == 60 * 86400, "unlinked_retention 2 months");
     CHECK(c.expired_retention == 2 * 365 * 86400 && c.revoked_retention == 365 * 86400, "retentions");
     CHECK(c.log_retention == 90 * 86400, "log retention");
@@ -82,15 +82,15 @@ int main(void)
         "root = 5A4C 3C2B EB86 516D 53BA  D6BF FE13 49E7 47CF 1896\n"
         "peer = hkps://ram4.foopgp.org\n"
         "peer += hkp://[2001:db8::1]:11371\n"
-        "admin = 5A4C3C2BEB86516D53BAD6BFFE1349E747CF1896\n"
-        "admin += 0000000000000000000000000000000000000001\n"
+        "trusted_proxy = 127.0.0.1\n"
+        "trusted_proxy += ::1\n"
         "unlinked_retention = 30 days\n"
         "rate_window = 1 hour 30 minutes\n"
         "peer_retry = fortnight\n");
     put("20-site.conf",
         "max_depth = 7\n"
         "peer = hkps://keys.example.org:8443\n"
-        "admin =\n"
+        "trusted_proxy =\n"
         "pgpid_only = yes\n");
     put("30-later.conf.dpkg-old", "max_depth = 1\n");
     put("README", "not = read\n");
@@ -98,7 +98,7 @@ int main(void)
     CHECK(c.max_depth == 7, "later file replaces");
     CHECK(c.root.n == 1 && c.root.v[0].len == 20 && c.root.v[0].b[0] == 0x5A, "fingerprint with spaces");
     CHECK(c.peer.n == 1 && !strcmp(c.peer.v[0], "hkps://keys.example.org:8443"), "'=' replaces a list");
-    CHECK(c.admin.n == 0, "empty value empties a list");
+    CHECK(c.trusted_proxy.n == 0, "empty value empties a list");
     CHECK(c.rate_window == 5400, "1 hour 30 minutes");
     CHECK(c.peer_retry == 14 * 86400, "fortnight, no number");
     CHECK(c.pgpid_only, "yes is true");
@@ -111,7 +111,7 @@ int main(void)
     fk_conf_json(&c, NULL, 0, false, m);
     fclose(m);
     CHECK(strstr(json, "\"max_depth\": 7") != NULL, "json value");
-    CHECK(strstr(json, "store") == NULL && strstr(json, "mail_sign_key") == NULL
+    CHECK(strstr(json, "store") == NULL && strstr(json, "\"html\"") == NULL
               && strstr(json, "listen") == NULL, "json hides local directives");
     free(json);
     m = open_memstream(&json, &jlen);

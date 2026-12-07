@@ -74,7 +74,11 @@ bool fk_refusal_mendable(enum fk_refusal r);
 
 /* Raised when the code's own rules change: a store judges every
  * certificate again, as when the configured rules change. */
-#define FK_RULES_VERSION 2
+#define FK_RULES_VERSION 3
+
+/* § 3.3: how far in the future a certification may be dated, for clocks
+ * that differ. */
+#define FK_CLOCK_SKEW (2 * 3600)
 
 /* What becomes of one certification (§ 3.3). */
 enum fk_keep {
@@ -94,7 +98,7 @@ struct fk_entry {
     uint8_t *keep_uid;     /* per uid of the facts */
     uint8_t *keep;         /* per certification of the facts: enum fk_keep */
     size_t *issuer;        /* per certification: index in the ring, or FK_NONE */
-    int depth;             /* § 5.1: -1 unlinked */
+    int depth;             /* § 5.1: -1 unlinked; set by the caller for issuers */
 };
 
 #define FK_NONE ((size_t)-1)

@@ -11,7 +11,7 @@ where it is done.
   no decision of foocks' own.
 - **C, `src/`**: every rule of SPEC.md. Which uids and certifications are
   kept (PGP ID format, eid uid, issuers, ceilings), reachability, grace
-  periods, retention, the store, HKP, the journal, the mail.
+  periods, retention, the store, HKP, the journal.
 
 So the rules can be read and audited in C alone. The Rust side answers
 questions ("is this certification by that certificate valid?", "what does
@@ -46,7 +46,8 @@ built before its design.
    (import, show, clean).
 4. `foocksd`: HKP lookup and submission (libmicrohttpd), multi-search.
 5. Cleaning runs, grace periods and retention, journal.
-6. Mail (§ 8), deletion by the holder (§ 5.3), other storage backends.
+6. Deletion by the holder (§ 5.3), other storage backends. The mail is
+   foocks-mail's (docs/foocks-mail.md).
 7. Debian packaging; keydev.foopgp.org.
 
 ## Where it stands
@@ -106,7 +107,10 @@ French; the others fall back to English) and `spec.html`, made from
 SPEC.md at the build by `tools/spec2html.sh` (cmark-gfm, or pandoc;
 neither: no page), without onak-foopgp's trust-path form
 (foocks has no `/pks/gpgwww`); `openpgp.min.js` (OpenPGP.js 6.3.1, LGPL)
-comes with them, minified, as in onak-foopgp. foocksd serves them
+comes with them, minified, as in onak-foopgp. They share one look,
+`html/foocks.css` (the EID pages', which keep their own), and one footer,
+`html/foocks.js`, which reads the server's name and software from
+`/pks/stats`; no CSS library is needed. foocksd serves them
 (0.0.3) so that the proxy in front only adds TLS: read from the disk
 outside the store's lock (a page does not wait behind a submission), by
 `MHD_create_response_from_fd`, after the rate limits.
@@ -126,15 +130,24 @@ server's deletions; a mirror into a keyring deletes its own certificate.
 Run in mirror mode, the merge part fails as it should (39 certificates
 kept become 30, 3 local signatures 1).
 
-Not yet: the mail and the summaries (foocks-mail, reading the journal);
-an issuer found by a subkey.
+Not yet: an issuer found by a subkey. The mail and the summaries are
+foocks-mail's (docs/foocks-mail.md), which reads the journal.
 
 A cleaning run judges a certificate again only when needed: all of them
 when the rules that decide what is kept change (their hash is in the
 index, with `FK_RULES_VERSION`, raised when the code's own rules change:
-2 for `no-uid`, in 0.0.4), otherwise those holding a certification whose issuer has not come
+2 for `no-uid`, in 0.0.4; 3 for the ranked ceiling, the clock skew and
+certifications kept on every uid, in 0.0.5), otherwise those holding a certification whose issuer has not come
 within the grace period. The certificates whose retention may be over come
 through indexes on their dates (schema 3), not by reading them all.
+
+The ceiling per uid (SPEC § 3.3) ranks a certification by its issuer's
+status. Linked or not comes from the walk, which itself rests on the
+certifications kept: rather than iterate, a submission reads the issuers'
+depth as stored (`bring_issuers`), from the last walk. A status that
+changes later does not bring back what was dropped; the next submission of
+the certificate ranks again. `fk_rules_apply` on a ring alone takes the
+depths the caller left in it (-1 at first: everything Unlinked).
 
 The journal's entries carry their level (schema 4, SPEC § 10), so that
 `/pks/log?minlvl=` is a condition on a column; the entries from before

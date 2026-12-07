@@ -139,8 +139,9 @@ static const struct directive table[] = {
       "uid (SPEC § 3.1: against user ID flooding). 0: no limit." },
     { "max_attributes_per_cert", UINT, AT(max_attributes_per_cert), "4", 0,
       "User attributes (photos) kept per certificate (SPEC § 3.1). 0: none." },
-    { "max_certs_per_uid", UINT, AT(max_certs_per_uid), "512", 0,
-      "Certifications kept per uid; past it, the oldest go (SPEC § 3.3)." },
+    { "max_certs_per_uid", UINT, AT(max_certs_per_uid), "255", 0,
+      "Certifications kept per uid; past it, those of the worst issuers go\n"
+      "(Broken, Revoked, Expired, absent, Unlinked), the oldest first (SPEC § 3.3)." },
     { "max_packet_size", UINT, AT(max_packet_size), "32768", 0,
       "Largest packet kept, in bytes (SPEC § 3.1, after\n"
       "draft-dkg-openpgp-abuse-resistant-keystore § 4.1, raised for the\n"
@@ -178,18 +179,6 @@ static const struct directive table[] = {
       "(SPEC § 9.2)." },
     { "peer_retry", DURATION, AT(peer_retry), "7 days", SERVER,
       "How long a submission a peer cannot take is retried (SPEC § 9.2)." },
-    { "admin", FPRS, AT(admin), "", SERVER,
-      "The admins, by the fingerprints of their certificates: mails are\n"
-      "encrypted to them; 'admin += FPR' adds one (SPEC § 8)." },
-    { "mail_from", STRING, AT(mail_from), "", SERVER,
-      "The From: of the mails foocks sends (SPEC § 8). Empty: no mail." },
-    { "mail_sign_key", STRING, AT(mail_sign_key), "", LOCAL | SERVER,
-      "The file holding the secret signing-only subkey the mails are signed\n"
-      "with (SPEC § 8)." },
-    { "mta", STRING, AT(mta), "/usr/sbin/sendmail -t -oi", LOCAL | SERVER,
-      "The command mails are handed to (SPEC § 8)." },
-    { "report_period", DURATION, AT(report_period), "7 days", SERVER,
-      "Time between two summaries mailed to the admins (SPEC § 10)." },
 };
 
 #define N_TABLE (sizeof table / sizeof *table)
@@ -204,7 +193,6 @@ static const struct {
     { "root", "What is accepted" },
     { "clean_period", "What is kept, and how long" },
     { "peer", "The peers" },
-    { "admin", "Mail to the admins" },
 };
 
 static void *field(struct fk_conf *c, const struct directive *d)

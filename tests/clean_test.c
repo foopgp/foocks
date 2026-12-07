@@ -189,7 +189,7 @@ static void rules_of(struct fk_rules *r, bool pgpid_only)
     r->n_blocked = nblocked;
 }
 
-static const char *unreachable_ones[] = { "H9", "P", "ISO", "X", "Y", "Z", "UNK", "EIDREV", "BADSIG", "SHA1", "PQV4" };
+static const char *unreachable_ones[] = { "H9", "ISO", "X", "Y", "Z", "UNK", "EIDREV", "BADSIG", "SHA1", "PQV4" };
 #define N_UNREACHABLE (sizeof unreachable_ones / sizeof *unreachable_ones)
 
 int main(int argc, char **argv)
@@ -382,6 +382,51 @@ int main(int argc, char **argv)
           "new rules: Broken ones gone after broken_retention");
     CHECK(depth(s, "A") == 1 && depth(s, "COLL1") == 1, "new rules: the others stay");
     done(s);
+
+    /* The ceiling per uid (§ 3.3): ISO's eid uid certified by issuers of
+     * every status (keyring/ceiling/make.sh). Lowered one by one, it lets
+     * go the worst issuer first, the oldest first among equals; R2's,
+     * dated three hours ahead, is never kept. */
+    size_t clen;
+    uint8_t *cdata = tl_slurp(dir, "ceiling/iso.pgp", &clen);
+    static const char *worst_first[] = { "LEG", "REVCER", "EXPC", "GHOST", "X", "H9", "R1", "H8" };
+    int64_t june = 1780272000; /* 2026-06-01T00:00Z */
+    for (unsigned p = 8; p >= 1; p--) {
+        s = fresh();
+        fk_store_submit(s, &rules, policy, june, kdata, klen, NULL, NULL);
+        rules_of(&strict, true);
+        fk_store_clean(s, &strict, policy, june, NULL, NULL);
+        if (p == 8)
+            CHECK(status(s, "LEG") == 'B' && status(s, "REVCER") == 'R' && status(s, "EXPC") == 'E'
+                      && !present(s, "GHOST") && status(s, "X") == 'U' && status(s, "H9") == 'U'
+                      && status(s, "R1") == 'L' && status(s, "H8") == 'L',
+                  "ceiling: issuers of every status");
+        strict.max_certs_per_uid = p;
+        fk_store_submit(s, &strict, policy, june, cdata, clen, NULL, NULL);
+        CHECK(fk_store_get(s, by("ISO")->fpr.b, by("ISO")->fpr.len, &data, &dlen), "ceiling: ISO stored");
+        fk_ring_add(&ring, data, dlen);
+        f = ring.n ? fsq_cert_facts(ring.e[0].cert, policy, june) : NULL;
+        bool kept[9] = { false };
+        size_t n_kept = 0;
+        for (size_t c = 0; f && c < f->n_certifications; c++) {
+            const struct fsq_certification *x = &f->certifications[c];
+            for (size_t w = 0; w < 9; w++) {
+                const char *label = w < 8 ? worst_first[w] : "R2";
+                if (x->issuer_len == by(label)->fpr.len && !memcmp(x->issuer, by(label)->fpr.b, x->issuer_len))
+                    kept[w] = true, n_kept++;
+            }
+        }
+        bool right = n_kept == p && !kept[8];
+        for (size_t w = 0; w < 8; w++)
+            right = right && kept[w] == (w >= 8 - p);
+        char what[64];
+        snprintf(what, sizeof what, "ceiling %u: the %u best kept", p, p);
+        CHECK(right, what);
+        fk_ring_free(&ring);
+        free(data);
+        done(s);
+    }
+    free(cdata);
 
     printf("%d checks, %d differences\n", checked, bad);
     fsq_policy_free(policy);

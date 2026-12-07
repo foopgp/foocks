@@ -335,7 +335,7 @@ static struct tmpl_value *key_value(struct fk_server *srv, fsq_cert *c, const st
     tmpl_map_set(k, "revoked", tmpl_bool(fa->state == FSQ_REVOKED));
     tmpl_map_set(k, "has_revoked_date", tmpl_bool(fa->revoked_at > 0));
     tmpl_map_set(k, "revoked_str_iso", date_value(fa->revoked_at));
-    /* LUERB (SPEC § 2), as the store judges it. */
+    /* L, U, E, R or B of CLUERB (SPEC § 2), as the store judges it. */
     struct fk_fpr f = { (uint8_t)fa->fpr_len, { 0 } };
     memcpy(f.b, fa->fpr, fa->fpr_len);
     struct fk_status st;
@@ -562,12 +562,17 @@ static void op_index(struct fk_server *srv, const struct fk_request *rq, int64_t
 
 static void stats(struct fk_server *srv, const struct fk_request *rq, int64_t now, struct fk_response *rs)
 {
-    struct fk_stats st;
-    if (!fk_store_stats(srv->store, now, &st))
-        return text(rs, 500, "statistics unavailable");
     char buf[512];
     const char *keys[32];
     size_t nk = split_keys(arg(rq, "keys"), buf, sizeof buf, keys, 32);
+    /* The store is read only when asked for more than what every page's
+     * footer shows (html/foocks.js): the name and the software. */
+    bool store = !nk;
+    for (size_t i = 0; i < nk; i++)
+        store |= strcmp(keys[i], "name") && strcmp(keys[i], "software");
+    struct fk_stats st = { 0 };
+    if (store && !fk_store_stats(srv->store, now, &st))
+        return text(rs, 500, "statistics unavailable");
     struct out o;
     FILE *f = open_out(&o);
     const char *sep = "{";
@@ -746,15 +751,22 @@ static void tree_child(void *ctx, const char *prefix, long long count, const uin
     to->first = false;
 }
 
-static void tree_entry(void *ctx, const struct fk_fpr *fpr, const uint8_t served[32])
+static void tree_entry_status(void *ctx, const struct fk_fpr *fpr, const uint8_t served[32], char status)
 {
     struct tree_out *to = ctx;
     fprintf(to->f, "%s\n  {\"fingerprint\": \"", to->first ? "" : ",");
     fk_hex(to->f, fpr->b, fpr->len);
     fputs("\", \"sha256\": \"", to->f);
     hex_lower(to->f, served, 32);
+    if (status)
+        fprintf(to->f, "\", \"status\": \"%c", status);
     fputs("\"}", to->f);
     to->first = false;
+}
+
+static void tree_entry(void *ctx, const struct fk_fpr *fpr, const uint8_t served[32])
+{
+    tree_entry_status(ctx, fpr, served, 0);
 }
 
 /* PATH after BASE: /AB/CD/EF, two hex digits a level, into PREFIX. */
@@ -794,10 +806,16 @@ static void put_cert(void *ctx, const struct fk_fpr *fpr, const uint8_t served[3
 }
 
 /* /pks/certs[/AB[/CD[/EF]]] (SPEC § 6.2): every certificate below a node of
- * the tree, armored, when it holds no more than FK_CERTS_PAGE -- what a
- * follower holding nothing there fetches in one request. */
+ * the tree, when it holds no more than FK_CERTS_PAGE -- what a follower
+ * holding nothing there fetches in one request. Binary, as stored; armored
+ * with ?armor=1. application/pgp-keys either way: the type says what the
+ * certificates are, not how they are written. */
 static void certs(struct fk_server *srv, const struct fk_request *rq, struct fk_response *rs)
 {
+    const char *v = arg(rq, "armor");
+    if (v && strcmp(v, "0") && strcmp(v, "1"))
+        return text(rs, 400, "armor: 0 or 1");
+    bool armor = v && !strcmp(v, "1");
     char prefix[7];
     if (!tree_prefix(rq->path + strlen("/pks/certs"), prefix))
         return text(rs, 404, "Not found: /pks/certs/XX/XX/XX, two hex digits a level");
@@ -812,6 +830,8 @@ static void certs(struct fk_server *srv, const struct fk_request *rq, struct fk_
     struct out o;
     struct certs_out c = { srv->store, open_out(&o) };
     fk_store_tree_entries(srv->store, prefix, put_cert, &c);
+    if (!armor)
+        return finish(rs, &o, 200, "application/pgp-keys");
     fclose(o.f);
     uint8_t *armored = NULL;
     size_t alen = 0;
@@ -831,9 +851,14 @@ static void certs(struct fk_server *srv, const struct fk_request *rq, struct fk_
 
 /* /pks/fingerprints[/AB[/CD[/EF]]] (SPEC § 6.2): a node of the tree, with
  * its children -- or, at a leaf or when it holds no more than
- * FK_TREE_PAGE certificates, every certificate below it. */
-static void fingerprints(struct fk_server *srv, const struct fk_request *rq, struct fk_response *rs)
+ * FK_TREE_PAGE certificates, every certificate below it; with ?status=1,
+ * each with its status, read at the time. */
+static void fingerprints(struct fk_server *srv, const struct fk_request *rq, int64_t now, struct fk_response *rs)
 {
+    const char *v = arg(rq, "status");
+    if (v && strcmp(v, "0") && strcmp(v, "1"))
+        return text(rs, 400, "status: 0 or 1");
+    bool status = v && !strcmp(v, "1");
     char prefix[7];
     if (!tree_prefix(rq->path + strlen("/pks/fingerprints"), prefix))
         return text(rs, 404, "Not found: /pks/fingerprints/XX/XX/XX, two hex digits a level");
@@ -849,7 +874,10 @@ static void fingerprints(struct fk_server *srv, const struct fk_request *rq, str
     hex_lower(to.f, hash, 32);
     if (n == 6 || count <= FK_TREE_PAGE) {
         fputs("\", \"entries\": [", to.f);
-        fk_store_tree_entries(srv->store, prefix, tree_entry, &to);
+        if (status)
+            fk_store_tree_statuses(srv->store, prefix, now, tree_entry_status, &to);
+        else
+            fk_store_tree_entries(srv->store, prefix, tree_entry, &to);
     } else {
         fputs("\", \"children\": [", to.f);
         fk_store_tree_children(srv->store, prefix, tree_child, &to);
@@ -1005,7 +1033,7 @@ void fk_hkp_handle(struct fk_server *srv, const struct fk_request *rq, int64_t n
     if (!strcmp(rq->path, "/pks/log"))
         return log_(srv, rq, now, rs);
     if (!strcmp(rq->path, "/pks/fingerprints") || !strncmp(rq->path, "/pks/fingerprints/", 18))
-        return fingerprints(srv, rq, rs);
+        return fingerprints(srv, rq, now, rs);
     if (!strcmp(rq->path, "/pks/certs") || !strncmp(rq->path, "/pks/certs/", 11))
         return certs(srv, rq, rs);
     text(rs, 404, "Not found");

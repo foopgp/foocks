@@ -34,11 +34,9 @@ def pgpid_format(uids):
 
 
 def run(K, U, S, roots, blocked, pgpid_only):
-    status, fmt, eiduid = {}, {}, {}
+    status, fmt = {}, {}
     for fp, k in K.items():
         fmt[fp] = k['valid'] and pgpid_format(U[fp])
-        if fmt[fp]:
-            eiduid[fp] = next(i for i, u in U[fp].items() if u['live'] and u['text'].startswith('UID:urn:eid:'))
         # Refused: block-listed, version 6, no valid self-signature under the
         # policy (weak keys among them, § 3.1), or not in PGP ID format when
         # pgpid_only; no live user ID, whatever pgpid_only.
@@ -66,8 +64,6 @@ def run(K, U, S, roots, blocked, pgpid_only):
         if s['type'] in REV_TYPES or not live(src) or tgt in status:
             continue
         if not U[tgt].get(ux, {}).get('live'):
-            continue
-        if fmt[tgt] and eiduid[tgt] != ux:
             continue
         edges[src].add(tgt)
     depth = {r: 0 for r in roots if live(r)}

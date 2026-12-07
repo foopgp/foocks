@@ -562,12 +562,17 @@ static void op_index(struct fk_server *srv, const struct fk_request *rq, int64_t
 
 static void stats(struct fk_server *srv, const struct fk_request *rq, int64_t now, struct fk_response *rs)
 {
-    struct fk_stats st;
-    if (!fk_store_stats(srv->store, now, &st))
-        return text(rs, 500, "statistics unavailable");
     char buf[512];
     const char *keys[32];
     size_t nk = split_keys(arg(rq, "keys"), buf, sizeof buf, keys, 32);
+    /* The store is read only when asked for more than what every page's
+     * footer shows (html/foocks.js): the name and the software. */
+    bool store = !nk;
+    for (size_t i = 0; i < nk; i++)
+        store |= strcmp(keys[i], "name") && strcmp(keys[i], "software");
+    struct fk_stats st = { 0 };
+    if (store && !fk_store_stats(srv->store, now, &st))
+        return text(rs, 500, "statistics unavailable");
     struct out o;
     FILE *f = open_out(&o);
     const char *sep = "{";

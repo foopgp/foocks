@@ -242,6 +242,12 @@ int main(int argc, char **argv)
     CHECK(rs.status == 200 && has(&rs, want_count) && has(&rs, "\"L\": ") && !has(&rs, "peers"),
           "/pks/stats?keys=");
     fk_response_free(&rs);
+    struct fk_arg s3[] = { { "keys", "name,software" } };
+    rs = get("/pks/stats", s3, 1);
+    CHECK(rs.status == 200 && has(&rs, "\"software\": \"foocks") && has(&rs, "\"name\": ")
+              && !has(&rs, "certificates"),
+          "/pks/stats?keys=name,software: what every page's footer shows");
+    fk_response_free(&rs);
     struct fk_arg s2[] = { { "op", "stats" } };
     rs = get("/pks/lookup", s2, 1);
     CHECK(rs.status == 200 && has(&rs, "\"software\": \"foocks"), "op=stats, the deprecated alias");

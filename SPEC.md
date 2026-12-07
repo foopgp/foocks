@@ -296,7 +296,9 @@ Without `options=mr`, `op=index` and `op=vindex` answer a browser with the
 page of `key_index.html` (directive `templates`; empty: plain text, the
 fastest): one card per certificate, its photos framed in the colour of its
 status (§ 2) -- Linked sky blue, Unlinked
-yellow, Expired orange, Revoked red, Broken deeper red -- and the name of
+yellow, Expired orange, Revoked red, Broken deeper red --, the
+fingerprint in two halves (a line each on a phone), and under each user ID
+its self-signatures, set apart, then its certifications with the name of
 each certifier the store holds. `op=photo&search=0x<fingerprint>&idx=N`
 serves the JPEG of the certificate's user attribute N.
 The rendering costs about 0.35 ms per certificate

@@ -103,6 +103,13 @@ typedef void (*fsq_attribute_cb)(void *ctx, size_t index, int revoked, const uin
 long fsq_cert_attributes(const fsq_cert *cert, const fsq_policy *policy, int64_t now, fsq_attribute_cb cb,
                          void *ctx);
 
+/* Every self-signature on the user IDs of CERT, uid by uid in their order
+ * (the binding signatures, newest first, then the revocations): the uid's
+ * rank, whether it is a revocation, its creation time. The number of
+ * them, or -1. */
+typedef void (*fsq_self_sig_cb)(void *ctx, size_t uid, int revocation, int64_t created);
+long fsq_cert_self_sigs(const fsq_cert *cert, fsq_self_sig_cb cb, void *ctx);
+
 /* DATA (binary certificates) in one ASCII-armored public key block. Free
  * with fsq_bytes_free(). 0, or -1. */
 int fsq_armor(const uint8_t *data, size_t len, uint8_t **out, size_t *out_len);

@@ -84,13 +84,18 @@
 .fp-copy:hover,
 .fp-vcard:hover        { filter: brightness(1.1); text-decoration: none; }
 
-.fp-fp               { margin: .5em 0; padding: .4em .6em;
+.fp-fp               { display: inline-block; max-width: 100%; margin: .5em 0; padding: .4em .6em;
                        background: var(--field); border: 1px solid var(--line); border-radius: 4px;
-                       letter-spacing: .03em; cursor: help; }
+                       cursor: help; }
+/* Each half on a line of its own when both do not fit: a v4 fingerprint
+ * holds in two lines on a phone held upright. */
+.fp-fp span          { display: inline-block; margin-right: .6em; }
+.fp-fp span:last-child { margin-right: 0; }
 
 .fp-uid-block                    { padding: .25em 0; border-bottom: 1px dotted var(--line); }
 .fp-uid-block:last-child         { border-bottom: none; }
-.fp-uid                          { display: inline-block; color: var(--text); padding: .35em .4em; }
+.fp-uid                          { display: inline-block; max-width: 100%; color: var(--text); padding: .35em .4em;
+                                   overflow-wrap: anywhere; }
 .fp-uid a                        { color: inherit; }
 .fp-uid a:hover                  { color: var(--accent); }
 
@@ -103,21 +108,25 @@
 .fp-sig                          { padding: .2em 0; font-size: .9em; }
 .fp-sig.rev                      { background: rgba(255, 98, 125, .12); padding-left: .3em; border-radius: 3px; opacity: 1; }
 .fp-sig.rev .fp-sigkind          { color: var(--danger); font-weight: 600; }
-.fp-sigkind                      { display: inline-block; min-width: 2.5em; color: var(--muted); font-size: .85em; }
+.fp-sigkind                      { display: inline-block; min-width: 2.5em; margin-right: .3em; color: var(--muted); font-size: .85em; }
 .fp-sigkid                       { font-weight: 500; }
-.fp-sigdate                      { color: var(--muted); font-size: .85em; margin-left: .5em; font-variant-numeric: tabular-nums; }
-.fp-signer                       { color: var(--text); margin-left: .4em; }
+.fp-sigdate                      { color: var(--muted); font-size: .85em; margin-left: .5em; font-variant-numeric: tabular-nums;
+                                   white-space: nowrap; }
+.fp-signer                       { color: var(--text); margin-left: .4em; overflow-wrap: anywhere; }
+/* The holder's own signatures on the uid: listed, quieter than the
+ * certifications by others. */
+.fp-sig.self                     { opacity: .6; font-style: italic; }
+.fp-sig.self .fp-sigkid          { color: var(--muted); }
+.fp-sig.rev.self                 { opacity: 1; }
 .fp-empty                        { padding: 1em; color: var(--muted); }
 
 /* Portrait phones: stack the UAT above the UIDs (full-width photo,
- * full-width identifiers) and let the SHA-1 fingerprint wrap at the
- * spaces between its 4-hex groups. Font sizes are left to the browser
+ * full-width identifiers). Font sizes are left to the browser
  * defaults — the viewport meta emitted by start_html means 1rem is
  * already ~16px on any modern phone. */
 @media (max-width: 600px) {
   .fp-uat-col { flex: 0 0 100%; align-items: center; }
   .fp-uat-img { width: 100%; max-width: 240px; height: auto; aspect-ratio: 1 / 1; }
-  .fp-fp      { letter-spacing: 0; word-spacing: .1em; max-width: 200px; }
   /* Trim the action buttons so ⬇️ Download / 📋 Copy / 🪪 vCard fit on one row
    * on most phones (longer localisations still wrap gracefully via flex-wrap). */
   .fp-pub     { gap: .4em; }
@@ -133,8 +142,8 @@
   <div class="fp-uid-col">
     <div class="fp-pub"><a class="fp-keyid" href="lookup?op=index&search=0x{{fingerprint_hex_full}}" data-i18n-tooltip="keyid_tooltip">0x{{keyid_hex16}}</a><span class="fp-algo" data-i18n-tooltip="algo_tooltip">{{algo_modern}}</span><span class="fp-date" data-i18n-tooltip="date_tooltip">{{date_str_iso}}</span><span class="fp-status st-{{status}}" data-i18n="status_{{status}}" data-i18n-tooltip="status_tip_{{status}}">{{status_word}}</span>{{#has_expiry}}{{#is_expired}}<span class="fp-badge expired" data-i18n-tooltip="expired_tooltip"><span data-i18n="expired">expired</span>: {{expires_str_iso}}</span>{{/is_expired}}{{^is_expired}}<span class="fp-expires" data-i18n-tooltip="expires_tooltip"><span data-i18n="expires">expires</span>: {{expires_str_iso}}</span>{{/is_expired}}{{/has_expiry}}{{^has_expiry}}<span class="fp-badge no-expiry" data-i18n="no_expiry" data-i18n-tooltip="no_expiry_tooltip">no expiration set</span>{{/has_expiry}}{{#revoked}}<span class="fp-badge revoked" data-i18n-tooltip="revoked_tooltip"><span data-i18n="revoked">REVOKED</span>{{#has_revoked_date}}: {{revoked_str_iso}}{{/has_revoked_date}}</span>{{/revoked}}</div>
     <div class="fp-pub"><a class="fp-download" href="lookup?op=get&search=0x{{fingerprint_hex_full}}" data-i18n="download" data-i18n-tooltip="download_tooltip">⬇️  Download</a><button type="button" class="fp-copy" data-cert-url="lookup?op=get&search=0x{{fingerprint_hex_full}}" data-i18n="copy" data-i18n-tooltip="copy_tooltip">📋 Copy</button><a class="fp-vcard" href="/pgp2vcard.html?src=pks/lookup%3Fop%3Dget%26search%3D0x{{fingerprint_hex_full}}" data-i18n="vcard" data-i18n-tooltip="vcard_tooltip">🪪 vCard</a></div>
-    <div class="fp-fp" data-i18n-tooltip="fingerprint_tooltip">{{fingerprint_formatted_trimmed}}</div>
-    <div class="fp-uids">{{#has_primary_uid}}<div class="fp-uid-block"><span class="fp-uid">{{primary_uid}}</span><details class="fp-sigs"{{#opts.verbose}} open{{/opts.verbose}}><summary data-i18n-tooltip="sig_toggle_tooltip"><span data-i18n="signatures">certifications</span>: {{primary_sig_count}}</summary><div class="fp-sigs-list">{{#primary_sigs}}<div class="fp-sig{{#kind_is_rev}} rev{{/kind_is_rev}}"><span class="fp-sigkind">{{kind}}</span><a class="fp-sigkid" href="lookup?op=index&search=0x{{search_hex}}">0x{{keyid_hex16}}</a>{{#has_date}}<span class="fp-sigdate" data-i18n-tooltip="sigdate_tooltip">{{date_str_iso}}</span>{{/has_date}}{{#signer_uid_known}}<span class="fp-signer">{{signer_uid}}</span>{{/signer_uid_known}}{{^signer_uid_known}}<span class="fp-signer" data-i18n="user_not_found">[user id not found]</span>{{/signer_uid_known}}</div>{{/primary_sigs}}</div></details></div>{{/has_primary_uid}}{{#other_uids}}{{^is_uat}}<div class="fp-uid-block{{#revoked}} rev{{/revoked}}"><span class="fp-uid">{{text}}</span>{{#revoked}}<span class="fp-badge mini" data-i18n="revoked" data-i18n-tooltip="revoked_tooltip">REVOKED</span>{{/revoked}}<details class="fp-sigs"{{#opts.verbose}} open{{/opts.verbose}}><summary data-i18n-tooltip="sig_toggle_tooltip"><span data-i18n="signatures">certifications</span>: {{sig_count}}</summary><div class="fp-sigs-list">{{#sigs}}<div class="fp-sig{{#kind_is_rev}} rev{{/kind_is_rev}}"><span class="fp-sigkind">{{kind}}</span><a class="fp-sigkid" href="lookup?op=index&search=0x{{search_hex}}">0x{{keyid_hex16}}</a>{{#has_date}}<span class="fp-sigdate" data-i18n-tooltip="sigdate_tooltip">{{date_str_iso}}</span>{{/has_date}}{{#signer_uid_known}}<span class="fp-signer">{{signer_uid}}</span>{{/signer_uid_known}}{{^signer_uid_known}}<span class="fp-signer" data-i18n="user_not_found">[user id not found]</span>{{/signer_uid_known}}</div>{{/sigs}}</div></details></div>{{/is_uat}}{{/other_uids}}</div>
+    <div class="fp-fp" data-i18n-tooltip="fingerprint_tooltip"><span>{{fingerprint_head}}</span> <span>{{fingerprint_tail}}</span></div>
+    <div class="fp-uids">{{#has_primary_uid}}<div class="fp-uid-block"><span class="fp-uid">{{primary_uid}}</span><details class="fp-sigs"{{#opts.verbose}} open{{/opts.verbose}}><summary data-i18n-tooltip="sig_toggle_tooltip"><span data-i18n="signatures">certifications</span>: {{primary_sig_count}}</summary><div class="fp-sigs-list">{{#primary_sigs}}<div class="fp-sig{{#kind_is_rev}} rev{{/kind_is_rev}}{{#is_self}} self{{/is_self}}"><span class="fp-sigkind">{{kind}}</span><a class="fp-sigkid" href="lookup?op=index&search=0x{{search_hex}}">0x{{keyid_hex16}}</a>{{#has_date}}<span class="fp-sigdate" data-i18n-tooltip="sigdate_tooltip">{{date_str_iso}}</span>{{/has_date}}{{^is_self}}{{#signer_uid_known}}<span class="fp-signer">{{signer_uid}}</span>{{/signer_uid_known}}{{^signer_uid_known}}<span class="fp-signer" data-i18n="user_not_found">[user id not found]</span>{{/signer_uid_known}}{{/is_self}}</div>{{/primary_sigs}}</div></details></div>{{/has_primary_uid}}{{#other_uids}}{{^is_uat}}<div class="fp-uid-block{{#revoked}} rev{{/revoked}}"><span class="fp-uid">{{text}}</span>{{#revoked}}<span class="fp-badge mini" data-i18n="revoked" data-i18n-tooltip="revoked_tooltip">REVOKED</span>{{/revoked}}<details class="fp-sigs"{{#opts.verbose}} open{{/opts.verbose}}><summary data-i18n-tooltip="sig_toggle_tooltip"><span data-i18n="signatures">certifications</span>: {{sig_count}}</summary><div class="fp-sigs-list">{{#sigs}}<div class="fp-sig{{#kind_is_rev}} rev{{/kind_is_rev}}{{#is_self}} self{{/is_self}}"><span class="fp-sigkind">{{kind}}</span><a class="fp-sigkid" href="lookup?op=index&search=0x{{search_hex}}">0x{{keyid_hex16}}</a>{{#has_date}}<span class="fp-sigdate" data-i18n-tooltip="sigdate_tooltip">{{date_str_iso}}</span>{{/has_date}}{{^is_self}}{{#signer_uid_known}}<span class="fp-signer">{{signer_uid}}</span>{{/signer_uid_known}}{{^signer_uid_known}}<span class="fp-signer" data-i18n="user_not_found">[user id not found]</span>{{/signer_uid_known}}{{/is_self}}</div>{{/sigs}}</div></details></div>{{/is_uat}}{{/other_uids}}</div>
   </div>
 </div>{{/keys}}
 </div>

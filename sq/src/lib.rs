@@ -553,6 +553,29 @@ pub unsafe extern "C" fn fsq_cert_attributes(
     })
 }
 
+/// One self-signature on a user ID: the uid's rank among the
+/// certificate's, whether it revokes the uid, and its creation time.
+pub type FsqSelfSigCb = unsafe extern "C" fn(ctx: *mut c_void, uid: usize, revocation: c_int, created: i64);
+
+#[no_mangle]
+pub unsafe extern "C" fn fsq_cert_self_sigs(cert: *const FsqCert, cb: Option<FsqSelfSigCb>, ctx: *mut c_void) -> c_long {
+    let Some(cb) = cb else { return -1 };
+    if cert.is_null() {
+        return -1;
+    }
+    let c = &(*cert).cert;
+    guard(-1, || {
+        let mut n: c_long = 0;
+        for (i, ua) in c.userids().enumerate() {
+            for (rev, s) in ua.self_signatures().map(|s| (0, s)).chain(ua.self_revocations().map(|s| (1, s))) {
+                cb(ctx, i, rev, s.signature_creation_time().map(secs).unwrap_or(0));
+                n += 1;
+            }
+        }
+        n
+    })
+}
+
 /// Map a verification error to a verdict.
 fn verdict_of(e: &anyhow::Error) -> c_int {
     match e.downcast_ref::<openpgp::Error>() {

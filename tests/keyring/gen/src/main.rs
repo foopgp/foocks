@@ -252,7 +252,7 @@ fn main() -> Result<()> {
     }
     case!(cases, "LEG", leg, "1", "refused", "legacy uid (u4= in the comment), no eid uid, certified by R1");
     case!(cases, "LEGB", legb, "2", "refused", "legacy, certified by LEG");
-    case!(cases, "P", p, "unlinked", "unlinked", "PGP ID; R1 certified its email uid only: dropped");
+    case!(cases, "P", p, "1", "1", "PGP ID; R1 certified its email uid only: counts as any other");
     case!(cases, "ISO", iso, "unlinked", "unlinked", "PGP ID, no certification");
     case!(cases, "REVCER", revcer, "revoked", "revoked", "certified by R1, then revoked by its holder");
     case!(cases, "X", x, "unlinked", "unlinked", "certified only by REVCER (revoked)");

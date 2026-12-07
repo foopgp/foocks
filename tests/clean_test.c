@@ -189,7 +189,7 @@ static void rules_of(struct fk_rules *r, bool pgpid_only)
     r->n_blocked = nblocked;
 }
 
-static const char *unreachable_ones[] = { "H9", "P", "ISO", "X", "Y", "Z", "UNK", "EIDREV", "BADSIG", "SHA1", "PQV4" };
+static const char *unreachable_ones[] = { "H9", "ISO", "X", "Y", "Z", "UNK", "EIDREV", "BADSIG", "SHA1", "PQV4" };
 #define N_UNREACHABLE (sizeof unreachable_ones / sizeof *unreachable_ones)
 
 int main(int argc, char **argv)

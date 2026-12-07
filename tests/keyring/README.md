@@ -28,7 +28,7 @@ stripped, § 5.2), `expired` (kept as it is, § 5.2), or `refused` (not stored).
 | A, B | chain from R1, on the eid uid | 1, 2 | 1, 2 |
 | H1…H9 | chain from R2 | 1…8, H9 unlinked | same |
 | LEG, LEGB | legacy uid `Name (u4=…) <address>`, no eid uid | 1, 2 | refused |
-| P | PGP ID; R1 certified its email uid only | unlinked | unlinked |
+| P | PGP ID; R1 certified its email uid only | 1 | 1 |
 | ISO | PGP ID, no certification | unlinked | unlinked |
 | REVCER | revoked by its holder | revoked | revoked |
 | X | certified only by REVCER | unlinked | unlinked |

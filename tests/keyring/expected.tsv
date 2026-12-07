@@ -14,7 +14,7 @@ H8	C9CBCAF5C6DA20382AE12BF08DABA1B4918F3DDC	4	8	8	chain from R2
 H9	16FF81AE99CEAD6C40FA58B4433363B2E11A5568	4	unlinked	unlinked	depth 9 > max_depth 8
 LEG	7FC51D6E0EC86D3EAABF7FDCCB2C2E65F6CB25D4	4	1	refused	legacy uid (u4= in the comment), no eid uid, certified by R1
 LEGB	8111D3B4E1D31AB6B0BCCD5C31FA71C826127903	4	2	refused	legacy, certified by LEG
-P	0BED8140D3D85338179E6475C70202CFB38788F2	4	unlinked	unlinked	PGP ID; R1 certified its email uid only: dropped
+P	0BED8140D3D85338179E6475C70202CFB38788F2	4	1	1	PGP ID; R1 certified its email uid only: counts as any other
 ISO	E38911244A1D75F1A39ABC830E3B99CCD68BCCFF	4	unlinked	unlinked	PGP ID, no certification
 REVCER	D8093E8E5401BE16414526B19CC32F1D393C3895	4	revoked	revoked	certified by R1, then revoked by its holder
 X	A13B2EE77740EF2E256A554AE65872D3CA52847C	4	unlinked	unlinked	certified only by REVCER (revoked)

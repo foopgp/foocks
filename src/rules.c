@@ -406,14 +406,11 @@ static void judge_certifications(struct fk_ring *ring, size_t i, const fsq_polic
         const struct fsq_certification *c = &f->certifications[n];
         e->issuer[n] = FK_NONE;
         e->keep[n] = FK_DROP;
-        /* § 3.3: on the live eid uid of a PGP ID certificate, on any live
-         * uid of another. */
+        /* § 3.3: on any live uid kept. */
         if (!e->keep_uid[c->uid] || f->uids[c->uid].revoked)
             continue;
         /* § 3.3: not dated in the future, past the clock skew allowed. */
         if (c->created > now + FK_CLOCK_SKEW)
-            continue;
-        if (e->pgpid && c->uid != e->eid_uid)
             continue;
         size_t j = fk_ring_find(ring, c->issuer, c->issuer_len);
         if (j == i)

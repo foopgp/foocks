@@ -107,8 +107,8 @@ foocks:
 format. It is an option, not the rule: on keys.foopgp.org in 2026-12, half of
 the certificates the web of trust authenticates from the root are older
 certificates without an eid uid (eval/EVALUATION.md). With `pgpid_only =
-true`: one shape of certificate, one place for certifications, an eid always
-present for the collision checks. A certificate in PGP ID format has, live:
+true`: one shape of certificate, an eid always present for the collision
+checks. A certificate in PGP ID format has, live:
 
 1. exactly one eid uid;
 2. at least one uid carrying an email address;
@@ -124,10 +124,10 @@ nobody links it), for `broken_retention`, then deleted (§ 5.2).
 
 ### 3.3 Where certifications are kept
 
-On a certificate in PGP ID format, certifications are kept **only on the
-live eid uid**; those on its other uids are dropped. On any other
-certificate (accepted when `pgpid_only = false`), they are kept on every
-live uid, and any of them counts for reachability.
+Certifications are kept on every live uid, and any of them counts for
+reachability, whatever the format of the certificate. Which uid a
+certification must be on to count for a person is the client's rule, not
+the server's: the PGP ID applications count only those on the eid uid.
 
 A certification is kept when its issuer's certificate is on the server and
 the signature verifies. One certification per issuer and uid: the latest

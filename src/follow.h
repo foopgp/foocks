@@ -24,8 +24,8 @@ struct fk_follow {
     pthread_mutex_t *lock; /* held around every use of STORE; NULL: none */
     const char *source;    /* who is followed: its host name */
     const char *base;      /* where: http(s)://host[:port] */
-    /* Take in ARMORED, certificates as an op=get answers them: how many
-     * changed here, or -1. Called with LOCK not held. */
+    /* Take in DATA, certificates armored (op=get) or binary (/pks/certs):
+     * how many changed here, or -1. Called with LOCK not held. */
     long (*take)(void *ctx, const char *data, size_t len);
     void *ctx;
     /* Mirror: what the source no longer serves, or never served, goes --

@@ -224,7 +224,8 @@ Everything runs in your browser — nothing is uploaded.</p>
       if (!u.userID || isRevokedUser(u)) return;
       (u.selfCertifications || []).forEach(function (c) { if (c.preferredKeyServer) anyks = c.preferredKeyServer; });
     });
-    return primks || anyks || "hkps://keys.foopgp.org";
+    /* No preferred key server: the one serving this page. */
+    return primks || anyks || "hkps://" + location.host;
   }
 
   // Turn a keyserver URI into the op=get lookup URL for KEY;MEDIATYPE.

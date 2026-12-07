@@ -2613,7 +2613,7 @@ bool fk_store_served(struct fk_store *s, const struct fk_fpr *fpr, uint8_t out[3
     return ok;
 }
 
-/* LUERB (SPEC § 2): the first that applies of Broken, Revoked, Expired,
+/* CLUERB less C (SPEC § 2): the first that applies of Broken, Revoked, Expired,
  * Unlinked, Linked. */
 static char letter(int state, int refusal, int64_t expires, int depth, int64_t now)
 {

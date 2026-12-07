@@ -158,6 +158,7 @@ struct fk_stats {
     long deleted_day;     /* of which deletions by the rules */
 };
 
+/* The letters of CLUERB a server gives: never C, a person's own (SPEC § 2). */
 #define FK_STATUSES "LUERB"
 bool fk_store_stats(struct fk_store *s, int64_t now, struct fk_stats *out);
 
@@ -202,7 +203,7 @@ struct fk_status {
     int64_t first_seen;
     int64_t unreachable_since; /* 0: linked */
     int refusal;               /* enum fk_refusal: Broken when not 0 */
-    char status;               /* LUERB (SPEC § 2) */
+    char status;               /* L, U, E, R or B of CLUERB (SPEC § 2) */
 };
 
 bool fk_store_status(struct fk_store *s, const struct fk_fpr *fpr, struct fk_status *out);

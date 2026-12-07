@@ -335,7 +335,7 @@ static struct tmpl_value *key_value(struct fk_server *srv, fsq_cert *c, const st
     tmpl_map_set(k, "revoked", tmpl_bool(fa->state == FSQ_REVOKED));
     tmpl_map_set(k, "has_revoked_date", tmpl_bool(fa->revoked_at > 0));
     tmpl_map_set(k, "revoked_str_iso", date_value(fa->revoked_at));
-    /* LUERB (SPEC § 2), as the store judges it. */
+    /* L, U, E, R or B of CLUERB (SPEC § 2), as the store judges it. */
     struct fk_fpr f = { (uint8_t)fa->fpr_len, { 0 } };
     memcpy(f.b, fa->fpr, fa->fpr_len);
     struct fk_status st;

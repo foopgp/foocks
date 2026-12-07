@@ -41,8 +41,13 @@ foocks:
 - **Certification**: a third-party signature (types 0x10–0x13) on a uid.
 - **Trust root**: a certificate named in the configuration; the web starts
   there. There may be several.
-- **Status** of a stored certificate, one letter, **LUERB**, the first that
-  applies in this order (B > R > E > U > L):
+- **Status** of a certificate, one letter of **CLUERB**, a vocabulary
+  shared with the PGP ID applications (foodjis): the first that applies in
+  the order B > R > E > U > L > C. **C**ertified, weighed by the trust
+  one gives to each certifier from one's own certificate, implies Linked;
+  it belongs to a person's keyring, and a server, which trusts nobody more
+  than another, never gives it. A stored certificate is one of the five
+  others, **LUERB**:
   - **B**roken: no live uid left, every one revoked by its holder (§ 3.1),
     or no longer in PGP ID format under `pgpid_only` (§ 3.2), e.g. its
     email uids all revoked;
@@ -287,7 +292,7 @@ machine-readable form has no record for them (§ 5.2 of the draft).
 Without `options=mr`, `op=index` and `op=vindex` answer a browser with the
 page of `key_index.html` (directive `templates`; empty: plain text, the
 fastest): one card per certificate, its photos framed in the colour of its
-LUERB status (§ 2) -- Linked sky blue (not the blue of links), Unlinked
+status (§ 2) -- Linked sky blue (not the blue of links), Unlinked
 yellow, Expired orange, Revoked red, Broken deeper red -- and the name of
 each certifier the store holds. `op=photo&search=0x<fingerprint>&idx=N`
 serves the JPEG of the certificate's user attribute N, as onak-foopgp did.
@@ -629,7 +634,7 @@ not know**. A change that would break a reader gets another format number.
   `log_retention`); `last_seq`: the newest ever written. 0 and 0: none.
 - An entry: `seq` (increasing, never reused in a journal), `time` (UTC),
   `event`, `level` (its name, § 10), `fingerprint` (or `null`: an event about no one certificate),
-  `status` (LUERB, § 2, after the event; `null` when the certificate is
+  `status` (L, U, E, R or B, § 2, after the event; `null` when the certificate is
   not stored), `sha256` (of the copy served after the event, as in § 6.2;
   `null` when it is not served), `detail` (for people: never to be parsed).
 - Events: `new`, `updated`, `unchanged`, `refused`, `failed` (a

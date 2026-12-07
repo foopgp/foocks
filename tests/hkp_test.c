@@ -276,6 +276,22 @@ int main(int argc, char **argv)
     CHECK(h && h2s && !strncmp(h, h2s, 11 + 64), "/pks/fingerprints?status=1: the same hash");
     fk_response_free(&rs2);
     fk_response_free(&rs);
+    /* /pks/certs (§ 6.2): binary by default, armored when asked. */
+    rs = get("/pks/certs", NULL, 0);
+    CHECK(rs.status == 200 && rs.len > 0 && ((uint8_t)rs.body[0] == 0x99 || (uint8_t)rs.body[0] == 0xC6)
+              && !strcmp(rs.content_type, "application/pgp-keys"),
+          "/pks/certs: binary, application/pgp-keys");
+    size_t binary = rs.len;
+    fk_response_free(&rs);
+    struct fk_arg c2[] = { { "armor", "1" } };
+    rs = get("/pks/certs", c2, 1);
+    CHECK(rs.status == 200 && rs.len > binary && has(&rs, "-----BEGIN PGP PUBLIC KEY BLOCK-----"),
+          "/pks/certs?armor=1: armored");
+    fk_response_free(&rs);
+    struct fk_arg c3[] = { { "armor", "yes" } };
+    rs = get("/pks/certs", c3, 1);
+    CHECK(rs.status == 400, "/pks/certs?armor=yes: 400");
+    fk_response_free(&rs);
     struct fk_arg f2[] = { { "status", "yes" } };
     rs = get("/pks/fingerprints", f2, 1);
     CHECK(rs.status == 400, "/pks/fingerprints?status=yes: 400");

@@ -379,9 +379,14 @@ A program that has walked the tree reads the journal from the `last_seq`
 the root gave: what changed while it walked is there.
 
 `GET /pks/certs[/AB[/CD[/EF]]]` answers every certificate below a node,
-armored, when it holds no more than 5 000 (413 otherwise: ask the nodes
-below): what a follower holding nothing there fetches in one request rather
-than by hundreds with `op=get` -- 257 requests for a million certificates.
+when it holds no more than 5 000 (413 otherwise: ask the nodes below):
+what a follower holding nothing there fetches in one request rather than
+by hundreds with `op=get` -- 257 requests for a million certificates.
+Binary by default, the copies served as they are stored: armor adds a
+third and costs the server a pass over up to 5 000 certificates, for a
+program that reads binary anyway. `?armor=1`: armored, for a person or a
+program that wants text. `application/pgp-keys` either way: the type says
+what the content is, not how it is written.
 
 ## 7. Storage
 

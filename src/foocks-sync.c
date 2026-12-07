@@ -33,10 +33,10 @@ struct sync {
     const fsq_policy *policy;
 };
 
-static long take(void *ctx, const char *armored, size_t len)
+static long take(void *ctx, const char *data, size_t len)
 {
     struct sync *x = ctx;
-    return fk_store_submit(x->store, x->rules, x->policy, time(NULL), (const uint8_t *)armored, len, NULL, NULL);
+    return fk_store_submit(x->store, x->rules, x->policy, time(NULL), (const uint8_t *)data, len, NULL, NULL);
 }
 
 static void drop(void *ctx, const struct fk_fpr *fpr)

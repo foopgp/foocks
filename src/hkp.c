@@ -801,10 +801,16 @@ static void put_cert(void *ctx, const struct fk_fpr *fpr, const uint8_t served[3
 }
 
 /* /pks/certs[/AB[/CD[/EF]]] (SPEC § 6.2): every certificate below a node of
- * the tree, armored, when it holds no more than FK_CERTS_PAGE -- what a
- * follower holding nothing there fetches in one request. */
+ * the tree, when it holds no more than FK_CERTS_PAGE -- what a follower
+ * holding nothing there fetches in one request. Binary, as stored; armored
+ * with ?armor=1. application/pgp-keys either way: the type says what the
+ * certificates are, not how they are written. */
 static void certs(struct fk_server *srv, const struct fk_request *rq, struct fk_response *rs)
 {
+    const char *v = arg(rq, "armor");
+    if (v && strcmp(v, "0") && strcmp(v, "1"))
+        return text(rs, 400, "armor: 0 or 1");
+    bool armor = v && !strcmp(v, "1");
     char prefix[7];
     if (!tree_prefix(rq->path + strlen("/pks/certs"), prefix))
         return text(rs, 404, "Not found: /pks/certs/XX/XX/XX, two hex digits a level");
@@ -819,6 +825,8 @@ static void certs(struct fk_server *srv, const struct fk_request *rq, struct fk_
     struct out o;
     struct certs_out c = { srv->store, open_out(&o) };
     fk_store_tree_entries(srv->store, prefix, put_cert, &c);
+    if (!armor)
+        return finish(rs, &o, 200, "application/pgp-keys");
     fclose(o.f);
     uint8_t *armored = NULL;
     size_t alen = 0;

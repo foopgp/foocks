@@ -54,7 +54,9 @@ foocks:
   - **R**evoked by its holder (§ 5.2);
   - **E**xpired, by its own expiry or, without one, past `assumed_validity`
     (§ 5.2);
-  - **U**nlinked: not linked to a trust root;
+  - **U**nlinked, uncertified or unknown: not linked to a trust root, or
+    not weighed yet -- a certificate that will be L or C reads U until the
+    web is computed;
   - **L**inked to a trust root by a chain of at most `max_depth` valid
     certifications (§ 5.1).
 - **Rules**: the configuration items that decide what a server keeps.

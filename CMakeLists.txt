@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0-only
 cmake_minimum_required(VERSION 3.25)
-project(foocks VERSION 0.0.3 LANGUAGES C)
+project(foocks VERSION 0.0.5 LANGUAGES C)
 include(GNUInstallDirs)
 # Where the HTML template is read from by default (directive templates).
 add_compile_definitions(FOOCKS_TEMPLATES="${CMAKE_INSTALL_FULL_DATADIR}/foocks/templates")

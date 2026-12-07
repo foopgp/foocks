@@ -1,3 +1,28 @@
+foocks (0.0.5-1) UNRELEASED; urgency=medium
+
+  * New upstream release 0.0.5:
+    - Past 255 certifications on a user ID, those of the worst issuers go
+      first (broken, revoked, expired, absent, unlinked), then the oldest;
+      a certification dated more than two hours ahead is not kept.
+    - Certifications are kept on every live user ID, in PGP ID format or
+      not: which ones count for a person is the client's rule.
+    - The statuses are named CLUERB, as in foodjis (a server never says C).
+    - /pks/fingerprints?status=1; /pks/certs binary by default, ?armor=1.
+    - The pages: the look of the EID pages everywhere, one footer with the
+      server's name and version, no Milligram; the search page says what
+      it searches.
+    - No mail directives any more (admin, mail_from, mail_sign_key, mta,
+      report_period): a program of its own will tell people, from the
+      journal (docs/foocks-mail.md). A configuration that still sets one
+      stops foocksd: remove the line.
+    - foocksd --help, and so its man page, names the proxy examples.
+    - The version is right again: 0.0.4 called itself 0.0.3.
+    - The first cleaning run judges every certificate again (rules
+      version 3).
+  * No more libjs-milligram, nor the /javascript link that served it.
+
+ -- Jean-Jacques Brucker <jjbrucker@foopgp.org>  Mon, 07 Dec 2026 12:00:00 +0100
+
 foocks (0.0.4-1) unstable; urgency=medium
 
   [ Mnêmê ]

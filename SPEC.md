@@ -34,7 +34,7 @@ foocks:
 
 - **Certificate**: an OpenPGP transferable public key (RFC 4880 § 11.1).
 - **eid uid**: a user ID of the form `UID:urn:eid:<eid>` (PGP ID convention,
-  [draft-foopgp-openpgp-vcard-00]).
+  [draft-foopgp-openpgp-vcard-01]).
 - **Live** (uid, subkey, certificate): not revoked, not expired, bound by a
   valid self-signature.
 - **Certification**: a third-party signature (types 0x10–0x13) on a uid.
@@ -868,5 +868,5 @@ the block list, multi-search.
 - [RFC 9580] OpenPGP (version 6 keys).
 - [draft-ietf-openpgp-pqc] Post-Quantum Cryptography in OpenPGP.
 - [draft-ietf-openpgp-hkp-01] OpenPGP HTTP Keyserver Protocol.
-- [draft-foopgp-openpgp-vcard-00] vCard properties in OpenPGP user IDs.
+- [draft-foopgp-openpgp-vcard-01] vCard properties in OpenPGP user IDs.
 - [draft-nwjw-openpgp-cert-d-00] Shared PGP Certificate Directory.

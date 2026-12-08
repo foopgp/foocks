@@ -192,8 +192,12 @@ static void op_get(struct fk_server *srv, const struct fk_request *rq, struct fk
     for (size_t i = 0; i < n; i++) {
         uint8_t *data = NULL;
         size_t len = 0;
-        if (fk_store_get(srv->store, all[i].b, all[i].len, &data, &len))
+        if (fk_store_get(srv->store, all[i].b, all[i].len, &data, &len)) {
             fwrite(data, 1, len, f);
+            int64_t t = fk_store_updated(srv->store, all[i].b, all[i].len);
+            if (t > rs->last_modified)
+                rs->last_modified = t;
+        }
         free(data);
     }
     fclose(f);

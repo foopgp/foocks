@@ -318,6 +318,10 @@ does not read the store), with a link to the certificate of its admin when
 
 Extension: **multi-search**, several certificates in one `op=get` (§ 6.3).
 
+An answer to `op=get` carries `Last-Modified`: when the newest of the
+certificates served last changed in the store, a judgement that changes
+nothing leaving it as it was ([draft-ietf-openpgp-hkp-02] § 7.3).
+
 Text search: by email address (exact, case-insensitive), by eid, by name
 (`FN:`). Short key IDs (32 bits) are refused.
 
@@ -828,7 +832,8 @@ the block list, multi-search.
 - [RFC 9580] OpenPGP (version 6 keys).
 - [RFC 9980] Post-Quantum Cryptography in OpenPGP.
 - [draft-ietf-openpgp-hkp-01] OpenPGP HTTP Keyserver Protocol (the version
-  this specification was written against; -02 has since appeared).
+  this specification was written against), and
+  [draft-ietf-openpgp-hkp-02], its next version.
 - [draft-dkg-openpgp-abuse-resistant-keystore-06] Abuse-Resistant OpenPGP
   Keystores.
 - [draft-foopgp-openpgp-vcard-01] vCard properties in OpenPGP user IDs.
@@ -842,6 +847,7 @@ the block list, multi-search.
 [RFC 9580]: https://www.rfc-editor.org/rfc/rfc9580
 [RFC 9980]: https://www.rfc-editor.org/rfc/rfc9980
 [draft-ietf-openpgp-hkp-01]: https://datatracker.ietf.org/doc/html/draft-ietf-openpgp-hkp-01
+[draft-ietf-openpgp-hkp-02]: https://datatracker.ietf.org/doc/html/draft-ietf-openpgp-hkp-02
 [draft-dkg-openpgp-abuse-resistant-keystore-06]: https://datatracker.ietf.org/doc/html/draft-dkg-openpgp-abuse-resistant-keystore-06
 [draft-foopgp-openpgp-vcard-01]: https://foopgp.org/documents/en/draft-foopgp-openpgp-vcard-01.txt
 [draft-nwjw-openpgp-cert-d-00]: https://datatracker.ietf.org/doc/html/draft-nwjw-openpgp-cert-d-00

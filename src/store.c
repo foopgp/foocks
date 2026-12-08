@@ -63,7 +63,7 @@ static const char schema[] =
     "  pgpid INTEGER NOT NULL,"
     "  data BLOB NOT NULL,"
     "  first_seen INTEGER NOT NULL,"
-    "  updated INTEGER NOT NULL,"
+    "  updated INTEGER NOT NULL," /* when the copy served (data) last changed */
     "  depth INTEGER NOT NULL DEFAULT -1,"
     "  unreachable_since INTEGER,"
     "  tag BLOB," /* the backend's tag of the copy written there */
@@ -847,7 +847,8 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
     sqlite3_stmt *st;
     if (id) {
         st = prep(s, "UPDATE cert SET version = ?, state = ?, created = ?, expires = ?, pgpid = ?,"
-                     " data = ?, updated = ?7, revoked_at = ?, refusal = ?9,"
+                     " data = ?, updated = CASE WHEN data IS ?6 THEN updated ELSE ?7 END,"
+                     " revoked_at = ?, refusal = ?9,"
                      " refused_since = CASE WHEN ?9 = 0 THEN NULL ELSE coalesce(refused_since, ?7) END,"
                      " served = ?12 WHERE id = ?10");
         sqlite3_bind_int64(st, 10, id);
@@ -2693,6 +2694,19 @@ bool fk_store_get(struct fk_store *s, const uint8_t *id, size_t len, uint8_t **o
     }
     sqlite3_finalize(st);
     return found;
+}
+
+int64_t fk_store_updated(struct fk_store *s, const uint8_t *fpr, size_t len)
+{
+    sqlite3_stmt *st = prep(s, "SELECT updated FROM cert WHERE fpr = ?");
+    int64_t t = 0;
+    if (!st)
+        return 0;
+    sqlite3_bind_blob(st, 1, fpr, (int)len, SQLITE_STATIC);
+    if (sqlite3_step(st) == SQLITE_ROW)
+        t = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    return t;
 }
 
 size_t fk_store_find_id(struct fk_store *s, const uint8_t *id, size_t len, struct fk_fpr *out, size_t max)

@@ -69,11 +69,12 @@ static const struct directive table[] = {
       "The server's own name, as its peers know it: a machine's name, not a\n"
       "name several machines answer for (SPEC § 9.2). Default: the host's full\n"
       "name, as hostname -f gives it." },
-    { "listen", LISTENS, AT(listen), "127.0.0.1:11371", LOCAL | SERVER,
+    { "listen", LISTENS, AT(listen), "*:11371", LOCAL | SERVER,
       "Where foocksd listens: ADDRESS:PORT, [IPv6]:PORT, or *:PORT for every\n"
-      "address, IPv4 and IPv6; 'listen += ...' adds one. *:11371 serves hkp://\n"
-      "directly and lets a TLS reverse proxy in on the loopback, as the sites\n"
-      "in /usr/share/doc/foocks/examples do." },
+      "address, IPv4 and IPv6; 'listen += ...' adds one. The default serves\n"
+      "hkp:// directly and lets a TLS reverse proxy in on the loopback, as the\n"
+      "sites in /usr/share/doc/foocks/examples do. 127.0.0.1:11371 leaves\n"
+      "foocksd to the reverse proxy alone, the one trusted_proxy names." },
     { "trusted_proxy", ADDRS, AT(trusted_proxy), "127.0.0.1", LOCAL | SERVER,
       "The reverse proxies whose X-Forwarded-For is believed, by address;\n"
       "'trusted_proxy += ADDRESS' adds one (SPEC § 12.2). The default is the\n"

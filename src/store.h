@@ -216,6 +216,10 @@ bool fk_store_status(struct fk_store *s, const struct fk_fpr *fpr, struct fk_sta
  * ID (8, 20 or 32 bytes), as stored, binary. Free with free(). */
 bool fk_store_get(struct fk_store *s, const uint8_t *id, size_t len, uint8_t **out, size_t *outlen);
 
+/* When the copy served of the certificate FPR last changed, 0 when it is
+ * not stored (Last-Modified, [draft-ietf-openpgp-hkp-02] § 7.3). */
+int64_t fk_store_updated(struct fk_store *s, const uint8_t *fpr, size_t len);
+
 /* The fingerprints of the certificates whose primary key or a subkey has
  * this fingerprint or key ID (8, 20 or 32 bytes), at most MAX. */
 size_t fk_store_find_id(struct fk_store *s, const uint8_t *id, size_t len, struct fk_fpr *out, size_t max);

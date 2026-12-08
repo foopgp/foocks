@@ -6,10 +6,10 @@
 #      nginx -t && systemctl reload nginx
 #   3. certbot --nginx (package python3-certbot-nginx): it adds HTTPS on
 #      443, its certificate, and the redirection from 80;
-#   4. in /etc/foocks/conf.d/50-local.conf:
-#        listen = *:11371          # hkp:// directly, and nginx's way in
-#      then systemctl restart foocks. nginx's X-Forwarded-For is believed,
-#      as it comes from the loopback (trusted_proxy, SPEC § 12.2).
+#   4. nothing to set in foocks: it listens on *:11371 (listen), hkp://
+#      directly and nginx's way in, and believes nginx's X-Forwarded-For, as
+#      it comes from the loopback (trusted_proxy, SPEC § 12.2). With
+#      listen = 127.0.0.1:11371, only nginx reaches foocksd.
 #
 # HKP in clear on 11371 (hkp://, what gpg asks by default) is foocksd's
 # own: nginx must not listen on 11371 itself.

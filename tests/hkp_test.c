@@ -129,12 +129,23 @@ int main(int argc, char **argv)
     fk_hkp_handle(&srv, &add, now, &rs);
     CHECK(rs.status == 200 && rs.changed == 0 && has(&rs, " unchanged"), "POST /pks/add again: unchanged");
     fk_response_free(&rs);
-    fsq_bytes_free(armored, alen);
-    free(form);
 
     char h1[70], h2[70];
     hex(&r1->fpr, h1);
     hex(&r2->fpr, h2);
+
+    /* Last-Modified: when the copy served changed, not when it came again. */
+    {
+        struct fk_response later = { 0 };
+        fk_hkp_handle(&srv, &add, now + 100, &later);
+        fk_response_free(&later);
+        struct fk_arg lm[] = { { "op", "get" }, { "search", h1 } };
+        later = get("/pks/lookup", lm, 2);
+        CHECK(later.last_modified == now, "op=get: Last-Modified is when it changed, not when it came again unchanged");
+        fk_response_free(&later);
+    }
+    fsq_bytes_free(armored, alen);
+    free(form);
 
     /* op=get by fingerprint, by long key ID; the multi-search header. */
     struct fk_arg a1[] = { { "op", "get" }, { "search", h1 } };

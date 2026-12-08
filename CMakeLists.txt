@@ -156,7 +156,8 @@ install(FILES examples/cron/foocks-sync DESTINATION ${CMAKE_INSTALL_DATADIR}/doc
 # serves (directive html).
 install(DIRECTORY templates/ DESTINATION ${CMAKE_INSTALL_DATADIR}/foocks/templates)
 install(DIRECTORY html/ DESTINATION ${CMAKE_INSTALL_DATADIR}/foocks/html)
-# The specification among them, as a page: cmark-gfm, or pandoc.
+# The specification among them, as pages: the SPEC and the multi-search
+# (docs/MULTI-SEARCH.md), with cmark-gfm, or pandoc.
 find_program(CMARK_GFM cmark-gfm)
 find_program(PANDOC pandoc)
 if(CMARK_GFM OR PANDOC)
@@ -164,10 +165,16 @@ if(CMARK_GFM OR PANDOC)
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/spec2html.sh ${CMAKE_CURRENT_SOURCE_DIR}/SPEC.md
             ${CMAKE_CURRENT_BINARY_DIR}/spec.html
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/SPEC.md ${CMAKE_CURRENT_SOURCE_DIR}/tools/spec2html.sh)
-  add_custom_target(spec_html ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/spec.html)
-  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/spec.html DESTINATION ${CMAKE_INSTALL_DATADIR}/foocks/html)
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/multi-search.html
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/spec2html.sh ${CMAKE_CURRENT_SOURCE_DIR}/docs/MULTI-SEARCH.md
+            ${CMAKE_CURRENT_BINARY_DIR}/multi-search.html multi-search
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/docs/MULTI-SEARCH.md ${CMAKE_CURRENT_SOURCE_DIR}/tools/spec2html.sh)
+  add_custom_target(spec_html ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/spec.html
+                                          ${CMAKE_CURRENT_BINARY_DIR}/multi-search.html)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/spec.html ${CMAKE_CURRENT_BINARY_DIR}/multi-search.html
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/foocks/html)
 else()
-  message(WARNING "neither cmark-gfm nor pandoc: no spec.html")
+  message(WARNING "neither cmark-gfm nor pandoc: no spec.html nor multi-search.html")
 endif()
 
 add_executable(conf_test tests/conf_test.c)

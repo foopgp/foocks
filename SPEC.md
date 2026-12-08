@@ -7,7 +7,7 @@ ready; it is tried on keydev.foopgp.org first.
 Status: **draft 0.7, 2026-12-05.** Implementation started (docs/IMPLEMENTATION.md). The
 questions still open are gathered in § 15.
 
-Key words MUST, SHOULD and MAY are used as in RFC 2119.
+Key words MUST, SHOULD and MAY are used as in [RFC 2119].
 
 
 ## 1. Purpose
@@ -32,7 +32,7 @@ foocks:
 
 ## 2. Terms
 
-- **Certificate**: an OpenPGP transferable public key (RFC 4880 § 11.1).
+- **Certificate**: an OpenPGP transferable public key ([RFC 4880] § 11.1).
 - **eid uid**: a user ID of the form `UID:urn:eid:<eid>` (PGP ID convention,
   [draft-foopgp-openpgp-vcard-01]).
 - **Live** (uid, subkey, certificate): not revoked, not expired, bound by a
@@ -88,7 +88,7 @@ foocks:
   - `max_packet_size` (default 32 768 bytes): a larger signature is
     dropped; a larger uid or subkey, with its signatures; a larger primary
     key, the certificate refused. The draft says 8 383; 32 768 lets the
-    post-quantum signatures of RFC 9980 in from now on (SLH-DSA-SHAKE-256s:
+    post-quantum signatures of [RFC 9980] in from now on (SLH-DSA-SHAKE-256s:
     29 792 bytes, SLH-DSA-SHAKE-128f: 17 088, ML-DSA-87+Ed448: 4 741), so
     that accepting them will not mean raising it;
   - `max_attribute_size` (default 65 536 bytes) for user attributes;
@@ -175,8 +175,8 @@ the list (`doc/evil32.blacklist`).
 
 ### 3.5 Versions and algorithms to come
 
-Version 6 certificates (RFC 9580) and post-quantum algorithms
-([draft-ietf-openpgp-pqc]) are not accepted at first, but nothing in foocks
+Version 6 certificates ([RFC 9580]) and post-quantum algorithms
+([RFC 9980]) are not accepted at first, but nothing in foocks
 may assume version 4:
 
 - fingerprints are of variable length (20 bytes in v4, 32 in v6), and so are
@@ -398,61 +398,19 @@ what the content is, not how it is written.
 
 An extension to HKP: [draft-ietf-openpgp-hkp-01] has no way to ask for
 several certificates at once, so a client refreshing fifty of them makes
-fifty requests. With it, it makes one. Implemented by foocks and by onak
-on keys.foopgp.org (onak-foopgp, `doc/MULTI-SEARCH`); foodjis uses it.
-What follows is enough to implement it, server or client; it is also
-proposed for the draft (§ 15).
-
-**Request.**
+fifty requests. With it, it makes one:
 
 ```
 GET /pks/lookup?op=get&search=0x<id>&search=0x<id>&...[&options=mr]
 ```
 
-- Each `search` is a long key ID (16 hex digits) or a fingerprint (40 or
-  64), written with its `0x`. A short key ID (8) is refused, alone or among
-  several: 32 bits collide by design, and the draft forbids it.
-- A text search (email address, name, eid...) MUST NOT be among several:
-  it is the one search that can match thousands of certificates.
-- At most 100 searches: the largest round number whose request line fits
-  in the 8 KiB that Apache and nginx accept by default, at about 74 bytes
-  per v6 fingerprint.
-- A single search is unchanged, text included.
-
-**Response.**
-
-- Every answer to `op=get`, of one search or several, found or not,
-  carries the header field
-
-  ```
-  X-HKP-Multi-Search: 100
-  ```
-
-  naming the limit: a client learns from its first `get`, of any kind,
-  whether the server takes several searches, and how many. The proposal
-  to the draft names it `HKP-Multi-Search`, without `X-`: the name will
-  follow the draft.
-- 200: **one** armoured block holding every certificate found, each once,
-  however many searches named it. Searches that found nothing are simply
-  absent.
-- 404: none of the searches found anything.
-- 400: several searches, one of which is not a `0x` long key ID or
-  fingerprint; or a short key ID.
-- 413: more searches than the limit.
-
-**Client.**
-
-- A client MUST NOT send more than one `search` to a server from which it
-  has not received the header field, nor more than the number it states.
-- Without the header field, the server does not know the extension: it
-  answered one of the searches only, the first or the last depending on
-  the implementation. Ask for the others one at a time.
-- Neither the number of certificates in an answer nor its status says
-  whether the server supports the extension: a server that does may hold
-  only one of the keys asked for, and one key ID may match two
-  certificates.
-- Mixing the certificates it needs among others lets a client refresh
-  without telling the server which ones matter to it.
+at most 100 long key IDs or fingerprints, the limit stated by the header
+field `X-HKP-Multi-Search: 100` on every answer to `op=get`, one armoured
+block back. Its specification, enough to implement it as a server or as a
+client, is a document of its own: [MULTI-SEARCH](docs/MULTI-SEARCH.md),
+served by foocksd at `/multi-search.html`. Implemented by foocks and by
+onak-foopgp on keys.foopgp.org; foodjis uses it. It is also proposed for
+the draft (§ 15).
 
 ## 7. Storage
 
@@ -655,7 +613,7 @@ server, walks the fingerprint tree (§ 6.2, § 9.3), which lists every
 certificate served, and needs no older entry. The journal holds
 fingerprints and events only, nothing else of the person.
 
-Every entry has a **level**, syslog's (RFC 5424 § 6.2.1): 0 `emerg`,
+Every entry has a **level**, syslog's ([RFC 5424] § 6.2.1): 0 `emerg`,
 1 `alert`, 2 `crit`, 3 `err`, 4 `warning`, 5 `notice`, 6 `info`, 7 `debug`;
 the lower, the more serious. `error` and `warn` are taken for `err` and
 `warning`.
@@ -790,7 +748,7 @@ the `crypto-openssl` feature of `sequoia-openpgp`). Debian's `sequoia-wot`
 is patched to force Nettle, which excludes OpenSSL in the same program; the
 reachability of § 5.1 is our own walk and does not need it. Neither v6
 nor post-quantum is needed now; what matters is that the path is open:
-post-quantum (RFC 9980) is in Sequoia since 2.4.0, with the OpenSSL and
+post-quantum ([RFC 9980]) is in Sequoia since 2.4.0, with the OpenSSL and
 RustCrypto backends but not Nettle, and Debian testing has 2.4.2, unstable
 2.5.1. Evaluation in eval/EVALUATION.md; what follows is the candidate list
 it started from.
@@ -804,7 +762,7 @@ same keyring.
 
 | Candidate | What it is | To check |
 |---|---|---|
-| Sequoia (`sequoia-openpgp`, `sequoia-wot`) | Rust; RFC 9580 (v6); its web of trust engine is the one pgpainless-wot ports | Sequoia no longer has a C interface of its own: we would write a small Rust shim, or go through `sequoia-octopus-librnp`; licence (LGPL-2.0-or-later, to confirm) |
+| Sequoia (`sequoia-openpgp`, `sequoia-wot`) | Rust; [RFC 9580] (v6); its web of trust engine is the one pgpainless-wot ports | Sequoia no longer has a C interface of its own: we would write a small Rust shim, or go through `sequoia-octopus-librnp`; licence (LGPL-2.0-or-later, to confirm) |
 | librnp (RNP, Thunderbird's library) | C interface; `librnp0` 0.17.1 in Debian trixie; BSD-2-Clause | v6 and post-quantum are build options: is Debian's build made with them; no web of trust: reachability would be ours |
 | GnuPG | what foodjis on the desktop uses, through pgpid (pgpid runs `gpg` and reads its colon output; `pgpid trustdb` sets the anchors) | a `gpg` process per request and one trustdb per home do not fit a server; but its trust model (`--trust-model pgp`, depth, ownertrust) is the reference foodjis desktop users see |
 | pgpainless-wot | what foodjis on Android and beedjis use (Java, on Bouncy Castle) | Java cannot sit in a C server, and Apache-2.0 code cannot be copied into GPL-2.0-only; what we take is the **behaviour**: same test keyrings, same expected answers |
@@ -864,9 +822,27 @@ the block list, multi-search.
 
 ## References
 
+- [RFC 2119] Key words for use in RFCs to indicate requirement levels.
 - [RFC 4880] OpenPGP Message Format.
+- [RFC 5424] The Syslog Protocol.
 - [RFC 9580] OpenPGP (version 6 keys).
-- [draft-ietf-openpgp-pqc] Post-Quantum Cryptography in OpenPGP.
-- [draft-ietf-openpgp-hkp-01] OpenPGP HTTP Keyserver Protocol.
+- [RFC 9980] Post-Quantum Cryptography in OpenPGP.
+- [draft-ietf-openpgp-hkp-01] OpenPGP HTTP Keyserver Protocol (the version
+  this specification was written against; -02 has since appeared).
+- [draft-dkg-openpgp-abuse-resistant-keystore-06] Abuse-Resistant OpenPGP
+  Keystores.
 - [draft-foopgp-openpgp-vcard-01] vCard properties in OpenPGP user IDs.
 - [draft-nwjw-openpgp-cert-d-00] Shared PGP Certificate Directory.
+- [MULTI-SEARCH] Multi-search: several certificates in one HKP `op=get`
+  (§ 6.3).
+
+[RFC 2119]: https://www.rfc-editor.org/rfc/rfc2119
+[RFC 4880]: https://www.rfc-editor.org/rfc/rfc4880
+[RFC 5424]: https://www.rfc-editor.org/rfc/rfc5424
+[RFC 9580]: https://www.rfc-editor.org/rfc/rfc9580
+[RFC 9980]: https://www.rfc-editor.org/rfc/rfc9980
+[draft-ietf-openpgp-hkp-01]: https://datatracker.ietf.org/doc/html/draft-ietf-openpgp-hkp-01
+[draft-dkg-openpgp-abuse-resistant-keystore-06]: https://datatracker.ietf.org/doc/html/draft-dkg-openpgp-abuse-resistant-keystore-06
+[draft-foopgp-openpgp-vcard-01]: https://foopgp.org/documents/en/draft-foopgp-openpgp-vcard-01.txt
+[draft-nwjw-openpgp-cert-d-00]: https://datatracker.ietf.org/doc/html/draft-nwjw-openpgp-cert-d-00
+[MULTI-SEARCH]: docs/MULTI-SEARCH.md

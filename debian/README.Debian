@@ -2,7 +2,7 @@ foocks for Debian
 =================
 
 foocksd runs as the foocks user (systemd: foocks.service) and listens on
-127.0.0.1:11371. Its store is /var/lib/foocks/foocks.db (SQLite: the
+*:11371, every address, IPv4 and IPv6. Its store is /var/lib/foocks/foocks.db (SQLite: the
 certificates in the index itself, the fastest).
 
 Configuration
@@ -29,9 +29,10 @@ Serving it: hkp:// and HTTPS
 
 foocksd speaks HTTP only. The usual setup:
 
- - foocksd serves hkp:// itself, on 11371 for every address, IPv4 and IPv6:
+ - foocksd serves hkp:// itself, on 11371 for every address, IPv4 and IPv6
+   (listen, by default *:11371). To leave it to the proxy alone:
 
-     listen = *:11371
+     listen = 127.0.0.1:11371
 
  - Apache or nginx serves HTTPS on 443 and passes everything to foocksd,
    the static pages included (/usr/share/foocks/html, directive html).

@@ -1,3 +1,32 @@
+foocks (0.0.7-1) UNRELEASED; urgency=medium
+
+  * New upstream release 0.0.7:
+    - listen defaults to *:11371: hkp:// on every address, a TLS reverse
+      proxy coming in on the loopback; 127.0.0.1:11371 leaves foocksd to
+      the proxy alone.
+    - search=: an email address, case-insensitive; else a whole user ID
+      and, from 4 characters on, a part of an eid, both case-sensitive.
+      More than 64 certificates: 413. A name is found as its whole FN:
+      user ID: the search page has an "Exact name" box for it.
+    - foocks get looks everywhere: a key ID of any length, short ones
+      too, or a fingerprint, 0x or not, and the text search; --hkp
+      answers as foocksd's search= does.
+    - op=get answers Last-Modified: when the newest certificate served
+      last changed.
+    - Two live eid user IDs make a certificate Broken, whatever
+      pgpid_only (refusal "eids"); an eid is read in a UID:urn:eid: user
+      ID only, by pgp2vcard too.
+    - max_uids_per_cert never drops the last live FN: user ID nor the last
+      live one with an email address, and drops the revoked ones first.
+    - The multi-search has its own specification, served as
+      /multi-search.html; the specification's references are links.
+    - The index goes to schema 5 when opened (a trigram index of the
+      eids); the first cleaning run judges every certificate again (rules
+      version 7).
+  * README.Debian: listen, *:11371 by default.
+
+ -- Jean-Jacques Brucker <jjbrucker@foopgp.org>  Tue, 08 Dec 2026 10:39:02 +0100
+
 foocks (0.0.6-1) unstable; urgency=medium
 
   * New upstream release 0.0.6:

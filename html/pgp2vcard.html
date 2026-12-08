@@ -181,10 +181,9 @@ Everything runs in your browser — nothing is uploaded.</p>
     return min.write();
   }
 
-  // eid inside a uid — either the standard glued form "urn:eid:u4VALUE"
-  // (the ":?" also tolerates the deprecated "urn:eid:u4:VALUE"), or the
-  // deprecated comment token "u4=VALUE" (also udid4=).
-  var EID_RE = /u(?:did)?([45])=([A-Za-z0-9_.+/\-]+)|urn:eid:u([45]):?([A-Za-z0-9_.+/\-]+)/;
+  // The eid lives in a "UID:urn:eid:EID" uid, and only there: one written
+  // elsewhere (the former "(u4=…)" beside an address) is no eid.
+  var EID_RE = /^urn:eid:(.+)$/;
 
   // A vCard-shaped uid: "PROP[;params]:[ ]value" (bl-pgpid property uids).
   // The optional space after the colon is kept as input tolerance only; the
@@ -251,12 +250,10 @@ Everything runs in your browser — nothing is uploaded.</p>
     var fnames = [], lnames = [], lemails = [], eids = {}, extra = [];
     uids.forEach(function (u) {
       var raw = u.userID.userID || "";
-      var m = EID_RE.exec(raw);                                  // eid may sit in any uid shape
-      if (m) eids["u" + (m[1] || m[3]) + "=" + (m[2] || m[4])] = true;
       // Route FN through its own path, carry the other known vCard properties
       // through verbatim, else fall back to classic "Name <email>".
       var pm = PROP_RE.exec(raw), P = pm ? pm[1].toUpperCase() : "";
-      if (P === "UID") return;                                   // the eid uid — captured above
+      if (P === "UID") { var m = EID_RE.exec(pm[3]); if (m) eids[m[1]] = true; return; }
       if (P === "FN") { if (pm[3]) fnames.push(pm[3]); return; }
       if (CARRY[P]) { extra.push(P + pm[2] + ":" + pm[3]); return; }
       if (u.userID.name) lnames.push(u.userID.name);
@@ -279,7 +276,7 @@ Everything runs in your browser — nothing is uploaded.</p>
     // inferred properties.
     if (eidList.length === 1) {
       var eid = eidList[0];
-      props.push(["uid", "urn:eid:" + eid.replace("=", "")]);   // standard glued form: urn:eid:u4VALUE
+      props.push(["uid", "urn:eid:" + eid]);
       if (eid.slice(0, 2) === "u4") props.push(["kind", "individual"]);
       else {
         var g = /e([_-])([0-9]{2}\.[0-9]{2})([_-])([01][0-9]{2}\.[0-9]{2})$/.exec(eid);

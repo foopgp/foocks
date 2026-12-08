@@ -340,6 +340,10 @@ nothing leaving it as it was ([draft-ietf-openpgp-hkp-02] § 7.3).
    part of an eid as common as `0000` must not list the holders of
    millions of u5.
 
+The search page sends 8 hexadecimal digits typed alone as `0x…`, to be
+refused rather than looked for in the eids, and `foocks get` refuses
+`0x` and 8 digits as foocksd does.
+
 Text searches are case-sensitive but for addresses, against the draft's
 SHOULD NOT: an eid is base64url, where case counts, and an address, where
 case does not in its domain, is the one search that ignores it.

@@ -470,6 +470,12 @@ static int act_get(int argc, char **argv)
                 free(data);
                 continue;
             }
+        } else if (!strncmp(argv[i], "0x", 2) || !strncmp(argv[i], "0X", 2)) {
+            /* 0x is a key ID or a fingerprint, never text (SPEC § 6). */
+            fprintf(stderr, "foocks: Error: '%s': 0x must be followed by a long key ID (16) or a fingerprint "
+                            "(40 or 64); short key IDs (8) are refused.\n", argv[i]);
+            rc = 1;
+            continue;
         } else {
             bool over = false;
             n = fk_store_find_text(x.store, argv[i], found, 100, &over);

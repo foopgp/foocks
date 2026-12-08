@@ -390,7 +390,8 @@ static void get_help(void)
 {
     printf("Usage: foocks get [OPTIONS] SEARCH...\n"
            "Print the certificates found, armored. SEARCH: a fingerprint or key ID\n"
-           "(0x optional), an email address, an eid, or a name (FN:).\n"
+           "(0x optional), an email address, a whole user ID, or a part of an eid of\n"
+           "at least 4 characters.\n"
            "\n"
            "OPTIONS:\n"
            "  -h, --help        Print this help\n");
@@ -469,12 +470,12 @@ static int act_get(int argc, char **argv)
                 free(data);
                 continue;
             }
-        } else if (strchr(argv[i], '@')) {
-            n = fk_store_search(x.store, FK_IDENT_EMAIL, argv[i], found, 100);
         } else {
-            n = fk_store_search(x.store, FK_IDENT_EID, argv[i], found, 100);
-            if (!n)
-                n = fk_store_search(x.store, FK_IDENT_FN, argv[i], found, 100);
+            bool over = false;
+            n = fk_store_find_text(x.store, argv[i], found, 100, &over);
+            if (over)
+                fprintf(stderr, "foocks: Warning: More than %d certificates match '%s': the first only.\n",
+                        100, argv[i]);
         }
         for (size_t k = 0; k < n; k++)
             if (fk_store_get(x.store, found[k].b, found[k].len, &data, &dlen)) {

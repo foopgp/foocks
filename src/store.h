@@ -224,10 +224,18 @@ int64_t fk_store_updated(struct fk_store *s, const uint8_t *fpr, size_t len);
  * this fingerprint or key ID (8, 20 or 32 bytes), at most MAX. */
 size_t fk_store_find_id(struct fk_store *s, const uint8_t *id, size_t len, struct fk_fpr *out, size_t max);
 
-/* The fingerprints of the certificates carrying the email address, eid or
- * name TEXT (exact; the address case-insensitive), at most MAX. */
+/* The fingerprints of the certificates carrying the email address, eid,
+ * name or whole uid TEXT (exact; the address case-insensitive), at most
+ * MAX. */
 enum fk_ident { FK_IDENT_EMAIL = 1, FK_IDENT_EID = 2, FK_IDENT_FN = 3, FK_IDENT_UID = 4 /* whole */ };
 size_t fk_store_search(struct fk_store *s, enum fk_ident kind, const char *text,
                        struct fk_fpr *out, size_t max);
+
+/* A text search (SPEC § 6): an email address, case-insensitive, and if it
+ * finds nothing, a whole uid and a part of an eid of at least
+ * FK_EID_PART_MIN characters, both case-sensitive. At most MAX
+ * fingerprints; *OVER when more certificates match. */
+#define FK_EID_PART_MIN 4
+size_t fk_store_find_text(struct fk_store *s, const char *text, struct fk_fpr *out, size_t max, bool *over);
 
 #endif /* FOOCKS_STORE_H */

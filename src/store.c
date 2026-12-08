@@ -190,6 +190,19 @@ static const char schema4[] =
     "  ELSE 5 END;"
     "UPDATE meta SET value = '4' WHERE key = 'schema';";
 
+/* Schema 5 (foocks 0.0.7): a part of an eid is searched (SPEC § 6), by a
+ * trigram index that keeps case, of the eid identities, kept up to date by
+ * triggers. 2 is FK_IDENT_EID. The whole uids are indexed in their case
+ * from now on: the rejudging of FK_RULES_VERSION 7 rewrites them. */
+static const char schema5[] =
+    "CREATE VIRTUAL TABLE eid_part USING fts5(value, tokenize = 'trigram case_sensitive 1');"
+    "INSERT INTO eid_part (rowid, value) SELECT rowid, value FROM ident WHERE kind = 2;"
+    "CREATE TRIGGER ident_eid_insert AFTER INSERT ON ident WHEN new.kind = 2 BEGIN"
+    "  INSERT INTO eid_part (rowid, value) VALUES (new.rowid, new.value); END;"
+    "CREATE TRIGGER ident_eid_delete AFTER DELETE ON ident WHEN old.kind = 2 BEGIN"
+    "  DELETE FROM eid_part WHERE rowid = old.rowid; END;"
+    "UPDATE meta SET value = '5' WHERE key = 'schema';";
+
 static sqlite3_stmt *prep(struct fk_store *s, const char *sql);
 static bool exec(struct fk_store *s, const char *sql);
 static bool migrate(struct fk_store *s, char *err, size_t errlen);
@@ -300,15 +313,15 @@ static void hex_to(char *out, const uint8_t *b, size_t n, const char *digits)
 #define UPPER "0123456789ABCDEF"
 #define LOWER "0123456789abcdef"
 
-/* Bring the index to schema 4, in one transaction. */
+/* Bring the index to schema 5, in one transaction. */
 static bool migrate(struct fk_store *s, char *err, size_t errlen)
 {
     sqlite3_stmt *st = prep(s, "SELECT value FROM meta WHERE key = 'schema'");
     int v = st && sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int(st, 0) : 0;
     sqlite3_finalize(st);
-    if (v == 4)
+    if (v == 5)
         return true;
-    if (v < 1 || v > 3) {
+    if (v < 1 || v > 4) {
         snprintf(err, errlen, "index schema %d: not one this foocks knows", v);
         return false;
     }
@@ -316,8 +329,9 @@ static bool migrate(struct fk_store *s, char *err, size_t errlen)
     if (sqlite3_exec(s->db, "BEGIN IMMEDIATE", NULL, NULL, &msg) != SQLITE_OK
         || (v == 1 && sqlite3_exec(s->db, schema2, NULL, NULL, &msg) != SQLITE_OK)
         || (v <= 2 && sqlite3_exec(s->db, schema3, NULL, NULL, &msg) != SQLITE_OK)
-        || sqlite3_exec(s->db, schema4, NULL, NULL, &msg) != SQLITE_OK) {
-        snprintf(err, errlen, "index, to schema 4: %s", msg ? msg : sqlite3_errmsg(s->db));
+        || (v <= 3 && sqlite3_exec(s->db, schema4, NULL, NULL, &msg) != SQLITE_OK)
+        || sqlite3_exec(s->db, schema5, NULL, NULL, &msg) != SQLITE_OK) {
+        snprintf(err, errlen, "index, to schema 5: %s", msg ? msg : sqlite3_errmsg(s->db));
         sqlite3_free(msg);
         exec(s, "ROLLBACK");
         return false;
@@ -554,15 +568,10 @@ static void add_idents(sqlite3_stmt *st, sqlite3_int64 cert, const struct fsq_ui
                     *p += 'a' - 'A';
         }
     }
-    /* The whole uid, in lower case, for HKP's text searches. */
-    char whole[1024];
-    size_t wl = u->len < sizeof whole - 1 ? u->len : sizeof whole - 1;
-    for (size_t i = 0; i < wl; i++)
-        whole[i] = (u->value[i] >= 'A' && u->value[i] <= 'Z') ? (char)(u->value[i] + 'a' - 'A') : (char)u->value[i];
-    whole[wl] = 0;
+    /* The whole uid, as it is, for the text searches (SPEC § 6). */
     sqlite3_reset(st);
     sqlite3_bind_int(st, 1, FK_IDENT_UID);
-    sqlite3_bind_text(st, 2, whole, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, (const char *)u->value, (int)len, SQLITE_TRANSIENT); /* buf is cut above */
     sqlite3_bind_int64(st, 3, cert);
     sqlite3_step(st);
     if (!kind)
@@ -2738,7 +2747,7 @@ size_t fk_store_search(struct fk_store *s, enum fk_ident kind, const char *text,
         return 0;
     char low[1024];
     snprintf(low, sizeof low, "%s", text);
-    if (kind == FK_IDENT_EMAIL || kind == FK_IDENT_UID)
+    if (kind == FK_IDENT_EMAIL)
         for (char *p = low; *p; p++)
             if (*p >= 'A' && *p <= 'Z')
                 *p += 'a' - 'A';
@@ -2752,6 +2761,55 @@ size_t fk_store_search(struct fk_store *s, enum fk_ident kind, const char *text,
         memcpy(out[n].b, sqlite3_column_blob(st, 0), len);
         n++;
     }
+    sqlite3_finalize(st);
+    return n;
+}
+
+static bool add_fpr(struct fk_fpr *out, size_t *n, size_t max, const void *b, size_t len, bool *over)
+{
+    if (len != 20 && len != 32)
+        return true;
+    for (size_t i = 0; i < *n; i++)
+        if (out[i].len == len && !memcmp(out[i].b, b, len))
+            return true;
+    if (*n == max) {
+        *over = true;
+        return false;
+    }
+    out[*n].len = (uint8_t)len;
+    memcpy(out[*n].b, b, len);
+    (*n)++;
+    return true;
+}
+
+size_t fk_store_find_text(struct fk_store *s, const char *text, struct fk_fpr *out, size_t max, bool *over)
+{
+    *over = false;
+    size_t n = 0;
+    if (strchr(text, '@') && (n = fk_store_search(s, FK_IDENT_EMAIL, text, out, max)))
+        return n;
+    n = fk_store_search(s, FK_IDENT_UID, text, out, max);
+    if (strlen(text) < FK_EID_PART_MIN)
+        return n;
+    /* The part of an eid, as an FTS5 phrase: its quotes doubled. */
+    char phrase[2 * 1024 + 3], *w = phrase;
+    *w++ = '"';
+    for (const char *p = text; *p && w < phrase + sizeof phrase - 3; p++) {
+        if (*p == '"')
+            *w++ = '"';
+        *w++ = *p;
+    }
+    *w++ = '"';
+    *w = 0;
+    sqlite3_stmt *st = prep(s, "SELECT DISTINCT c.fpr FROM eid_part e JOIN ident i ON i.rowid = e.rowid"
+                               " JOIN cert c ON c.id = i.cert WHERE eid_part MATCH ? LIMIT ?");
+    if (!st)
+        return n;
+    sqlite3_bind_text(st, 1, phrase, -1, SQLITE_STATIC);
+    sqlite3_bind_int64(st, 2, (sqlite3_int64)max + 1);
+    while (sqlite3_step(st) == SQLITE_ROW
+           && add_fpr(out, &n, max, sqlite3_column_blob(st, 0), (size_t)sqlite3_column_bytes(st, 0), over))
+        ;
     sqlite3_finalize(st);
     return n;
 }

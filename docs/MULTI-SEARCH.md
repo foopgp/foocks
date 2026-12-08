@@ -17,7 +17,7 @@ GET /pks/lookup?op=get&search=0x<id>&search=0x<id>&...[&options=mr]
 - Each `search` is a long key ID (16 hex digits) or a fingerprint (40 or
   64), written with its `0x`. A short key ID (8) is refused, alone or among
   several: 32 bits collide by design, and the draft forbids it.
-- A text search (email address, name, eid...) MUST NOT be among several:
+- A text search (email address, user ID, eid...) MUST NOT be among several:
   it is the one search that can match thousands of certificates.
 - At most 100 searches: the largest round number whose request line fits
   in the 8 KiB that Apache and nginx accept by default, at about 74 bytes

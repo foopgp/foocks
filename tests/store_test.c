@@ -137,6 +137,10 @@ int main(int argc, char **argv)
         CHECK(fk_store_search(s, FK_IDENT_EID, "u4TESTR1", found, 8) == 1, "search by eid");
         CHECK(fk_store_search(s, FK_IDENT_FN, "Test R1", found, 8) == 1, "search by name");
         CHECK(fk_store_search(s, FK_IDENT_EMAIL, "coll@example.org", found, 8) == 2, "two certificates, one address");
+        bool over = false;
+        CHECK(fk_store_find_text(s, "u4TEST", found, 2, &over) == 2 && over,
+              "a part of an eid matching more than MAX: over");
+        CHECK(fk_store_find_text(s, "u4TESTR1", found, 8, &over) == 1 && !over, "a whole eid, by its part");
         CHECK(fk_store_search(s, FK_IDENT_EMAIL, "nul@example.org", found, 8) == 1
                   && fk_store_search(s, FK_IDENT_FN, "Test NUL", found, 8) == 1, "the NUL uid dropped, the others kept");
 

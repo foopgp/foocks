@@ -322,8 +322,27 @@ An answer to `op=get` carries `Last-Modified`: when the newest of the
 certificates served last changed in the store, a judgement that changes
 nothing leaving it as it was ([draft-ietf-openpgp-hkp-02] § 7.3).
 
-Text search: by email address (exact, case-insensitive), by eid, by name
-(`FN:`). Short key IDs (32 bits) are refused.
+`search=`, in this order:
+
+1. `0x` and 16, 40 or 64 hexadecimal digits, in either case: a long key ID
+   or a fingerprint, of a primary key or a subkey; nothing else is tried
+   ([draft-ietf-openpgp-hkp-01] § 6.1.7.2: no text search after `0x`).
+   `0x` and 8 digits, a short key ID (32 bits), is refused (400).
+2. Text with an `@`: an email address, exact, case-insensitive. Found: that
+   is the answer.
+3. Otherwise, together:
+   - a whole user ID, exact and case-sensitive: `FN:Jean Dupont` finds a
+     name;
+   - from 4 characters on, a part of an eid, case-sensitive, by a trigram
+     index (`sRyUhEb` finds `u4sRyUhEbNU5…`).
+
+   More than 64 certificates: 413, rather than a list cut anywhere: a
+   part of an eid as common as `0000` must not list the holders of
+   millions of u5.
+
+Text searches are case-sensitive but for addresses, against the draft's
+SHOULD NOT: an eid is base64url, where case counts, and an address, where
+case does not in its domain, is the one search that ignores it.
 
 Not now: VKS (keys.openpgp.org's API), WKD.
 

@@ -2813,3 +2813,77 @@ size_t fk_store_find_text(struct fk_store *s, const char *text, struct fk_fpr *o
     sqlite3_finalize(st);
     return n;
 }
+
+/* HEX (an even number of hexadecimal digits, at most 64) into ID; its
+ * length in bytes, 0 when it is not that. */
+static size_t hex_bytes(const char *hex, uint8_t id[32])
+{
+    size_t len = strlen(hex);
+    if (!len || len % 2 || len > 64)
+        return 0;
+    for (size_t i = 0; i < len; i += 2) {
+        if (!isxdigit((unsigned char)hex[i]) || !isxdigit((unsigned char)hex[i + 1]))
+            return 0;
+        char b[3] = { hex[i], hex[i + 1], 0 };
+        id[i / 2] = (uint8_t)strtoul(b, NULL, 16);
+    }
+    return len / 2;
+}
+
+int fk_store_resolve(struct fk_store *s, const char *search, struct fk_fpr *out, size_t max, size_t *n,
+                     const char **why)
+{
+    *n = 0;
+    if (!strncmp(search, "0x", 2) || !strncmp(search, "0X", 2)) {
+        uint8_t id[32];
+        size_t len = hex_bytes(search + 2, id);
+        if (len == 4) {
+            *why = "short key IDs are refused: give a fingerprint";
+            return 400;
+        }
+        if (len != 8 && len != 20 && len != 32) {
+            *why = "0x must be followed by a fingerprint or a long key ID";
+            return 400;
+        }
+        *n = fk_store_find_id(s, id, len, out, max);
+        return 0;
+    }
+    bool over = false;
+    *n = fk_store_find_text(s, search, out, max, &over);
+    if (over) {
+        *why = "too many certificates match: search for more of it";
+        return 413;
+    }
+    return 0;
+}
+
+size_t fk_store_find_any(struct fk_store *s, const char *search, struct fk_fpr *out, size_t max, bool *over)
+{
+    *over = false;
+    size_t n = 0;
+    uint8_t id[32];
+    size_t len = hex_bytes(!strncmp(search, "0x", 2) || !strncmp(search, "0X", 2) ? search + 2 : search, id);
+    if (len == 8 || len == 20 || len == 32) {
+        n = fk_store_find_id(s, id, len, out, max);
+    } else if (len == 4) {
+        /* A short key ID: the last 4 bytes of a long one. */
+        sqlite3_stmt *st = prep(s, "SELECT DISTINCT c.fpr FROM key k JOIN cert c ON c.id = k.cert"
+                                   " WHERE substr(k.keyid, 5, 4) = ? LIMIT ?");
+        if (st) {
+            sqlite3_bind_blob(st, 1, id, 4, SQLITE_STATIC);
+            sqlite3_bind_int64(st, 2, (sqlite3_int64)max + 1);
+            while (sqlite3_step(st) == SQLITE_ROW
+                   && add_fpr(out, &n, max, sqlite3_column_blob(st, 0), (size_t)sqlite3_column_bytes(st, 0), over))
+                ;
+            sqlite3_finalize(st);
+        }
+    }
+    struct fk_fpr text[100];
+    bool more = false;
+    size_t k = fk_store_find_text(s, search, text, sizeof text / sizeof *text, &more);
+    *over |= more;
+    for (size_t i = 0; i < k && add_fpr(out, &n, max, text[i].b, text[i].len, over); i++)
+        ;
+    return n;
+}
+

@@ -115,9 +115,8 @@
 
   /* An exact name goes to the server as its FN: user ID, escaped as a
      vCard value (RFC 6350 § 3.4). A key ID or a fingerprint goes as 0x…,
-     without its spaces, a short key ID (8) too, for the server to refuse
-     it rather than look for it in the eids: the server reads other text
-     as an address, a whole user ID or a part of an eid. */
+     without its spaces: the server reads other text as an address, a
+     whole user ID or a part of an eid. */
   document.getElementById("search-form").addEventListener("submit", function () {
     var q = document.getElementById("search");
     if (document.getElementById("exact-name").checked) {
@@ -127,7 +126,7 @@
       return;
     }
     var hex = q.value.replace(/\s+/g, "").replace(/^0x/i, "");
-    if (/^([0-9a-f]{8}|[0-9a-f]{16}|[0-9a-f]{40}|[0-9a-f]{64})$/i.test(hex))
+    if (/^([0-9a-f]{16}|[0-9a-f]{40}|[0-9a-f]{64})$/i.test(hex))
       q.value = "0x" + hex;
   });
 

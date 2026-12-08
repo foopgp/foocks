@@ -238,4 +238,17 @@ size_t fk_store_search(struct fk_store *s, enum fk_ident kind, const char *text,
 #define FK_EID_PART_MIN 4
 size_t fk_store_find_text(struct fk_store *s, const char *text, struct fk_fpr *out, size_t max, bool *over);
 
+/* What HKP's search= SEARCH names (SPEC § 6): 0x and a long key ID or a
+ * fingerprint, and nothing else; otherwise fk_store_find_text(). Up to MAX
+ * fingerprints in OUT, their number in *N. Returns 0, or an HTTP status
+ * with WHY: 400 for a bad search (0x and a short key ID among them), 413
+ * for more than MAX certificates. */
+int fk_store_resolve(struct fk_store *s, const char *search, struct fk_fpr *out, size_t max, size_t *n,
+                     const char **why);
+
+/* Everywhere, for an admin: a key ID of any length or a fingerprint, 0x
+ * or not, short key IDs too, and the text search; up to MAX, *OVER when
+ * more certificates match. */
+size_t fk_store_find_any(struct fk_store *s, const char *search, struct fk_fpr *out, size_t max, bool *over);
+
 #endif /* FOOCKS_STORE_H */

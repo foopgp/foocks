@@ -100,44 +100,16 @@ static bool add_unique(struct fk_fpr *all, size_t *n, size_t max, const struct f
     return true;
 }
 
-/* The certificates SEARCH names, added to ALL. 0x: a fingerprint or long
- * key ID (short ones refused), and nothing else; text: fk_store_find_text()
- * (SPEC § 6). Returns 0, or the HTTP status with WHY: 400 for a bad search,
- * 413 for one that matches too many certificates. */
+/* The certificates SEARCH names (fk_store_resolve()), added to ALL.
+ * Returns 0, or the HTTP status with WHY. */
 static int resolve(struct fk_server *srv, const char *search, struct fk_fpr *all, size_t *n, size_t max,
                    const char **why)
 {
     struct fk_fpr found[64];
     size_t k = 0;
-    if (!strncmp(search, "0x", 2) || !strncmp(search, "0X", 2)) {
-        const char *h = search + 2;
-        size_t len = strlen(h);
-        if (len == 8) {
-            *why = "short key IDs are refused: give a fingerprint";
-            return 400;
-        }
-        if (len != 16 && len != 40 && len != 64) {
-            *why = "0x must be followed by a fingerprint or a long key ID";
-            return 400;
-        }
-        uint8_t id[32];
-        for (size_t i = 0; i < len; i += 2) {
-            if (!isxdigit((unsigned char)h[i]) || !isxdigit((unsigned char)h[i + 1])) {
-                *why = "not hexadecimal";
-                return 400;
-            }
-            char b[3] = { h[i], h[i + 1], 0 };
-            id[i / 2] = (uint8_t)strtoul(b, NULL, 16);
-        }
-        k = fk_store_find_id(srv->store, id, len / 2, found, 64);
-    } else {
-        bool over = false;
-        k = fk_store_find_text(srv->store, search, found, 64, &over);
-        if (over) {
-            *why = "more than 64 certificates match: search for more of it";
-            return 413;
-        }
-    }
+    int bad = fk_store_resolve(srv->store, search, found, 64, &k, why);
+    if (bad)
+        return bad;
     for (size_t i = 0; i < k; i++)
         if (!add_unique(all, n, max, &found[i])) {
             *why = "too many certificates";

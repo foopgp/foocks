@@ -36,7 +36,7 @@ stripped, § 5.2), `expired` (kept as it is, § 5.2), or `refused` (not stored).
 | Y | certified by EXPC while it was valid | unlinked | unlinked |
 | Z | R1's certification, revoked by R1 | unlinked | unlinked |
 | UNK | issuer absent (GHOST) | unlinked, 2 after `late.pgp` | same |
-| TWOEID | two live eid uids | 1 | refused |
+| TWOEID | two live eid uids | refused | refused |
 | EIDREV | eid uid revoked | unlinked | refused |
 | NOFN | no `FN:` uid | 1 | refused |
 | COLL1, COLL2 | same email address, two eids: collision mail (§ 8) | 1 | 1 |
@@ -58,6 +58,11 @@ stripped, § 5.2), `expired` (kept as it is, § 5.2), or `refused` (not stored).
 `nouid/` (made by `nouid/make.sh` with sq): ISO with every user ID
 revoked (`1-revoked.pgp`: Broken, `no-uid`, whatever `pgpid_only`; new,
 refused), then with a new one (`2-mended.pgp`: mended, unlinked).
+
+`twoeid/` (made by `twoeid/make.sh` with sq): ISO given a second eid uid
+(`1-two.pgp`: Broken, `eids`, whatever `pgpid_only`; new, refused), then
+with the first one revoked (`2-mended.pgp`: mended, unlinked), as when a
+certificate changes hands.
 
 `ceiling/` (made by `ceiling/make.sh` with sq): ISO's eid uid certified
 by issuers of every status, Broken to Linked, and by R2 three hours ahead

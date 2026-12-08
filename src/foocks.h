@@ -61,8 +61,9 @@ enum fk_refusal {
     FK_INVALID,  /* no valid self-signature under the policy: weak keys too */
     FK_FORMAT,   /* not in PGP ID format, under pgpid_only */
     FK_NOUID,    /* no live user ID: every one revoked */
+    FK_EIDS,     /* several live eid uids */
 };
-#define FK_N_REFUSALS 6
+#define FK_N_REFUSALS 7
 
 const char *fk_refusal_name(enum fk_refusal r);
 const char *fk_refusal_code(enum fk_refusal r);
@@ -74,7 +75,7 @@ bool fk_refusal_mendable(enum fk_refusal r);
 
 /* Raised when the code's own rules change: a store judges every
  * certificate again, as when the configured rules change. */
-#define FK_RULES_VERSION 5
+#define FK_RULES_VERSION 6
 
 /* § 3.3: how far in the future a certification may be dated, for clocks
  * that differ. */

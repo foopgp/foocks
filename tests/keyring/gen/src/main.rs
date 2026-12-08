@@ -260,7 +260,7 @@ fn main() -> Result<()> {
     case!(cases, "Y", y, "unlinked", "unlinked", "certified only by EXPC, while it was valid; EXPC is expired now");
     case!(cases, "Z", z, "unlinked", "unlinked", "R1's certification revoked by R1");
     case!(cases, "UNK", unk, "unlinked", "unlinked", "certified by GHOST, absent: kept unverified; 2 once late.pgp is added");
-    case!(cases, "TWOEID", twoeid, "1", "refused", "two live eid uids");
+    case!(cases, "TWOEID", twoeid, "refused", "refused", "two live eid uids");
     case!(cases, "EIDREV", eidrev, "unlinked", "refused", "eid uid revoked; R1 had certified it");
     case!(cases, "NOFN", nofn, "1", "refused", "no FN: uid");
     case!(cases, "COLL1", coll1, "1", "1", "same email as COLL2, another eid: collision mail");

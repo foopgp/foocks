@@ -240,7 +240,7 @@ int main(int argc, char **argv)
     struct levels lv = levels_of(s, t0, FK_DEBUG);
     CHECK(lv.collision == FK_WARNING, "journal: a collision of two Linked certificates, a warning");
     CHECK(lv.by[FK_NOTICE] > 0 && lv.by[FK_INFO] == 0 && lv.by[FK_ERR] == 0, "journal: new and refused, notices");
-    CHECK(events(s, "new", t0) > 0 && events(s, "refused", t0) == 4, "journal: the submission");
+    CHECK(events(s, "new", t0) > 0 && events(s, "refused", t0) == 5, "journal: the submission");
 
     /* The revoked certificate, stripped: one uid (its eid), no subkey. */
     uint8_t *data = NULL;
@@ -338,6 +338,25 @@ int main(int argc, char **argv)
     free(rdata);
     free(mdata);
 
+    /* ISO given a second eid uid: Broken (eids), whatever pgpid_only;
+     * mended when the first is revoked, as when a certificate changes
+     * hands. As a new certificate, refused. */
+    rdata = tl_slurp(dir, "twoeid/1-two.pgp", &rlen);
+    mdata = tl_slurp(dir, "twoeid/2-mended.pgp", &mlen);
+    s = fresh();
+    fk_store_submit(s, &rules, policy, t0, kdata, klen, NULL, NULL);
+    fk_store_submit(s, &rules, policy, t0 + DAY, rdata, rlen, NULL, NULL);
+    CHECK(status(s, "ISO") == 'B' && events(s, "broken", t0 + DAY) == 1, "two live eids: Broken");
+    fk_store_submit(s, &rules, policy, t0 + 2 * DAY, mdata, mlen, NULL, NULL);
+    CHECK(status(s, "ISO") == 'U' && events(s, "mended", t0 + 2 * DAY) == 1, "the first eid revoked: mended");
+    done(s);
+    s = fresh();
+    fk_store_submit(s, &rules, policy, t0, rdata, rlen, NULL, NULL);
+    CHECK(!present(s, "ISO") && events(s, "refused", t0) == 1, "two live eids, new: refused");
+    done(s);
+    free(rdata);
+    free(mdata);
+
     /* assumed_validity: the keyring's certificates without an expiry,
      * made 2026-01-01, expire 5 years later as if they had said so; the
      * stored ones get it when the rules change. */
@@ -372,7 +391,7 @@ int main(int argc, char **argv)
     struct fk_rules strict;
     rules_of(&strict, true);
     CHECK(fk_store_clean(s, &strict, policy, t0 + DAY, NULL, NULL) == 0, "new rules: nothing goes at once");
-    CHECK(status(s, "LEG") == 'B' && status(s, "LEGB") == 'B' && status(s, "TWOEID") == 'B'
+    CHECK(status(s, "LEG") == 'B' && status(s, "LEGB") == 'B'
               && status(s, "NOFN") == 'B' && depth(s, "LEG") == -1,
           "new rules: Broken, out of the web");
     CHECK(depth(s, "A") == 1 && depth(s, "H8") == 8, "new rules: the others stay linked");

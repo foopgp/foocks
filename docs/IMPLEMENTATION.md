@@ -139,7 +139,8 @@ index, with `FK_RULES_VERSION`, raised when the code's own rules change:
 2 for `no-uid`, in 0.0.4; 3 for the ranked ceiling, the clock skew and
 certifications kept on every uid, in 0.0.5; 4 for the primary uid kept
 under `max_uids_per_cert`, in 0.0.6; 5 for the last live `FN:` uid and
-email uid kept under it too, revoked uids cut first, in 0.0.7), otherwise those holding a certification whose issuer has not come
+email uid kept under it too, revoked uids cut first, in 0.0.7; 6 for `eids`, two live eid uids
+Broken whatever `pgpid_only`, in 0.0.7), otherwise those holding a certification whose issuer has not come
 within the grace period. The certificates whose retention may be over come
 through indexes on their dates (schema 3), not by reading them all.
 

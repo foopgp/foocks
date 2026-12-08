@@ -27,10 +27,13 @@ def load(paths):
     return K, U, S
 
 
+def live_eids(uids):
+    return [x for x in uids.values() if x['live'] and x['text'].startswith('UID:urn:eid:') and len(x['text']) > 12]
+
+
 def pgpid_format(uids):
     live = [u['text'] for u in uids.values() if u['live']]
-    eids = [x for i, x in uids.items() if x['live'] and x['text'].startswith('UID:urn:eid:') and len(x['text']) > 12]
-    return (len(eids) == 1 and any('@' in t for t in live) and any(t.startswith('FN:') for t in live))
+    return (len(live_eids(uids)) == 1 and any('@' in t for t in live) and any(t.startswith('FN:') for t in live))
 
 
 def run(K, U, S, roots, blocked, pgpid_only):
@@ -39,11 +42,13 @@ def run(K, U, S, roots, blocked, pgpid_only):
         fmt[fp] = k['valid'] and pgpid_format(U[fp])
         # Refused: block-listed, version 6, no valid self-signature under the
         # policy (weak keys among them, § 3.1), or not in PGP ID format when
-        # pgpid_only; no live user ID, whatever pgpid_only.
+        # pgpid_only; no live user ID, or several live eids, whatever
+        # pgpid_only.
         alive = not k['revoked'] and not k['expired']
         invalid = not k['valid'] and alive
         nouid = alive and not any(u['live'] for u in U[fp].values())
-        if fp in blocked or len(fp) == 64 or invalid or nouid or (pgpid_only and not fmt[fp] and alive):
+        eids = alive and len(live_eids(U[fp])) > 1
+        if fp in blocked or len(fp) == 64 or invalid or nouid or eids or (pgpid_only and not fmt[fp] and alive):
             status[fp] = 'refused'
         elif k['revoked']:
             status[fp] = 'revoked'

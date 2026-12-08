@@ -42,6 +42,7 @@ const char *fk_refusal_name(enum fk_refusal r)
     case FK_INVALID: return "no valid self-signature";
     case FK_FORMAT: return "not in PGP ID format";
     case FK_NOUID: return "no live user ID";
+    case FK_EIDS: return "several live eids";
     }
     return "?";
 }
@@ -56,13 +57,14 @@ const char *fk_refusal_code(enum fk_refusal r)
     case FK_INVALID: return "invalid";
     case FK_FORMAT: return "format";
     case FK_NOUID: return "no-uid";
+    case FK_EIDS: return "eids";
     }
     return "?";
 }
 
 bool fk_refusal_mendable(enum fk_refusal r)
 {
-    return r == FK_FORMAT || r == FK_NOUID;
+    return r == FK_FORMAT || r == FK_NOUID || r == FK_EIDS;
 }
 
 bool fk_fpr_parse(const char *hex, struct fk_fpr *out)
@@ -361,6 +363,8 @@ static void judge_cert(struct fk_entry *e, const struct fk_rules *rules)
         e->refusal = FK_INVALID;
     else if (!live && f->state == FSQ_LIVE)
         e->refusal = FK_NOUID;
+    else if (eids > 1 && f->state == FSQ_LIVE)
+        e->refusal = FK_EIDS;
     else if (rules->pgpid_only && !e->pgpid && f->state == FSQ_LIVE)
         e->refusal = FK_FORMAT;
     else

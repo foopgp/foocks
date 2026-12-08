@@ -77,6 +77,12 @@ foocks:
   refused; a stored one whose holder revokes every uid becomes **Broken**
   (§ 2), whatever `pgpid_only`: kept as it is for `broken_retention`, a new
   uid mends it (§ 5.2).
+- A live certificate may hold at most one live eid uid (§ 3.2): two eids
+  name two holders. With more, it is refused; a stored one becomes
+  **Broken**, whatever `pgpid_only`, until all but one are revoked: a
+  certificate that changes hands revokes the previous eid uid when it gets
+  the new one. An eid elsewhere than in a `UID:urn:eid:` uid (the former
+  `(u4…)` in a uid with an address) is no eid: foocks ignores it.
 - Sizes and counts, against flooding
   ([draft-dkg-openpgp-abuse-resistant-keystore-06] § 2.1, § 2.2, § 4.1):
   - `max_packet_size` (default 32 768 bytes): a larger signature is
@@ -697,7 +703,7 @@ not know**. A change that would break a reader gets another format number.
   another program); `linked`, `unlinked`; `broken`, `mended`; `collision`;
   `passed-on`, `dropped` (§ 9.2); `caught-up` (§ 9.3).
 - Members of some events, as data: `reason`, a code -- `blocked`,
-  `version`, `invalid`, `format`, `no-uid` (`broken`); `revoked-retention`,
+  `version`, `invalid`, `format`, `no-uid`, `eids` (`broken`); `revoked-retention`,
   `broken-retention`, `expired-retention`, `unlinked-retention`
   (`deleted`); `rejudged` (`updated` or `failed` with nothing submitted:
   an issuer arrived, or the rules changed). `kind` (`email` or `eid`),

@@ -164,6 +164,14 @@ foocksd's own messages go to stderr; under systemd (`JOURNAL_STREAM`
 set) each line begins with `<N>`, its level (sd-daemon(3)), so that
 `journalctl -p warning -u foocks` shows the warnings and errors only.
 
+A part of an eid (SPEC § 6) is found by an FTS5 table with the trigram
+tokenizer, case kept (schema 5, 0.0.7): `eid_part`, its rowid that of the
+eid's row in `ident`, filled by triggers on `ident`, so that every path
+that writes identities feeds it. A search asks for 65 certificates at most
+and answers 413 past 64, rather than scan for more. The whole uids are
+indexed as they are since then, rewritten by the rejudging of rules
+version 7.
+
 Reachability (0.0.2, schema 3) is kept up to date from what changed, as
 breadth-first distances under changes (Ramalingam and Reps): triggers note
 in `reach_dirty` every certificate whose standing or counted

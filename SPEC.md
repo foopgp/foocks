@@ -446,7 +446,8 @@ the draft (§ 15).
 The **index** is always SQLite: every certificate as the rules left it,
 its state, depth, first sight, every certification's verdict, issuer and
 arrival, and what certificates are searched by (fingerprint and key ID of
-every key, email address, eid, `FN:` name). Every search goes through it,
+every key, email address, whole user ID, eid with a trigram index of its
+parts; the `FN:` names, for the certifiers shown). Every search goes through it,
 whatever the backend: a certificate directory has no index but the
 fingerprint, a keybox only key IDs and user IDs to scan.
 

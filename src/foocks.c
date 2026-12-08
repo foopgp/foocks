@@ -389,28 +389,14 @@ static int act_log(int argc, char **argv)
 static void get_help(void)
 {
     printf("Usage: foocks get [OPTIONS] SEARCH...\n"
-           "Print the certificates found, armored. SEARCH: a fingerprint or key ID\n"
-           "(0x optional), an email address, an eid, or a name (FN:).\n"
+           "Print the certificates found, armored. SEARCH is looked for everywhere: as\n"
+           "a fingerprint or a key ID, short ones too, 0x optional; as an email address,\n"
+           "a whole user ID, and a part of an eid of at least 4 characters.\n"
            "\n"
            "OPTIONS:\n"
+           "  -H, --hkp         Search as foocksd's search= does: 0x and a long key ID or\n"
+           "                    a fingerprint, or text; short key IDs refused\n"
            "  -h, --help        Print this help\n");
-}
-
-static bool hex_id(const char *s, uint8_t *out, size_t *len)
-{
-    if (!strncmp(s, "0x", 2) || !strncmp(s, "0X", 2))
-        s += 2;
-    size_t n = strlen(s);
-    if (n != 16 && n != 40 && n != 64)
-        return false;
-    for (size_t i = 0; i < n; i += 2) {
-        if (!isxdigit((unsigned char)s[i]) || !isxdigit((unsigned char)s[i + 1]))
-            return false;
-        char b[3] = { s[i], s[i + 1], 0 };
-        out[i / 2] = (uint8_t)strtoul(b, NULL, 16);
-    }
-    *len = n / 2;
-    return true;
 }
 
 struct firstcert {
@@ -442,11 +428,14 @@ static bool print_armored(const uint8_t *data, size_t len)
 static int act_get(int argc, char **argv)
 {
     int i = 1;
+    bool hkp = false;
     for (; i < argc && argv[i][0] == '-'; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
             get_help();
             return 0;
+        } else if (!strcmp(a, "-H") || !strcmp(a, "--hkp")) {
+            hkp = true;
         } else if (!strcmp(a, "--")) {
             i++;
             break;
@@ -460,21 +449,22 @@ static int act_get(int argc, char **argv)
         return 1;
     int rc = 0;
     for (; i < argc; i++) {
-        uint8_t id[32], *data = NULL;
-        size_t len = 0, dlen = 0, n = 0;
+        uint8_t *data = NULL;
+        size_t dlen = 0, n = 0;
         struct fk_fpr found[100];
-        if (hex_id(argv[i], id, &len)) {
-            if (fk_store_get(x.store, id, len, &data, &dlen)) {
-                print_armored(data, dlen);
-                free(data);
+        if (hkp) {
+            const char *why = NULL;
+            if (fk_store_resolve(x.store, argv[i], found, 64, &n, &why)) {
+                fprintf(stderr, "foocks: Error: '%s': %s.\n", argv[i], why);
+                rc = 1;
                 continue;
             }
-        } else if (strchr(argv[i], '@')) {
-            n = fk_store_search(x.store, FK_IDENT_EMAIL, argv[i], found, 100);
         } else {
-            n = fk_store_search(x.store, FK_IDENT_EID, argv[i], found, 100);
-            if (!n)
-                n = fk_store_search(x.store, FK_IDENT_FN, argv[i], found, 100);
+            bool over = false;
+            n = fk_store_find_any(x.store, argv[i], found, 100, &over);
+            if (over)
+                fprintf(stderr, "foocks: Warning: More than %d certificates match '%s': the first only.\n",
+                        100, argv[i]);
         }
         for (size_t k = 0; k < n; k++)
             if (fk_store_get(x.store, found[k].b, found[k].len, &data, &dlen)) {

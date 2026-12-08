@@ -69,11 +69,12 @@ static const struct directive table[] = {
       "The server's own name, as its peers know it: a machine's name, not a\n"
       "name several machines answer for (SPEC § 9.2). Default: the host's full\n"
       "name, as hostname -f gives it." },
-    { "listen", LISTENS, AT(listen), "127.0.0.1:11371", LOCAL | SERVER,
+    { "listen", LISTENS, AT(listen), "*:11371", LOCAL | SERVER,
       "Where foocksd listens: ADDRESS:PORT, [IPv6]:PORT, or *:PORT for every\n"
-      "address, IPv4 and IPv6; 'listen += ...' adds one. *:11371 serves hkp://\n"
-      "directly and lets a TLS reverse proxy in on the loopback, as the sites\n"
-      "in /usr/share/doc/foocks/examples do." },
+      "address, IPv4 and IPv6; 'listen += ...' adds one. The default serves\n"
+      "hkp:// directly and lets a TLS reverse proxy in on the loopback, as the\n"
+      "sites in /usr/share/doc/foocks/examples do. 127.0.0.1:11371 leaves\n"
+      "foocksd to the reverse proxy alone, the one trusted_proxy names." },
     { "trusted_proxy", ADDRS, AT(trusted_proxy), "127.0.0.1", LOCAL | SERVER,
       "The reverse proxies whose X-Forwarded-For is believed, by address;\n"
       "'trusted_proxy += ADDRESS' adds one (SPEC § 12.2). The default is the\n"
@@ -140,9 +141,10 @@ static const struct directive table[] = {
       "Files of fingerprints refused whatever they carry, one per line;\n"
       "'blocklist += FILE' adds one (SPEC § 3.4)." },
     { "max_uids_per_cert", UINT, AT(max_uids_per_cert), "32", 0,
-      "User IDs kept per certificate; past it, the last go, never the eid\n"
-      "uid nor the primary uid (SPEC § 3.1: against user ID flooding). 0: no\n"
-      "limit." },
+      "User IDs kept per certificate; past it, the last go, revoked ones\n"
+      "first, never the eid uid, the primary uid, the last live FN: uid nor\n"
+      "the last live uid with an email address (SPEC § 3.1: against user ID\n"
+      "flooding). 0: no limit." },
     { "max_attributes_per_cert", UINT, AT(max_attributes_per_cert), "4", 0,
       "User attributes (photos) kept per certificate (SPEC § 3.1). 0: none." },
     { "max_certs_per_uid", UINT, AT(max_certs_per_uid), "255", 0,

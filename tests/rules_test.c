@@ -120,8 +120,10 @@ int main(int argc, char **argv)
             fk_ring_free(&ring);
         }
     }
-    /* max_uids (§ 3.1): at 1, the eid uid and the primary uid stay, and
-     * only them. */
+    /* max_uids (§ 3.1): at 1, only the uids always kept stay (the eid uid,
+     * the primary uid, the last live FN: uid and the last live uid with an
+     * email address), a certificate in PGP ID format stays in it, and a
+     * revoked uid never stays where a live one went. */
     {
         struct fk_rules rules;
         fk_rules_default(&rules);
@@ -135,31 +137,52 @@ int main(int argc, char **argv)
             const struct fsq_facts *f = e->facts;
             if (!f)
                 continue;
-            size_t kept = 0, protected = 0, dropped = 0;
-            bool ok = true;
+            size_t fn_uid = FK_NONE, mail_uid = FK_NONE;
             for (size_t u = 0; u < f->n_uids; u++) {
-                bool sure = (e->pgpid && u == e->eid_uid) || f->uids[u].primary;
-                bool keepable = f->uids[u].bound && fk_uid_is_clean(f->uids[u].value, f->uids[u].len);
-                kept += e->keep_uid[u] != 0;
+                const struct fsq_uid *uid = &f->uids[u];
+                if (!uid->bound || uid->revoked || !fk_uid_is_clean(uid->value, uid->len))
+                    continue;
+                if (uid->len >= 3 && !memcmp(uid->value, "FN:", 3))
+                    fn_uid = u;
+                if (memchr(uid->value, '@', uid->len))
+                    mail_uid = u;
+            }
+            size_t kept = 0, protected = 0, dropped = 0;
+            bool ok = true, fn = false, mail = false, live_dropped = false, revoked_kept = false;
+            for (size_t u = 0; u < f->n_uids; u++) {
+                const struct fsq_uid *uid = &f->uids[u];
+                bool sure = u == e->eid_uid || u == fn_uid || u == mail_uid || uid->primary;
+                bool keepable = uid->bound && fk_uid_is_clean(uid->value, uid->len);
+                bool k = e->keep_uid[u] != 0;
+                kept += k;
                 if (sure && keepable) {
                     protected++;
-                    ok &= e->keep_uid[u] != 0;
-                } else if (keepable && !e->keep_uid[u])
+                    ok &= k;
+                } else if (keepable && !k) {
                     dropped++;
+                    live_dropped |= !uid->revoked;
+                } else if (keepable && k && uid->revoked)
+                    revoked_kept = true;
+                if (k && !uid->revoked) {
+                    fn |= uid->len >= 3 && !memcmp(uid->value, "FN:", 3);
+                    mail |= memchr(uid->value, '@', uid->len) != NULL;
+                }
             }
             ok &= kept <= (protected > 1 ? protected : 1);
+            ok &= !e->pgpid || (fn && mail && e->keep_uid[e->eid_uid]);
+            ok &= !(live_dropped && revoked_kept);
             checked++;
             if (!ok) {
                 bad++;
-                printf("max_uids=1: certificate %zu keeps %zu uids, %zu of them the eid or primary uid\n",
+                printf("max_uids=1: certificate %zu keeps %zu uids, %zu of them always kept\n",
                        i, kept, protected);
             }
-            bitten += dropped > 0 && protected == 2;
+            bitten += dropped > 0 && e->pgpid;
         }
         checked++;
         if (!bitten) {
             bad++;
-            printf("max_uids=1: no certificate with both an eid and another primary uid lost a uid\n");
+            printf("max_uids=1: no certificate in PGP ID format lost a uid\n");
         }
         fk_ring_free(&ring);
     }

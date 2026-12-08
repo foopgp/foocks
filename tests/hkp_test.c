@@ -129,12 +129,23 @@ int main(int argc, char **argv)
     fk_hkp_handle(&srv, &add, now, &rs);
     CHECK(rs.status == 200 && rs.changed == 0 && has(&rs, " unchanged"), "POST /pks/add again: unchanged");
     fk_response_free(&rs);
-    fsq_bytes_free(armored, alen);
-    free(form);
 
     char h1[70], h2[70];
     hex(&r1->fpr, h1);
     hex(&r2->fpr, h2);
+
+    /* Last-Modified: when the copy served changed, not when it came again. */
+    {
+        struct fk_response later = { 0 };
+        fk_hkp_handle(&srv, &add, now + 100, &later);
+        fk_response_free(&later);
+        struct fk_arg lm[] = { { "op", "get" }, { "search", h1 } };
+        later = get("/pks/lookup", lm, 2);
+        CHECK(later.last_modified == now, "op=get: Last-Modified is when it changed, not when it came again unchanged");
+        fk_response_free(&later);
+    }
+    fsq_bytes_free(armored, alen);
+    free(form);
 
     /* op=get by fingerprint, by long key ID; the multi-search header. */
     struct fk_arg a1[] = { { "op", "get" }, { "search", h1 } };
@@ -162,19 +173,27 @@ int main(int argc, char **argv)
     CHECK(rs.status == 400 && rs.multi_search, "multi-search: a text search among several, 400");
     fk_response_free(&rs);
 
-    /* Text searches: whole uid (any case), eid, name; nothing; 0x8 refused. */
-    struct fk_arg a4[] = { { "op", "get" }, { "search", "test r1 <R1@EXAMPLE.ORG>" } };
-    rs = get("/pks/lookup", a4, 2);
-    CHECK(rs.status == 200 && count_certs(&rs) == 1, "a whole uid, any case");
-    fk_response_free(&rs);
-    struct fk_arg a5[] = { { "op", "get" }, { "search", "u4TESTR2" } };
-    rs = get("/pks/lookup", a5, 2);
-    CHECK(rs.status == 200 && count_certs(&rs) == 1, "an eid");
-    fk_response_free(&rs);
-    struct fk_arg a5n[] = { { "op", "get" }, { "search", "Test A" } };
-    rs = get("/pks/lookup", a5n, 2);
-    CHECK(rs.status == 200 && count_certs(&rs) == 1, "a name");
-    fk_response_free(&rs);
+    /* Text searches (SPEC § 6): an address in any case; a whole uid and a
+     * part of an eid, case-sensitive, the part from 4 characters on; no
+     * name but as a whole FN: uid; nothing; 0x8 refused. */
+    static const struct { const char *search; int status; size_t certs; const char *what; } texts[] = {
+        { "R1@EXAMPLE.ORG", 200, 1, "an address, any case" },
+        { "Test R1 <r1@example.org>", 200, 1, "a whole uid" },
+        { "test r1 <r1@example.org>", 404, 0, "a whole uid, another case: nothing" },
+        { "u4TESTR2", 200, 1, "a whole eid" },
+        { "TESTR2", 200, 1, "a part of an eid" },
+        { "testr2", 404, 0, "a part of an eid, another case: nothing" },
+        { "u4T", 404, 0, "a part of an eid under 4 characters: nothing" },
+        { "FN:Test A", 200, 1, "a name, as its whole FN: uid" },
+        { "Test A", 404, 0, "a name alone: nothing" },
+    };
+    for (size_t t = 0; t < sizeof texts / sizeof *texts; t++) {
+        struct fk_arg at[] = { { "op", "get" }, { "search", texts[t].search } };
+        rs = get("/pks/lookup", at, 2);
+        CHECK(rs.status == texts[t].status && (rs.status != 200 || count_certs(&rs) == texts[t].certs),
+              texts[t].what);
+        fk_response_free(&rs);
+    }
     struct fk_arg a6[] = { { "op", "get" }, { "search", "nobody@example.org" } };
     rs = get("/pks/lookup", a6, 2);
     CHECK(rs.status == 404 && rs.multi_search, "nothing found: 404");

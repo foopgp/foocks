@@ -22,7 +22,7 @@ EXPC	3A15FCF5AF20175537BBFCCEC468AB6DBF4B390A	4	expired	expired	certified by R1,
 Y	5F5BC411309A7C07EC2C3773A44914AE0BB52719	4	unlinked	unlinked	certified only by EXPC, while it was valid; EXPC is expired now
 Z	A08A606F6FA23EE41D2CF38853EA2B0DDD9C034C	4	unlinked	unlinked	R1's certification revoked by R1
 UNK	613BCB6B61B9A2BE8511D1E4A3C3D07C4B69BD91	4	unlinked	unlinked	certified by GHOST, absent: kept unverified; 2 once late.pgp is added
-TWOEID	2C54E42BE0EA3C5AAEEAF1C2B67E4C71BE95558A	4	1	refused	two live eid uids
+TWOEID	2C54E42BE0EA3C5AAEEAF1C2B67E4C71BE95558A	4	refused	refused	two live eid uids
 EIDREV	3D9BDB9984BB156EE50930A436B6016CD25DCEDC	4	unlinked	refused	eid uid revoked; R1 had certified it
 NOFN	8E8ED01B3BCD5416254534821633F3DF496AA100	4	1	refused	no FN: uid
 COLL1	A6B0C9F69645AFC77B723C548AE08A646D7EA474	4	1	1	same email as COLL2, another eid: collision mail

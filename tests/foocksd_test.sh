@@ -64,6 +64,8 @@ check "op=get: X-HKP-Multi-Search" "$(grep --ignore-case '^x-hkp-multi-search:' 
     "X-HKP-Multi-Search: 100"
 check "op=get: CORS" "$(grep --ignore-case '^access-control-allow-origin:' "$work/headers" | tr -d '\r')" \
     "Access-Control-Allow-Origin: *"
+check "op=get: Last-Modified, an HTTP date" \
+    "$(grep --ignore-case --count --extended-regexp '^last-modified: [A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT' "$work/headers")" 1
 check "op=get, nothing: 404" \
     "$(curl --silent --output /dev/null --write-out '%{http_code}' "$url/pks/lookup?op=get&search=nobody@example.org")" 404
 

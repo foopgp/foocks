@@ -318,6 +318,20 @@ static enum MHD_Result reply(struct MHD_Connection *c, struct fk_response *rs, i
     MHD_add_response_header(r, "Server", "foocks");
     if (rs->multi_search)
         MHD_add_response_header(r, "X-HKP-Multi-Search", "100");
+    if (rs->last_modified > 0) {
+        /* RFC 9110 § 5.6.7, in English whatever the locale. */
+        static const char *const day[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+        static const char *const mon[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+        time_t t = (time_t)rs->last_modified;
+        struct tm tm;
+        char s[40];
+        if (gmtime_r(&t, &tm)) {
+            snprintf(s, sizeof s, "%s, %02d %s %04d %02d:%02d:%02d GMT", day[tm.tm_wday], tm.tm_mday,
+                     mon[tm.tm_mon], tm.tm_year + 1900, tm.tm_hour, tm.tm_min, tm.tm_sec);
+            MHD_add_response_header(r, "Last-Modified", s);
+        }
+    }
     if (retry > 0) {
         char s[32];
         snprintf(s, sizeof s, "%lld", (long long)retry);

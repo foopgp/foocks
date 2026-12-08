@@ -138,7 +138,10 @@ when the rules that decide what is kept change (their hash is in the
 index, with `FK_RULES_VERSION`, raised when the code's own rules change:
 2 for `no-uid`, in 0.0.4; 3 for the ranked ceiling, the clock skew and
 certifications kept on every uid, in 0.0.5; 4 for the primary uid kept
-under `max_uids_per_cert`, in 0.0.6), otherwise those holding a certification whose issuer has not come
+under `max_uids_per_cert`, in 0.0.6; 5 for the last live `FN:` uid and
+email uid kept under it too, revoked uids cut first, in 0.0.7; 6 for `eids`, two live eid uids
+Broken whatever `pgpid_only`, in 0.0.7; 7 to index whole uids in their
+case, in 0.0.7), otherwise those holding a certification whose issuer has not come
 within the grace period. The certificates whose retention may be over come
 through indexes on their dates (schema 3), not by reading them all.
 
@@ -160,6 +163,14 @@ changed, info otherwise.
 foocksd's own messages go to stderr; under systemd (`JOURNAL_STREAM`
 set) each line begins with `<N>`, its level (sd-daemon(3)), so that
 `journalctl -p warning -u foocks` shows the warnings and errors only.
+
+A part of an eid (SPEC § 6) is found by an FTS5 table with the trigram
+tokenizer, case kept (schema 5, 0.0.7): `eid_part`, its rowid that of the
+eid's row in `ident`, filled by triggers on `ident`, so that every path
+that writes identities feeds it. A search asks for 65 certificates at most
+and answers 413 past 64, rather than scan for more. The whole uids are
+indexed as they are since then, rewritten by the rejudging of rules
+version 7.
 
 Reachability (0.0.2, schema 3) is kept up to date from what changed, as
 breadth-first distances under changes (Ramalingam and Reps): triggers note

@@ -216,14 +216,39 @@ bool fk_store_status(struct fk_store *s, const struct fk_fpr *fpr, struct fk_sta
  * ID (8, 20 or 32 bytes), as stored, binary. Free with free(). */
 bool fk_store_get(struct fk_store *s, const uint8_t *id, size_t len, uint8_t **out, size_t *outlen);
 
+/* When the copy served of the certificate FPR last changed, 0 when it is
+ * not stored (Last-Modified, [draft-ietf-openpgp-hkp-02] § 7.3). */
+int64_t fk_store_updated(struct fk_store *s, const uint8_t *fpr, size_t len);
+
 /* The fingerprints of the certificates whose primary key or a subkey has
  * this fingerprint or key ID (8, 20 or 32 bytes), at most MAX. */
 size_t fk_store_find_id(struct fk_store *s, const uint8_t *id, size_t len, struct fk_fpr *out, size_t max);
 
-/* The fingerprints of the certificates carrying the email address, eid or
- * name TEXT (exact; the address case-insensitive), at most MAX. */
+/* The fingerprints of the certificates carrying the email address, eid,
+ * name or whole uid TEXT (exact; the address case-insensitive), at most
+ * MAX. */
 enum fk_ident { FK_IDENT_EMAIL = 1, FK_IDENT_EID = 2, FK_IDENT_FN = 3, FK_IDENT_UID = 4 /* whole */ };
 size_t fk_store_search(struct fk_store *s, enum fk_ident kind, const char *text,
                        struct fk_fpr *out, size_t max);
+
+/* A text search (SPEC § 6): an email address, case-insensitive, and if it
+ * finds nothing, a whole uid and a part of an eid of at least
+ * FK_EID_PART_MIN characters, both case-sensitive. At most MAX
+ * fingerprints; *OVER when more certificates match. */
+#define FK_EID_PART_MIN 4
+size_t fk_store_find_text(struct fk_store *s, const char *text, struct fk_fpr *out, size_t max, bool *over);
+
+/* What HKP's search= SEARCH names (SPEC § 6): 0x and a long key ID or a
+ * fingerprint, and nothing else; otherwise fk_store_find_text(). Up to MAX
+ * fingerprints in OUT, their number in *N. Returns 0, or an HTTP status
+ * with WHY: 400 for a bad search (0x and a short key ID among them), 413
+ * for more than MAX certificates. */
+int fk_store_resolve(struct fk_store *s, const char *search, struct fk_fpr *out, size_t max, size_t *n,
+                     const char **why);
+
+/* Everywhere, for an admin: a key ID of any length or a fingerprint, 0x
+ * or not, short key IDs too, and the text search; up to MAX, *OVER when
+ * more certificates match. */
+size_t fk_store_find_any(struct fk_store *s, const char *search, struct fk_fpr *out, size_t max, bool *over);
 
 #endif /* FOOCKS_STORE_H */

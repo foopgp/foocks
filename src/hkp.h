@@ -53,6 +53,7 @@ struct fk_response {
     char *body; /* malloc'd */
     size_t len;
     bool multi_search; /* add "X-HKP-Multi-Search: 100" (every op=get) */
+    int64_t last_modified; /* op=get: when the newest certificate served last changed, 0: none */
     long changed;      /* POST /pks/add: certificates new or updated */
 };
 

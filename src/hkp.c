@@ -100,47 +100,22 @@ static bool add_unique(struct fk_fpr *all, size_t *n, size_t max, const struct f
     return true;
 }
 
-/* The certificates SEARCH names, added to ALL. 0x: a fingerprint or long
- * key ID (short ones refused); text: an email address, a whole uid, an
- * eid, a name (FN:), exact and case-insensitive (§ 6.1.7.2). Returns
- * false with WHY on a bad search. */
-static bool resolve(struct fk_server *srv, const char *search, struct fk_fpr *all, size_t *n, size_t max,
-                    const char **why)
+/* The certificates SEARCH names (fk_store_resolve()), added to ALL.
+ * Returns 0, or the HTTP status with WHY. */
+static int resolve(struct fk_server *srv, const char *search, struct fk_fpr *all, size_t *n, size_t max,
+                   const char **why)
 {
     struct fk_fpr found[64];
     size_t k = 0;
-    if (!strncmp(search, "0x", 2) || !strncmp(search, "0X", 2)) {
-        const char *h = search + 2;
-        size_t len = strlen(h);
-        if (len == 8) {
-            *why = "short key IDs are refused: give a fingerprint";
-            return false;
-        }
-        if (len != 16 && len != 40 && len != 64) {
-            *why = "0x must be followed by a fingerprint or a long key ID";
-            return false;
-        }
-        uint8_t id[32];
-        for (size_t i = 0; i < len; i += 2) {
-            if (!isxdigit((unsigned char)h[i]) || !isxdigit((unsigned char)h[i + 1])) {
-                *why = "not hexadecimal";
-                return false;
-            }
-            char b[3] = { h[i], h[i + 1], 0 };
-            id[i / 2] = (uint8_t)strtoul(b, NULL, 16);
-        }
-        k = fk_store_find_id(srv->store, id, len / 2, found, 64);
-    } else {
-        static const enum fk_ident kinds[] = { FK_IDENT_EMAIL, FK_IDENT_UID, FK_IDENT_EID, FK_IDENT_FN };
-        for (size_t i = 0; i < sizeof kinds / sizeof *kinds && !k; i++)
-            k = fk_store_search(srv->store, kinds[i], search, found, 64);
-    }
+    int bad = fk_store_resolve(srv->store, search, found, 64, &k, why);
+    if (bad)
+        return bad;
     for (size_t i = 0; i < k; i++)
         if (!add_unique(all, n, max, &found[i])) {
             *why = "too many certificates";
-            return false;
+            return 413;
         }
-    return true;
+    return 0;
 }
 
 /* Every search= of the request, at most FK_MULTI_SEARCH. */
@@ -168,9 +143,11 @@ static int searches(struct fk_server *srv, const struct fk_request *rq, struct f
         *why = "several searches: each must be a 0x fingerprint or long key ID";
         return 400;
     }
-    for (size_t i = 0; i < rq->n_args; i++)
-        if (!strcmp(rq->args[i].key, "search") && !resolve(srv, rq->args[i].value, all, n, max, why))
-            return 400;
+    for (size_t i = 0; i < rq->n_args; i++) {
+        int bad = strcmp(rq->args[i].key, "search") ? 0 : resolve(srv, rq->args[i].value, all, n, max, why);
+        if (bad)
+            return bad;
+    }
     return 0;
 }
 
@@ -192,8 +169,12 @@ static void op_get(struct fk_server *srv, const struct fk_request *rq, struct fk
     for (size_t i = 0; i < n; i++) {
         uint8_t *data = NULL;
         size_t len = 0;
-        if (fk_store_get(srv->store, all[i].b, all[i].len, &data, &len))
+        if (fk_store_get(srv->store, all[i].b, all[i].len, &data, &len)) {
             fwrite(data, 1, len, f);
+            int64_t t = fk_store_updated(srv->store, all[i].b, all[i].len);
+            if (t > rs->last_modified)
+                rs->last_modified = t;
+        }
         free(data);
     }
     fclose(f);

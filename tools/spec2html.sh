@@ -1,15 +1,17 @@
 #!/bin/bash
-# spec2html.sh - SPEC.md as the page foocksd serves (spec.html): its
-# sections anchored by number (spec.html#5.3), every "§ N" a link to its
-# section. With cmark-gfm, or pandoc when it is not there.
+# spec2html.sh - SPEC.md, or another document of the specification
+# (docs/MULTI-SEARCH.md), as a page foocksd serves (spec.html,
+# multi-search.html): its sections anchored by number (spec.html#5.3), every
+# "§ N" a link to its section, the links between the documents turned into
+# links between the pages. With cmark-gfm, or pandoc when it is not there.
 #
-# Usage: spec2html.sh SPEC.md OUT.html
+# Usage: spec2html.sh IN.md OUT.html [TITLE]
 #
 # SPDX-License-Identifier: GPL-2.0-only
 
 set -eu -o pipefail
 
-in=$1 out=$2
+in=$1 out=$2 title=${3:-specification}
 
 if command -v cmark-gfm >/dev/null ; then
     body=$(cmark-gfm --extension table --extension autolink --extension strikethrough --to html "$in")
@@ -21,17 +23,20 @@ else
 fi
 
 # Headings "N." / "N.N" get their number as id; "§ N.N" links to its
-# section when there is one -- not "[draft] § N", "RFC N § N" nor "§ N
-# of the draft", another document's.
+# section when there is one -- not "[draft] § N", "RFC N § N", a § right
+# after a link nor "§ N of the draft", another document's. The documents'
+# links to one another point to their pages.
 body=$(perl -0777 -pe '
     s{<h([23])[^>]*>(\d+(?:\.\d+)*)(\.?\s)}{<h$1 id="$2">$2$3}g;
     my %id = map { $_ => 1 } m{<h[23] id="([^"]+)"}g;
-    s{((?:\]|RFC \d+)\s*(?:<[^>]*>)?\s*)?§(\s|&nbsp;)(\d+(?:\.\d+)*)(?!\d|\.\d| of)}
+    s{((?:\]|RFC \d+|</a>)\s*(?:<[^>]*>)?\s*)?§(\s|&nbsp;)(\d+(?:\.\d+)*)(?!\d|\.\d| of)}
      {defined $1 || !$id{$3} ? "$1§$2$3" : "<a href=\"#$3\">§ $3</a>"}ge;
+    s{href="(?:\.\./)?SPEC\.md(?:#(\d)(\d)?-[^"]*)?"}{"href=\"/spec.html" . (defined $1 ? "#$1" . (defined $2 ? ".$2" : "") : "") . "\""}ge;
+    s{href="(?:docs/)?MULTI-SEARCH\.md"}{href="/multi-search.html"}g;
 ' <<< "$body")
 
 {
-    cat <<'HEAD'
+    cat <<HEAD
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -44,7 +49,7 @@ body=$(perl -0777 -pe '
   code          { white-space: pre-wrap; }
   pre code      { white-space: pre; }
 </style>
-<title>foocks — specification</title>
+<title>foocks — ${title}</title>
 </head>
 <body>
 <div class="container">

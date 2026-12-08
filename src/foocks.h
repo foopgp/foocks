@@ -74,7 +74,7 @@ bool fk_refusal_mendable(enum fk_refusal r);
 
 /* Raised when the code's own rules change: a store judges every
  * certificate again, as when the configured rules change. */
-#define FK_RULES_VERSION 4
+#define FK_RULES_VERSION 5
 
 /* § 3.3: how far in the future a certification may be dated, for clocks
  * that differ. */

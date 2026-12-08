@@ -86,9 +86,11 @@ foocks:
     29 792 bytes, SLH-DSA-SHAKE-128f: 17 088, ML-DSA-87+Ed448: 4 741), so
     that accepting them will not mean raising it;
   - `max_attribute_size` (default 65 536 bytes) for user attributes;
-  - `max_uids_per_cert` (default 32): past it the last go, never the eid
-    uid nor the primary uid; `max_attributes_per_cert` (default 4); as in
-    onak.
+  - `max_uids_per_cert` (default 32): past it the last go, revoked uids
+    before live ones, never the eid uid, the primary uid, the last live
+    `FN:` uid nor the last live uid with an email address, so that the cut
+    never takes a certificate out of the PGP ID format (§ 3.2);
+    `max_attributes_per_cert` (default 4); as in onak.
 - SHA-1: `accept_sha1` (default `false`) accepts or refuses every SHA-1
   signature, whatever its date. No cut-off dates: the libraries' own
   (Sequoia: 2013 for certifications, 2023 for self-signatures; PGPainless:

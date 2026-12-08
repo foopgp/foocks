@@ -312,7 +312,7 @@ static void judge_cert(struct fk_entry *e, const struct fk_rules *rules)
     /* Uids: bound to the key and clean are kept (revoked ones too, with
      * their revocation); live are those not revoked. */
     size_t eids = 0, eid = 0, live = 0;
-    bool mail = false, fn = false;
+    size_t mail_uid = FK_NONE, fn_uid = FK_NONE;
     for (size_t u = 0; u < f->n_uids; u++) {
         const struct fsq_uid *uid = &f->uids[u];
         e->keep_uid[u] = uid->bound && fk_uid_is_clean(uid->value, uid->len);
@@ -324,28 +324,33 @@ static void judge_cert(struct fk_entry *e, const struct fk_rules *rules)
             eid = u;
         }
         if (memchr(uid->value, '@', uid->len))
-            mail = true;
+            mail_uid = u;
         if (starts(uid, "FN:"))
-            fn = true;
+            fn_uid = u;
     }
-    e->pgpid = eids == 1 && mail && fn;
+    e->pgpid = eids == 1 && mail_uid != FK_NONE && fn_uid != FK_NONE;
     e->eid_uid = e->pgpid ? eid : FK_NONE;
 
-    /* At most max_uids uids (§ 3.1): the eid uid and the primary uid
-     * always, then the others in their order. */
+    /* At most max_uids uids (§ 3.1). Always kept: the eid uid, the primary
+     * uid, the last live FN: uid and the last live uid with an email
+     * address, so that the cut never takes a certificate out of the PGP ID
+     * format. Then the live uids in their order, then the revoked ones. */
     if (rules->max_uids) {
         size_t kept = 0;
         for (size_t u = 0; u < f->n_uids; u++)
-            if (e->keep_uid[u] && ((e->pgpid && u == e->eid_uid) || f->uids[u].primary))
+            if (e->keep_uid[u] && (u == e->eid_uid || u == fn_uid || u == mail_uid
+                                   || f->uids[u].primary))
                 kept++;
-        for (size_t u = 0; u < f->n_uids; u++) {
-            if (!e->keep_uid[u] || (e->pgpid && u == e->eid_uid) || f->uids[u].primary)
-                continue;
-            if (kept < rules->max_uids)
-                kept++;
-            else
-                e->keep_uid[u] = 0;
-        }
+        for (int revoked = 0; revoked <= 1; revoked++)
+            for (size_t u = 0; u < f->n_uids; u++) {
+                if (!e->keep_uid[u] || !f->uids[u].revoked != !revoked
+                    || u == e->eid_uid || u == fn_uid || u == mail_uid || f->uids[u].primary)
+                    continue;
+                if (kept < rules->max_uids)
+                    kept++;
+                else
+                    e->keep_uid[u] = 0;
+            }
     }
 
     if (listed(rules->blocked, rules->n_blocked, f))

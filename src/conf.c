@@ -140,9 +140,10 @@ static const struct directive table[] = {
       "Files of fingerprints refused whatever they carry, one per line;\n"
       "'blocklist += FILE' adds one (SPEC § 3.4)." },
     { "max_uids_per_cert", UINT, AT(max_uids_per_cert), "32", 0,
-      "User IDs kept per certificate; past it, the last go, never the eid\n"
-      "uid nor the primary uid (SPEC § 3.1: against user ID flooding). 0: no\n"
-      "limit." },
+      "User IDs kept per certificate; past it, the last go, revoked ones\n"
+      "first, never the eid uid, the primary uid, the last live FN: uid nor\n"
+      "the last live uid with an email address (SPEC § 3.1: against user ID\n"
+      "flooding). 0: no limit." },
     { "max_attributes_per_cert", UINT, AT(max_attributes_per_cert), "4", 0,
       "User attributes (photos) kept per certificate (SPEC § 3.1). 0: none." },
     { "max_certs_per_uid", UINT, AT(max_certs_per_uid), "255", 0,

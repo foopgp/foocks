@@ -1,3 +1,13 @@
+foocks (0.0.8-1) unstable; urgency=medium
+
+  * One revocation by the holder per part, the latest, none from the future
+  * clean test on a fixed day: the keyring's dates are fixed, the clock moves
+  * reach test on a fixed day, so that its timeline goes through A's expiry
+  * foocks --bash-completion: the program completes itself, as pgpid does
+  * foocks.install: the bash completion
+
+ -- jjbrucker <jjbrucker@foopgp.org>  Tue, 22 Dec 2026 16:35:18 +0100
+
 foocks (0.0.7-1) unstable; urgency=medium
 
   * New upstream release 0.0.7:

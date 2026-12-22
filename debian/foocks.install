@@ -1,4 +1,5 @@
 usr/bin/foocks
+usr/share/bash-completion/completions/foocks
 usr/sbin/foocksd
 etc/foocks/conf.d/000-default.conf
 usr/share/foocks

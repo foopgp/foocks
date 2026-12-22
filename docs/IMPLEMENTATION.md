@@ -6,7 +6,9 @@ where it is done.
 ## Two languages, one line between them
 
 - **Rust, `sq/`**: what the packets say. Parse, verify signatures, merge two
-  copies of a certificate, rebuild a certificate from the parts the C side
+  copies of a certificate, keep the latest of the holder's revocations of
+  each part (latest as of a date the C side gives: SPEC § 3.1), as the
+  latest self-signature, rebuild a certificate from the parts the C side
   keeps, serialize. It is a thin layer over Sequoia (SPEC § 12.1) and takes
   no decision of foocks' own.
 - **C, `src/`**: every rule of SPEC.md. Which uids and certifications are

@@ -32,6 +32,10 @@ and check every answer against `tests/keyring/expected.tsv`.
 
 `sq/fuzz/`: the fuzz target of the C interface (`cargo +nightly fuzz run sq`).
 
+Bash completion: `foocks --bash-completion` prints it; the file installed
+under `/usr/share/bash-completion/completions/` only asks foocks for it, so
+it never falls behind a release.
+
 Licence: GPL-2.0-only (`LICENSES/`).
 
 ## Serving it

@@ -245,7 +245,10 @@ int main(int argc, char **argv)
     rules.n_roots = nroots;
     rules.blocked = blocked;
     rules.n_blocked = nblocked;
-    int64_t t0 = time(NULL);
+    /* A fixed day, not the clock: from it, the timeline below goes
+     * through A's expiry (2028-01-01, reach/make.sh) and the keyring's
+     * retentions, after its last signatures (2026-12-04). */
+    int64_t t0 = 1796428800; /* 2026-12-05 */
 
     chain(dir);
 

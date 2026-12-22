@@ -68,8 +68,13 @@ foocks:
 - Every self-signature is verified cryptographically; a component without a
   valid binding self-signature is dropped; a certificate whose primary key has
   no valid self-signature is refused.
-- Only the **latest** valid self-signature of each component is kept (plus
-  revocations).
+- Only the **latest** valid self-signature of each component is kept, and
+  only its **latest** valid revocation by the holder, if any: a later one
+  replaces it, even a soft one after a hard one, which the holder may want
+  to soften. As for certifications (§ 3.3), a revocation dated more than
+  two hours ahead of the server's clock is not kept: dated in the future,
+  it would always pass for the latest. Once its date has come, it can be
+  submitted again.
 - A certificate whose fingerprint is on the **block list** (§ 3.4) is refused.
 - A user ID holding a control character (U+0000 to U+001F, U+007F) is
   dropped, as one that is not UTF-8: it has no way into the store.
@@ -142,7 +147,7 @@ the signature verifies. One certification per issuer and uid: the latest
 (a later revocation of it replaces it). A certification dated more than
 two hours ahead of the server's clock is not kept: dated in the future,
 it would always pass for the latest. Once its date has come, it can be
-submitted again.
+submitted again. The holder's revocations follow the same rules (§ 3.1).
 
 A certification whose issuer is not on the server is kept **unverified** and
 not counted for reachability. It is verified when the issuer's certificate

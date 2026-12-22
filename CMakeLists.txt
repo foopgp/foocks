@@ -146,6 +146,8 @@ add_custom_command(
   VERBATIM)
 add_custom_target(default_conf ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/000-default.conf)
 install(TARGETS foocks DESTINATION ${CMAKE_INSTALL_BINDIR})
+# The file bash-completion loads only asks foocks for its own completion.
+install(FILES bash-completion/foocks DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/000-default.conf DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/foocks/conf.d)
 # A TLS reverse proxy in front of foocksd: Apache and nginx sites, to adapt.
 install(DIRECTORY examples/ DESTINATION ${CMAKE_INSTALL_DOCDIR}/examples PATTERN cron EXCLUDE)

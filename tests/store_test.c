@@ -65,6 +65,7 @@ static void check_all(struct fk_store *s, int only, bool late)
 /* Packets of TAG in the stored copy of LABEL (13: uid, 17: attribute), and
  * the size of the largest. */
 static int packets(struct fk_store *s, const char *label, int want, size_t *largest);
+static int revocations(struct fk_store *s, const char *label, int type, int64_t *latest);
 
 static const struct tl_expect *by_label(const char *label)
 {
@@ -88,6 +89,8 @@ int main(int argc, char **argv)
     size_t klen, llen;
     uint8_t *kdata = tl_slurp(dir, "keyring.pgp", &klen);
     uint8_t *ldata = tl_slurp(dir, "late.pgp", &llen);
+    size_t rlen;
+    uint8_t *rdata = tl_slurp(dir, "revs/revs.pgp", &rlen);
     fsq_policy *policy = fsq_policy_new(0);
     int64_t now = time(NULL);
 
@@ -153,6 +156,18 @@ int main(int argc, char **argv)
               "BIGUAT: the attribute of 70 000 bytes dropped, the rest kept");
         CHECK(fk_store_search(s, FK_IDENT_EID, "u4TESTMANYUID", found, 8) == 1, "MANYUID: its eid uid kept");
 
+        /* One revocation by the holder per part, the latest, none dated
+         * in the future (§ 3.1): ISO's address uid keeps its 2026-04-01
+         * one, its FN: uid none, its subkey the 2026-03-01 one. */
+        int64_t latest;
+        fk_store_submit(s, &rules, policy, now, rdata, rlen, NULL, NULL);
+        CHECK(revocations(s, "ISO", 0x30, &latest) == 1 && latest == 1775001600,
+              "ISO: one uid revocation kept, of 2026-04-01");
+        CHECK(revocations(s, "ISO", 0x28, &latest) == 1 && latest == 1772323200,
+              "ISO: one subkey revocation kept, of 2026-03-01");
+        CHECK(fk_store_search(s, FK_IDENT_FN, "Test ISO", found, 8) == 1,
+              "ISO: its FN: uid, revoked in 2036 only, live");
+
         fk_store_close(s);
         unlink(path);
         char aux[sizeof path + 8];
@@ -165,7 +180,41 @@ int main(int argc, char **argv)
     fsq_policy_free(policy);
     free(kdata);
     free(ldata);
+    free(rdata);
     return bad != 0;
+}
+
+/* The signatures of TYPE in LABEL's stored copy (version 4), and the
+ * creation time of the latest. */
+static int revocations(struct fk_store *s, const char *label, int type, int64_t *latest)
+{
+    uint8_t *data = NULL;
+    size_t len = 0, off = 0, body, blen;
+    int tag, n = 0;
+    *latest = 0;
+    const struct tl_expect *x = by_label(label);
+    if (!fk_store_get(s, x->fpr.b, x->fpr.len, &data, &len))
+        return -1;
+    while (off < len && fk_packet(data, len, &off, &tag, &body, &blen)) {
+        const uint8_t *b = data + body;
+        if (tag != 2 || blen < 6 || b[0] != 4 || b[1] != type)
+            continue;
+        n++;
+        size_t end = 6 + ((size_t)b[4] << 8 | b[5]), i = 6;
+        while (i < end && end <= blen) {
+            size_t sl = b[i] < 192 ? b[i] : b[i] < 255 ? ((size_t)(b[i] - 192) << 8) + b[i + 1] + 192
+                                                       : (size_t)b[i + 1] << 24 | b[i + 2] << 16 | b[i + 3] << 8 | b[i + 4];
+            i += b[i] < 192 ? 1 : b[i] < 255 ? 2 : 5;
+            if ((b[i] & 0x7f) == 2 && sl == 5) {
+                int64_t t = (int64_t)b[i + 1] << 24 | b[i + 2] << 16 | b[i + 3] << 8 | b[i + 4];
+                if (t > *latest)
+                    *latest = t;
+            }
+            i += sl;
+        }
+    }
+    free(data);
+    return n;
 }
 
 static int packets(struct fk_store *s, const char *label, int want, size_t *largest)

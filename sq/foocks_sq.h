@@ -162,6 +162,12 @@ fsq_cert *fsq_cert_rebuild(fsq_cert *cert, const fsq_policy *policy, int64_t now
                            const uint8_t *keep_uid, const uint8_t *keep_certification, int flags,
                            size_t max_attributes);
 
+/* A copy of CERT where the primary key, each uid, user attribute and
+ * subkey keeps one revocation by the holder at most: the latest that
+ * POLICY accepts and that is dated no later than NOT_AFTER (SPEC § 3.1).
+ * NULL on failure. */
+fsq_cert *fsq_cert_trim(const fsq_cert *cert, const fsq_policy *policy, int64_t not_after);
+
 /* Union of two copies of the same certificate; NULL if the fingerprints
  * differ. */
 fsq_cert *fsq_cert_merge(const fsq_cert *a, const fsq_cert *b);

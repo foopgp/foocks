@@ -762,6 +762,13 @@ static enum fk_outcome process(struct fk_store *s, const struct fk_rules *rules,
         free(old);
         return FK_REFUSED;
     }
+    /* § 3.1: one revocation by the holder per part, the latest, not dated
+     * in the future past the clock skew allowed. */
+    fsq_cert *trimmed = fsq_cert_trim(merged, policy, now + FK_CLOCK_SKEW);
+    if (trimmed) {
+        fsq_cert_free(merged);
+        merged = trimmed;
+    }
 
     struct fk_ring ring = { 0 };
     fk_ring_take(&ring, merged);

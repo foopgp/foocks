@@ -55,6 +55,12 @@ stripped, § 5.2), `expired` (kept as it is, § 5.2), or `refused` (not stored).
 | MANYUAT | 6 user attributes: 4 kept | 1 | 1 |
 | BIGUAT | a user attribute of 70 000 bytes, over `max_attribute_size`: dropped | 1 | 1 |
 
+`revs/` (made by `revs/make.sh` with sq): ISO with several revocations by
+its holder (`revs.pgp`), its address uid revoked on 2026-02-01, 03-01, 04-01
+and 2036-01-01, its `FN:` uid on 2036-01-01 only, its subkey on 2026-02-01
+and 03-01. Kept (§ 3.1): the 2026-04-01 one of the address uid and the
+2026-03-01 one of the subkey; the `FN:` uid stays live.
+
 `nouid/` (made by `nouid/make.sh` with sq): ISO with every user ID
 revoked (`1-revoked.pgp`: Broken, `no-uid`, whatever `pgpid_only`; new,
 refused), then with a new one (`2-mended.pgp`: mended, unlinked).

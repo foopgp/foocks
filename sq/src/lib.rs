@@ -701,6 +701,58 @@ pub unsafe extern "C" fn fsq_cert_rebuild(
     })
 }
 
+/// Adds to DROP every holder's revocation of one component but the latest
+/// the policy accepts that is dated no later than NOT_AFTER.
+fn surplus_revocations<'a>(
+    revs: impl Iterator<Item = &'a Signature>,
+    p: &dyn Policy,
+    not_after: SystemTime,
+    drop: &mut Vec<[u8; 32]>,
+) {
+    let revs: Vec<&Signature> = revs.collect();
+    let keep = revs
+        .iter()
+        .filter(|s| p.signature(s, HashAlgoSecurity::SecondPreImageResistance).is_ok())
+        .filter(|s| s.signature_creation_time().map(|t| t <= not_after).unwrap_or(false))
+        .max_by_key(|s| s.signature_creation_time())
+        .copied();
+    for s in revs {
+        if !keep.map(|k| std::ptr::eq(k, s)).unwrap_or(false) {
+            drop.push(sig_id(s));
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fsq_cert_trim(cert: *const FsqCert, policy: *const FsqPolicy, not_after: i64) -> *mut FsqCert {
+    if cert.is_null() || policy.is_null() {
+        return std::ptr::null_mut();
+    }
+    let (c, p) = (&(*cert).cert, &(*policy).0);
+    guard(std::ptr::null_mut(), || {
+        let t = time(not_after);
+        let mut drop = Vec::new();
+        surplus_revocations(c.primary_key().self_revocations(), p, t, &mut drop);
+        for ua in c.userids() {
+            surplus_revocations(ua.self_revocations(), p, t, &mut drop);
+        }
+        for ua in c.user_attributes() {
+            surplus_revocations(ua.self_revocations(), p, t, &mut drop);
+        }
+        for ka in c.keys().subkeys() {
+            surplus_revocations(ka.self_revocations(), p, t, &mut drop);
+        }
+        let packets = c.clone().into_packets().filter(|pk| match pk {
+            Packet::Signature(s) => !drop.contains(&sig_id(s)),
+            _ => true,
+        });
+        match Cert::from_packets(packets) {
+            Ok(cert) => Box::into_raw(Box::new(FsqCert { cert, facts: None })),
+            Err(_) => std::ptr::null_mut(),
+        }
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn fsq_cert_merge(a: *const FsqCert, b: *const FsqCert) -> *mut FsqCert {
     if a.is_null() || b.is_null() {

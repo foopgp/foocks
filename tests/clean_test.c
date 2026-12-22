@@ -17,7 +17,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
 
 #define DAY 86400
@@ -208,7 +207,10 @@ int main(int argc, char **argv)
     kdata = tl_slurp(dir, "keyring.pgp", &klen);
     ldata = tl_slurp(dir, "late.pgp", &llen);
     policy = fsq_policy_new(0);
-    int64_t t0 = time(NULL);
+    /* A fixed day, not the clock: the keyring's dates are fixed (its last
+     * signatures of 2026-12-04, REVCER revoked on 2026-02-10 for a year),
+     * so the timeline below holds only from such a day. */
+    int64_t t0 = 1796428800; /* 2026-12-05 */
     struct fk_rules rules;
     rules_of(&rules, false);
 

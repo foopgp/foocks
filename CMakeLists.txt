@@ -2,7 +2,38 @@
 #
 # SPDX-License-Identifier: GPL-2.0-only
 cmake_minimum_required(VERSION 3.25)
-project(foocks VERSION 0.0.7 LANGUAGES C)
+project(foocks LANGUAGES C)
+
+# The version shown by --version, the HTML footer and the User-Agent, read
+# where it cannot go stale: the head of debian/changelog when a package is
+# built (the exact version shipped, as onak-foopgp does), else git describe
+# on upstream tags only (as pgpid does: --match keeps debian/0.0.8-1 out).
+# A packager or a tarball may pass -DFOOCKS_VERSION=... and none of this runs.
+# git describe is read at configure time: reconfigure after a new tag.
+if(NOT FOOCKS_VERSION AND EXISTS "${CMAKE_SOURCE_DIR}/debian/changelog")
+  find_program(DPKG_PARSECHANGELOG dpkg-parsechangelog)
+  if(DPKG_PARSECHANGELOG)
+    execute_process(
+      COMMAND ${DPKG_PARSECHANGELOG} -l${CMAKE_SOURCE_DIR}/debian/changelog
+              --show-field Version
+      OUTPUT_VARIABLE FOOCKS_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET)
+  endif()
+endif()
+if(NOT FOOCKS_VERSION)
+  find_package(Git QUIET)
+  if(GIT_FOUND)
+    execute_process(
+      COMMAND ${GIT_EXECUTABLE} describe --match=[0-9]* --dirty --broken --always
+      WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+      OUTPUT_VARIABLE FOOCKS_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET)
+  endif()
+endif()
+if(NOT FOOCKS_VERSION)
+  set(FOOCKS_VERSION unknown)
+endif()
+message(STATUS "foocks version: ${FOOCKS_VERSION}")
 include(GNUInstallDirs)
 # Where the HTML template is read from by default (directive templates).
 add_compile_definitions(FOOCKS_TEMPLATES="${CMAKE_INSTALL_FULL_DATADIR}/foocks/templates")
@@ -16,7 +47,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 add_compile_options(-Wall -Wextra)
 # POSIX.1-2008 on top of plain C17: clocks, sockets, files.
-add_compile_definitions(_POSIX_C_SOURCE=200809L FOOCKS_VERSION="${PROJECT_VERSION}")
+add_compile_definitions(_POSIX_C_SOURCE=200809L FOOCKS_VERSION="${FOOCKS_VERSION}")
 
 option(FOOCKS_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 if(FOOCKS_SANITIZE)
